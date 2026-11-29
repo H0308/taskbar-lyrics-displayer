@@ -1915,6 +1915,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             trackingLeave_ = false;
             if (inside) {
                 trackMouseLeave();
+                if (mouseOver_)
+                    requestFrameAndFlush();
             } else if (mouseOver_) {
                 mouseOver_ = false;
                 resourceHovered_ = false;
@@ -6816,7 +6818,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (mouseOver_ && brushHover_.Get()) {
                 const auto color = brushHover_->GetColor();
                 auto fill = color;
-                if (drag_.pressed() && !drag_.dragging() && GetCapture() == hwnd)
+                if (drag_.pressed() && !drag_.dragging() && inlineControlHover_ < 0 &&
+                    GetCapture() == hwnd)
                     fill.a = std::min(1.0f, color.a * kPressedFillAlphaScale);
                 brushHover_->SetColor(fill);
                 rt->FillRoundedRectangle(bg, brushHover_.Get());
@@ -8236,7 +8239,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                  static_cast<float>(GET_Y_LPARAM(lp))) == kInlineSourceControl;
             drag_.press(pressPoint, -1);
             SetCapture(hwnd);
-            if (inlineControlHover_ >= 0)
+            if (mouseOver_)
                 requestFrameAndFlush();
             return 0;
         }
@@ -8268,8 +8271,6 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             const bool wasDragging = drag_.dragging();
             if (hadPress)
                 finishLyricDrag(true);
-            if (hadPress && inlineControlHover_ >= 0)
-                requestFrameAndFlush();
             if (wasDragging)
                 return 0;
             if (hadPress) {
