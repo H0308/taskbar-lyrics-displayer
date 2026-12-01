@@ -227,9 +227,11 @@ void ResourceMonitor::sampleNetwork(ResourceSnapshot& result) {
     uint64_t sentDelta = 0;
     for (ULONG i = 0; i < table->NumEntries; ++i) {
         const MIB_IF_ROW2& row = table->Table[i];
-        // 筛选器接口可能重复上报其所属网卡的计数。
-        if (row.OperStatus != IfOperStatusUp || row.Type == IF_TYPE_SOFTWARE_LOOPBACK ||
-            row.Type == IF_TYPE_TUNNEL || row.InterfaceAndOperStatusFlags.FilterInterface)
+        // 只统计物理网卡：TUN 代理、VPN 和虚拟交换机等虚拟接口转发的流量
+        // 同时会计入其底层物理网卡，一并累加会使速率重复计算。
+        if (row.OperStatus != IfOperStatusUp ||
+            !row.InterfaceAndOperStatusFlags.HardwareInterface ||
+            row.InterfaceAndOperStatusFlags.FilterInterface)
             continue;
 
         const uint64_t luid = row.InterfaceLuid.Value;
