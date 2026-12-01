@@ -7,40 +7,101 @@
 #include <condition_variable>
 #include <mutex>
 namespace lyrics_app {
+namespace {
+// 同一进程在显示线程卡死自动重启后的这段时间内再次卡死时，不再继续重启。
+constexpr ULONGLONG kRepeatedUiHangWindowMs = 5 * 60 * 1000;
+// 卡死重启的新进程最多等待旧进程退出这么久，超时说明旧进程无法结束。
+constexpr DWORD kUiHangRestartParentWaitMs = 15000;
+
+std::wstring currentExecutablePath() {
+    std::wstring executable(32768, L'\0');
+    const DWORD length =
+        GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    if (length == 0 || length >= executable.size())
+        return {};
+    executable.resize(length);
+    return executable;
+}
+
+// 只负责拉起等待当前进程退出的新实例，不显示界面，可在看门狗线程调用。
+DWORD launchRestartProcess(const std::wstring& executable, bool afterUiHang) {
+    std::wstring commandLine =
+        L"\"" + executable + L"\" --restart-parent " + std::to_wstring(GetCurrentProcessId());
+    if (afterUiHang)
+        commandLine += L" --after-ui-hang";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        nullptr, &startup, &process))
+        return GetLastError();
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return ERROR_SUCCESS;
+}
+} // namespace
+
 App::~App() {
+    // 初始化失败时不会经过 requestQuit；析构阶段的卡死同样只结束进程、不重启。
+    shutdownRequested_ = true;
     startupUpdateCheck_.reset();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
     destroyTaskbar();
+    // 宿主销毁同样可能卡在显示线程上，看门狗需要覆盖到这一步之后再停止。
+    uiHangWatchdog_.stop();
 }
 
 void App::restartApplication() {
     if (shutdownRequested_)
         return;
-    std::wstring executable(32768, L'\0');
-    const DWORD length =
-        GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-    if (length == 0 || length >= executable.size()) {
+    const std::wstring executable = currentExecutablePath();
+    if (executable.empty()) {
         message_dialog::showModal(GetModuleHandleW(nullptr), trayHwnd, L"重启应用",
                                   L"无法获取应用路径，重启失败。", L"确定");
         return;
     }
-    executable.resize(length);
-    std::wstring commandLine =
-        L"\"" + executable + L"\" --restart-parent " + std::to_wstring(GetCurrentProcessId());
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    if (!CreateProcessW(executable.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                        nullptr, &startup, &process)) {
-        runtime_log::writef(L"[lifecycle] restart failed error=%lu", GetLastError());
+    if (const DWORD error = launchRestartProcess(executable, false); error != ERROR_SUCCESS) {
+        runtime_log::writef(L"[lifecycle] restart failed error=%lu", error);
         message_dialog::showModal(GetModuleHandleW(nullptr), trayHwnd, L"重启应用",
                                   L"无法启动应用，重启失败。", L"确定");
         return;
     }
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
     runtimeLogger_.write(L"[lifecycle] restart requested");
     requestQuit();
+}
+
+void App::onUiThreadHung(const ui_watchdog::UiHangInfo& info) {
+    // 运行在看门狗线程：卡死的显示线程无法在进程内恢复，主线程也可能正同步
+    // 等待它，因此只访问日志器和启动后不再变化的字段，直接结束进程，不走析构。
+    const bool quitting = shutdownRequested_.load();
+    runtimeLogger_.writef(
+        L"[watchdog] ui-thread-hung role=%s tid=%lu hwnd=%p hung=%llums quitting=%d "
+        L"after-hang=%d",
+        info.role, static_cast<unsigned long>(info.threadId), info.hwnd,
+        static_cast<unsigned long long>(info.hungMs), quitting ? 1 : 0,
+        startedAfterUiHang_ ? 1 : 0);
+    if (quitting) {
+        runtimeLogger_.flushSync();
+        TerminateProcess(GetCurrentProcess(), 1);
+        return;
+    }
+    if (startedAfterUiHang_ && GetTickCount64() - startedTickMs_ < kRepeatedUiHangWindowMs) {
+        runtimeLogger_.write(L"[watchdog] restart suppressed: repeated hang within 5m");
+        runtimeLogger_.flushSync();
+        TerminateProcess(GetCurrentProcess(), 1);
+        return;
+    }
+    const std::wstring executable = currentExecutablePath();
+    if (executable.empty()) {
+        runtimeLogger_.write(L"[watchdog] restart failed: executable path unavailable");
+    } else if (const DWORD error = launchRestartProcess(executable, true);
+               error != ERROR_SUCCESS) {
+        runtimeLogger_.writef(L"[watchdog] restart failed error=%lu", error);
+    } else {
+        runtimeLogger_.write(L"[watchdog] restart launched");
+    }
+    runtimeLogger_.flushSync();
+    TerminateProcess(GetCurrentProcess(), 1);
 }
 
 void App::requestQuit() {
@@ -205,11 +266,19 @@ int App::messageLoop() {
     return 0;
 }
 
-bool App::initialize(HINSTANCE inst, bool wantTaskbar) {
+bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) {
+    startedAfterUiHang_ = startedAfterUiHang;
+    startedTickMs_ = GetTickCount64();
     loadSettings();
     applyUiFont();
     idle_.prepareIdleApps();
     initializeRuntimeLogger();
+    if (startedAfterUiHang_)
+        runtime_log::writef(L"[watchdog] started after ui-thread hang restart");
+    // 先于任何显示线程创建启动，宿主创建阶段的卡死同样纳入判定。
+    if (!uiHangWatchdog_.start(
+            [this](const ui_watchdog::UiHangInfo& info) { onUiThreadHung(info); }))
+        runtime_log::writef(L"[watchdog] start failed");
     // 无命令行参数时始终开启任务栏歌词（沿用原"所有宿主都关闭则强制任务栏"的行为，
     // 避免用户关闭后找不到显示入口；运行中仍可通过托盘菜单随时关闭）
     if (!createTrayWindow(inst)) {
@@ -333,6 +402,7 @@ struct StartupOptions {
     bool valid = true;
     bool verifyRelease = false;
     bool wantTaskbar = true;
+    bool afterUiHang = false;
     DWORD restartParent = 0;
 };
 
@@ -362,6 +432,8 @@ StartupOptions parseStartupOptions() {
             }
             if (wcscmp(verifyArgv[i], L"--taskbar") == 0)
                 options.wantTaskbar = true;
+            if (wcscmp(verifyArgv[i], L"--after-ui-hang") == 0)
+                options.afterUiHang = true;
             if (wcscmp(verifyArgv[i], L"--verify-release") == 0) {
                 options.verifyRelease = true;
                 break;
@@ -391,7 +463,9 @@ int runApplication() {
     if (options.restartParent != 0) {
         HANDLE parentProcess = OpenProcess(SYNCHRONIZE, FALSE, options.restartParent);
         if (parentProcess) {
-            const DWORD result = WaitForSingleObject(parentProcess, INFINITE);
+            // 手动重启保持无限等待；卡死重启时旧进程可能无法结束，超时后静默放弃。
+            const DWORD result = WaitForSingleObject(
+                parentProcess, options.afterUiHang ? kUiHangRestartParentWaitMs : INFINITE);
             CloseHandle(parentProcess);
             if (result != WAIT_OBJECT_0)
                 return 1;
@@ -406,6 +480,11 @@ int runApplication() {
         CreateMutexW(nullptr, TRUE,
                      L"Local\\QQMusicLyric.SingleInstance.{7E3A9C41-2B5D-4F1E-9A6C-0D8B3E5F2A74}");
     if (singleInstance && GetLastError() == ERROR_ALREADY_EXISTS) {
+        // 卡死重启由程序自动发起，用户未主动启动，不弹出重复运行提示。
+        if (options.afterUiHang) {
+            CloseHandle(singleInstance);
+            return 1;
+        }
         message_dialog::showModal(GetModuleHandleW(nullptr), nullptr, L"QQ 音乐任务栏歌词",
                                   L"QQ 音乐任务栏歌词已在运行中，请勿重复启动。", L"确定");
         CloseHandle(singleInstance);
@@ -432,7 +511,7 @@ int runApplication() {
 
     ConsoleCtrlGuard consoleCtrlGuard;
     App app;
-    if (!app.initialize(GetModuleHandleW(nullptr), options.wantTaskbar))
+    if (!app.initialize(GetModuleHandleW(nullptr), options.wantTaskbar, options.afterUiHang))
         return 1;
     consoleCtrlGuard.bind(app);
     const int exitCode = app.messageLoop();

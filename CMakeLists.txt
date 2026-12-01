@@ -174,6 +174,7 @@ add_executable(WindowsTaskbarLyrics
     src/media/audio_spectrum.cpp
     src/media/app_volume.cpp
     src/monitor/resource_monitor.cpp
+    src/monitor/ui_hang_watchdog.cpp
     src/idle/idle_quote_provider.cpp
     src/idle/ticktick_provider.cpp
     src/graphics/bitmap_renderer.cpp

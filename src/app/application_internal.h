@@ -30,6 +30,7 @@
 #include "media/playback_controller.h"
 #include "media/track_identity.h"
 #include "logging/runtime_logger.h"
+#include "monitor/ui_hang_watchdog.h"
 #include "settings/settings_store.h"
 #include "settings/app_settings.h"
 #include "model/taskbar_appearance.h"
@@ -50,6 +51,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <cstdio>
 #include <cwctype>
 #include <exception>
@@ -186,12 +188,13 @@ class App {
 public:
     App() = default;
     ~App();
-    bool initialize(HINSTANCE inst, bool wantTaskbar);
+    bool initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang);
     int messageLoop();
     void finish();
     void requestQuitAsync() const noexcept;
 
 private:
+    void onUiThreadHung(const ui_watchdog::UiHangInfo& info);
     void dispatchThreadMessage(const MSG& msg);
     bool translateDialogMessage(MSG& msg);
     AppSettings settings_;
@@ -257,7 +260,12 @@ private:
     std::vector<std::wstring> dockQuickAppActions_;
     UINT taskbarCreatedMsg_ =
         0; // Explorer 重启广播（只有顶层窗口收得到，托盘窗口不能用 HWND_MESSAGE）
-    bool shutdownRequested_ = false;
+    // 主线程写入；卡死看门狗线程读取以区分退出过程中的卡死。
+    std::atomic<bool> shutdownRequested_{false};
+    // 由显示线程卡死自动重启拉起时置位，启动后只读，供看门狗判定短时间内重复卡死。
+    bool startedAfterUiHang_ = false;
+    ULONGLONG startedTickMs_ = 0;
+    ui_watchdog::UiHangWatchdog uiHangWatchdog_;
 
     // 滴答清单今日任务：普通用户 API 口令由 TickTickProvider 保存在 Windows
     // 凭据管理器；这里只保留连接状态和当前展示快照。

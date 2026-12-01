@@ -8461,7 +8461,8 @@ void TaskbarHost::applyAppearance(const TaskbarAppearance& appearance) {
 }
 
 TaskbarHost::TaskbarHost()
-    : callbacks_(std::make_unique<UiDispatcher>()), thread_(std::make_unique<UiThread>()) {
+    : callbacks_(std::make_unique<UiDispatcher>()),
+      thread_(std::make_unique<UiThread>(L"taskbar")) {
     thread_->invoke([this] {
         impl_ = std::make_shared<Impl>();
         runtime_log::writef(L"[ui][thread] role=taskbar thread=%lu", GetCurrentThreadId());
