@@ -36,10 +36,13 @@ void App::destroyTray() {
         KillTimer(hwnd, kTimerTaskbarDisplayRebuildRetry);
         KillTimer(hwnd, kTimerTaskbarMissingMonitorCheck);
         KillTimer(hwnd, kTimerFullscreenCheck);
+        KillTimer(hwnd, kTimerAutoUpdateCheck);
         taskbarAutoRestorePending_ = false;
         idle_.resetTickTickStartupRetry();
         idle_.setTimerWindow(nullptr);
         playback_.setTimerWindow(nullptr);
+        if (startupUpdateCheck_)
+            startupUpdateCheck_->setTimerWindow(nullptr, 0);
         // 先关闭可能打开的 Fluent 菜单（其窗口由托盘窗口所有）
         fluent::FluentMenu::dismiss();
         NOTIFYICONDATAW nid{};
@@ -305,7 +308,14 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         addItem(kCmdAutoStart, L"开机自启动", settings_icon::Kind::Trigger, autoStartEnabled());
         addSeparator();
         addItem(kCmdAbout, L"检查更新…", settings_icon::Kind::Download);
-        items.back().rightText = app_info::kVersion;
+        const update_service::UpdateSource updateSource =
+            settings_.useGiteeUpdateSource_ ? update_service::UpdateSource::Gitee
+                                            : update_service::UpdateSource::GitHub;
+        const std::wstring availableUpdate =
+            startupUpdateCheck_ ? startupUpdateCheck_->availableVersion(updateSource)
+                                : std::wstring{};
+        items.back().rightText = availableUpdate.empty() ? std::wstring(app_info::kVersion)
+                                                         : (L"新版本 " + availableUpdate);
         addItem(kCmdRestart, L"重启应用", settings_icon::Kind::Restart);
         addItem(kCmdExit, L"退出", settings_icon::Kind::Exit);
     }
@@ -627,6 +637,16 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TIMER && wp == kTimerTaskbarMissingMonitorCheck) {
         app->onMissingMonitorCheckTimer();
         return 0;
+    }
+    if (msg == WM_TIMER && wp == kTimerAutoUpdateCheck) {
+        if (app->startupUpdateCheck_)
+            app->startupUpdateCheck_->onTimer();
+        return 0;
+    }
+    if (msg == WM_POWERBROADCAST && wp == PBT_APMRESUMEAUTOMATIC) {
+        if (app->startupUpdateCheck_)
+            app->startupUpdateCheck_->onSystemResume();
+        return TRUE;
     }
     if (msg == kMsgDialogClosed) {
         app->onDialogClosed(static_cast<DialogKind>(wp));

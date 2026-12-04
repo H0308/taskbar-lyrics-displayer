@@ -89,6 +89,7 @@ constexpr UINT_PTR kTimerBackgroundSettingsSave = 8;
 constexpr UINT_PTR kTimerTaskbarDisplayRebuildRetry = 9;
 constexpr UINT_PTR kTimerFullscreenCheck = 10;
 constexpr UINT_PTR kTimerTaskbarMissingMonitorCheck = 11;
+constexpr UINT_PTR kTimerAutoUpdateCheck = 12;
 constexpr UINT kTaskbarAutoRestoreMs = 1000;
 constexpr UINT kTaskbarDisplayRebuildRetryMs = 500;
 constexpr int kTaskbarDisplayRebuildMaxRetries = 6;
@@ -146,6 +147,7 @@ constexpr int kCmdPlaybackSourceBase = kCmdPlaybackSourceAuto + 1;
 constexpr int kUpdatePromptReleasePage = 1;
 constexpr int kUpdatePromptDownload = 2;
 constexpr int kUpdatePromptAbout = 3;
+constexpr int kUpdatePromptSkipVersion = 4;
 enum class TaskbarCreateResult {
     Created,
     NoSpace,
@@ -303,6 +305,7 @@ private:
     D2D1_RECT_F updatePromptCurrentVersionRect_{};
     D2D1_RECT_F updatePromptLatestVersionRect_{};
     D2D1_RECT_F updatePromptSourceRect_{};
+    D2D1_RECT_F updatePromptSkipRect_{};
     D2D1_RECT_F updatePromptReleasePageRect_{};
     D2D1_RECT_F updatePromptDownloadRect_{};
     D2D1_RECT_F updatePromptAboutRect_{};
@@ -735,6 +738,7 @@ private:
     bool launchUpdateInstaller(const std::wstring& path);
     void onDialogClosed(DialogKind kind);
     void setAutoCheckOnStartup(bool enabled);
+    void applyUpdateCheckPersistedState(const StartupUpdateCheck::PersistedState& state);
     void pickQqLocalLyricsPath();
     void applyQqLocalLyricsPath(const std::wstring& path);
     void pickCustomLocalLyricsPath();

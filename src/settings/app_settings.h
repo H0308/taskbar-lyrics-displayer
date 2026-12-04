@@ -130,8 +130,14 @@ struct AppSettings {
     int progressBackgroundOpacity_ = 25;
     int taskbarBackground_ = 0;
     int coverBackgroundOpacity_ = 60;
-    bool autoCheckOnStartup_ = true;
+    bool autoCheckOnStartup_ = true; // 自动检查更新（涵盖启动后与运行期间）
     bool useGiteeUpdateSource_ = false;
+    int64_t updateLastCheckUnixSec_ = 0;
+    std::string updateGithubEtag_;
+    std::wstring updateGithubEtagVersion_;
+    std::string updateGiteeEtag_;
+    std::wstring updateGiteeEtagVersion_;
+    std::wstring skippedUpdateVersion_;
     bool lyricFollowAlbum_ = false;
     bool secondaryLyricEnabled_ = true;
     bool preferRomanization_ = false;

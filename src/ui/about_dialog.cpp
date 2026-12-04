@@ -192,6 +192,8 @@ struct AboutDialog::Impl {
     std::function<void(bool)> onAutoCheckChanged;
     std::function<void(bool)> onUpdateSourceChanged;
     std::function<bool(const std::wstring&)> onInstallUpdate;
+    std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
+        onCheckResult;
     std::optional<update_service::ReleaseInfo> latestRelease;
     std::shared_ptr<std::atomic_bool> downloadCancel;
     std::wstring downloadedInstallerPath;
@@ -474,8 +476,8 @@ struct AboutDialog::Impl {
         painter.fillRoundRect(p.cardFill, infoCardRect, fluent::metrics::cardRadius);
         painter.strokeRoundRect(p.cardStroke, infoCardRect, 1.0f, fluent::metrics::cardRadius);
         painter.drawText(versionText, painter.textFormat(fluent::font_sizes::label, 400), versionRect, p.text);
-        painter.drawText(L"启动时自动检查更新", painter.textFormat(fluent::font_sizes::label, 400), autoCheckLabelRect,
-                         p.textSecondary);
+        painter.drawText(L"自动检查更新", painter.textFormat(fluent::font_sizes::label, 400),
+                         autoCheckLabelRect, p.textSecondary);
         drawToggle(painter, autoSwitchRect, autoCheckOnStartup);
         drawButton(painter, projectRect, L"GitHub", false, kIdProjectButton,
                    AboutButtonIcon::GitHub);
@@ -808,6 +810,8 @@ struct AboutDialog::Impl {
                                 update_service::updateStateName(result->state),
                                 result->version.c_str(),
                                 update_service::updateSourceName(updateSource));
+            if (wp == 0 && onCheckResult)
+                onCheckResult(updateSource, *result);
             const bool shouldDownloadAfterCheck = downloadAfterCheck;
             downloadAfterCheck = false;
             checking = false;
@@ -1145,12 +1149,12 @@ AboutDialog::~AboutDialog() {
     destroy();
 }
 
-bool AboutDialog::create(HINSTANCE inst, HWND parent, bool autoCheckOnStartup,
-                         bool useGiteeUpdateSource,
-                         std::function<void(bool)> onAutoCheckChanged,
-                         std::function<void(bool)> onUpdateSourceChanged,
-                         std::function<bool(const std::wstring&)> onInstallUpdate,
-                         StartupUpdateCheck* startupCheck) {
+bool AboutDialog::create(
+    HINSTANCE inst, HWND parent, bool autoCheckOnStartup, bool useGiteeUpdateSource,
+    std::function<void(bool)> onAutoCheckChanged, std::function<void(bool)> onUpdateSourceChanged,
+    std::function<bool(const std::wstring&)> onInstallUpdate, StartupUpdateCheck* startupCheck,
+    std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
+        onCheckResult) {
     impl_->notifyHwnd = parent; // 仅用于关闭通知；托盘窗口不能作为普通窗口的可见所有者。
     impl_->inst = inst;
     impl_->autoCheckOnStartup = autoCheckOnStartup;
@@ -1159,6 +1163,7 @@ bool AboutDialog::create(HINSTANCE inst, HWND parent, bool autoCheckOnStartup,
     impl_->onAutoCheckChanged = std::move(onAutoCheckChanged);
     impl_->onUpdateSourceChanged = std::move(onUpdateSourceChanged);
     impl_->onInstallUpdate = std::move(onInstallUpdate);
+    impl_->onCheckResult = std::move(onCheckResult);
     impl_->downloadAfterCheck = false;
     impl_->checking = false;
     impl_->downloading = false;
@@ -1202,12 +1207,12 @@ bool AboutDialog::create(HINSTANCE inst, HWND parent, bool autoCheckOnStartup,
                                      kMinClientWidthDip, kMinClientHeightDip);
     app_icon::applyWindowIcon(impl_->hwnd);
 
-    // 弹窗触发下载时复用启动检查结果；界面仍只在用户打开时创建。
+    // 弹窗触发下载时复用后台检查缓存的 Release；wp=1 标记为缓存回填，避免反向覆盖检查时间。
     if (startupCheck) {
-        if (auto available = startupCheck->takeAvailableResult(impl_->updateSource)) {
+        if (auto available = startupCheck->cachedAvailableResult(impl_->updateSource)) {
             impl_->activeRequest = available->requestId;
             auto result = std::make_unique<update_service::UpdateCheckResult>(std::move(*available));
-            impl_->handle(kMsgUpdateReady, 0, reinterpret_cast<LPARAM>(result.release()));
+            impl_->handle(kMsgUpdateReady, 1, reinterpret_cast<LPARAM>(result.release()));
         }
     }
     return true;
@@ -1236,6 +1241,10 @@ void AboutDialog::destroy() {
 
 bool AboutDialog::isOpen() const {
     return impl_->hwnd != nullptr && IsWindow(impl_->hwnd);
+}
+
+bool AboutDialog::isUpdateBusy() const {
+    return isOpen() && (impl_->checking || impl_->downloading || impl_->installingUpdate);
 }
 
 HWND AboutDialog::hwnd() const {

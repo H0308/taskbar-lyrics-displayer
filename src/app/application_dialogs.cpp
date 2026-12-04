@@ -1016,7 +1016,6 @@ void App::layoutUpdatePrompt() {
     const float w = std::max(0.0f, static_cast<float>(rc.right - rc.left) / s);
     const float h = std::max(0.0f, static_cast<float>(rc.bottom - rc.top) / s);
     const float pad = fluent::metrics::pagePadding;
-    const float gap = fluent::metrics::controlGap;
     const float titleH = 30.0f;
     const float subtitleH = 20.0f;
     const float titleW = 112.0f;
@@ -1040,19 +1039,23 @@ void App::layoutUpdatePrompt() {
 
     const float buttonH = fluent::metrics::controlHeight;
     const float buttonY = h - pad - buttonH;
-    const float releaseW = 128.0f;
-    const float downloadW = 112.0f;
-    const float aboutW = 128.0f;
-    const float totalW = releaseW + downloadW + aboutW + gap * 2.0f;
+    const float buttonGap = fluent::metrics::compactGap;
+    const float skipW = 96.0f;
+    const float releaseW = 112.0f;
+    const float downloadW = 96.0f;
+    const float aboutW = 112.0f;
+    const float totalW = skipW + releaseW + downloadW + aboutW + buttonGap * 3.0f;
     const float buttonX = std::max(pad, (w - totalW) * 0.5f);
+    updatePromptSkipRect_ = D2D1::RectF(buttonX, buttonY, buttonX + skipW, buttonY + buttonH);
     updatePromptReleasePageRect_ =
-        D2D1::RectF(buttonX, buttonY, buttonX + releaseW, buttonY + buttonH);
+        D2D1::RectF(updatePromptSkipRect_.right + buttonGap, buttonY,
+                    updatePromptSkipRect_.right + buttonGap + releaseW, buttonY + buttonH);
     updatePromptDownloadRect_ =
-        D2D1::RectF(updatePromptReleasePageRect_.right + gap, buttonY,
-                    updatePromptReleasePageRect_.right + gap + downloadW, buttonY + buttonH);
+        D2D1::RectF(updatePromptReleasePageRect_.right + buttonGap, buttonY,
+                    updatePromptReleasePageRect_.right + buttonGap + downloadW, buttonY + buttonH);
     updatePromptAboutRect_ =
-        D2D1::RectF(updatePromptDownloadRect_.right + gap, buttonY,
-                    updatePromptDownloadRect_.right + gap + aboutW, buttonY + buttonH);
+        D2D1::RectF(updatePromptDownloadRect_.right + buttonGap, buttonY,
+                    updatePromptDownloadRect_.right + buttonGap + aboutW, buttonY + buttonH);
 }
 
 void App::drawUpdatePromptButton(fluent::FluentDialogSurface::Painter& painter,
@@ -1099,6 +1102,8 @@ void App::paintUpdatePrompt(fluent::FluentDialogSurface::Painter& painter, float
     painter.drawText(std::wstring(L"最新版本：") + updatePromptLatestVersion_,
                      painter.textFormat(14.0f, 600), updatePromptLatestVersionRect_, p.text);
 
+    drawUpdatePromptButton(painter, updatePromptSkipRect_, L"跳过此版本", false,
+                           kUpdatePromptSkipVersion);
     drawUpdatePromptButton(painter, updatePromptReleasePageRect_, L"跳转到发布页", false,
                            kUpdatePromptReleasePage);
     drawUpdatePromptButton(painter, updatePromptDownloadRect_, L"下载更新", true,
@@ -1111,6 +1116,8 @@ int App::hitTestUpdatePrompt(float x, float y) const {
     auto contains = [x, y](const D2D1_RECT_F& rect) {
         return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
     };
+    if (contains(updatePromptSkipRect_))
+        return kUpdatePromptSkipVersion;
     if (contains(updatePromptReleasePageRect_))
         return kUpdatePromptReleasePage;
     if (contains(updatePromptDownloadRect_))
@@ -1121,7 +1128,8 @@ int App::hitTestUpdatePrompt(float x, float y) const {
 }
 
 void App::focusStepUpdatePrompt(int direction) {
-    constexpr int ids[] = {kUpdatePromptReleasePage, kUpdatePromptDownload, kUpdatePromptAbout};
+    constexpr int ids[] = {kUpdatePromptSkipVersion, kUpdatePromptReleasePage,
+                           kUpdatePromptDownload, kUpdatePromptAbout};
     int index = 0;
     for (int i = 0; i < static_cast<int>(std::size(ids)); ++i) {
         if (ids[i] == updatePromptFocusedId_) {
@@ -1142,17 +1150,27 @@ void App::closeUpdatePrompt() {
 }
 
 void App::onUpdatePromptCommand(int command) {
-    if (command != kUpdatePromptReleasePage && command != kUpdatePromptDownload &&
-        command != kUpdatePromptAbout)
+    if (command != kUpdatePromptSkipVersion && command != kUpdatePromptReleasePage &&
+        command != kUpdatePromptDownload && command != kUpdatePromptAbout)
         return;
 
-    const wchar_t* action = command == kUpdatePromptReleasePage ? L"open-release-page"
-                            : command == kUpdatePromptDownload  ? L"download"
-                                                                : L"open-about";
-    runtime_log::writef(L"[action][update-prompt] command=%s", action);
+    const wchar_t* action = command == kUpdatePromptSkipVersion  ? L"skip-version"
+                            : command == kUpdatePromptReleasePage ? L"open-release-page"
+                            : command == kUpdatePromptDownload    ? L"download"
+                                                                  : L"open-about";
+    const std::wstring latestVersion = updatePromptLatestVersion_;
     const bool useGiteeSource = updatePromptUseGiteeSource_;
+    runtime_log::writef(L"[action][update-prompt] command=%s version=%s", action,
+                        latestVersion.c_str());
     closeUpdatePrompt();
-    if (command == kUpdatePromptReleasePage) {
+    if (command == kUpdatePromptSkipVersion) {
+        if (startupUpdateCheck_) {
+            startupUpdateCheck_->skipVersion(latestVersion);
+        } else {
+            settings_.skippedUpdateVersion_ = update_service::displayVersion(latestVersion);
+            saveSettings();
+        }
+    } else if (command == kUpdatePromptReleasePage) {
         const wchar_t* releasePage =
             useGiteeSource ? app_info::kGiteeLatestReleasePage : app_info::kLatestReleasePage;
         ShellExecuteW(nullptr, L"open", releasePage, nullptr, nullptr, SW_SHOWNORMAL);
@@ -1330,7 +1348,6 @@ void App::onDialogClosed(DialogKind kind) {
 void App::showAbout(bool downloadUpdate) {
     runtime_log::writef(L"[action][dialog] open=about download-update=%d", downloadUpdate ? 1 : 0);
     if (aboutDialog && aboutDialog->isOpen()) {
-        startupUpdateCheck_.reset();
         aboutDialog->show(downloadUpdate);
         return;
     }
@@ -1344,14 +1361,20 @@ void App::showAbout(bool downloadUpdate) {
                     return;
                 settings_.useGiteeUpdateSource_ = useGitee;
                 runtime_log::writef(L"[action][update] source=%s", useGitee ? L"gitee" : L"github");
+                if (startupUpdateCheck_)
+                    startupUpdateCheck_->setUseGiteeUpdateSource(useGitee);
                 saveSettings();
             },
             [this](const std::wstring& path) { return launchUpdateInstaller(path); },
-            startupUpdateCheck_.get())) {
+            startupUpdateCheck_.get(),
+            [this](update_service::UpdateSource source,
+                   const update_service::UpdateCheckResult& result) {
+                if (startupUpdateCheck_)
+                    startupUpdateCheck_->recordManualCheckResult(source, result);
+            })) {
         aboutDialog.reset();
         return;
     }
-    startupUpdateCheck_.reset();
     aboutDialog->show(downloadUpdate);
 }
 

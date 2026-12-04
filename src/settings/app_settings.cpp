@@ -593,6 +593,16 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     coverBackgroundOpacity_ = std::clamp(j.value("coverBackgroundOpacity", 60), 0, 100);
     autoCheckOnStartup_ = j.value("autoCheckOnStartup", true);
     useGiteeUpdateSource_ = j.value("updateSource", std::string("github")) == "gitee";
+    updateLastCheckUnixSec_ = std::max<int64_t>(0, j.value("updateLastCheckTime", int64_t{0}));
+    updateGithubEtag_ = j.value("updateGithubEtag", std::string());
+    if (updateGithubEtag_.size() > 256)
+        updateGithubEtag_.clear();
+    updateGithubEtagVersion_ = wideOf(j.value("updateGithubEtagVersion", std::string()));
+    updateGiteeEtag_ = j.value("updateGiteeEtag", std::string());
+    if (updateGiteeEtag_.size() > 256)
+        updateGiteeEtag_.clear();
+    updateGiteeEtagVersion_ = wideOf(j.value("updateGiteeEtagVersion", std::string()));
+    skippedUpdateVersion_ = wideOf(j.value("skippedUpdateVersion", std::string()));
     lyricFollowAlbum_ = j.value("lyricFollowAlbum", false);
     if (j.contains("secondaryLyricEnabled") || j.contains("secondaryLyricType")) {
         secondaryLyricEnabled_ = j.value("secondaryLyricEnabled", true);
@@ -913,6 +923,12 @@ nlohmann::json AppSettings::toJson() const {
     j["coverBackgroundOpacity"] = coverBackgroundOpacity_;
     j["autoCheckOnStartup"] = autoCheckOnStartup_;
     j["updateSource"] = useGiteeUpdateSource_ ? "gitee" : "github";
+    j["updateLastCheckTime"] = updateLastCheckUnixSec_;
+    j["updateGithubEtag"] = updateGithubEtag_;
+    j["updateGithubEtagVersion"] = utf8Of(updateGithubEtagVersion_);
+    j["updateGiteeEtag"] = updateGiteeEtag_;
+    j["updateGiteeEtagVersion"] = utf8Of(updateGiteeEtagVersion_);
+    j["skippedUpdateVersion"] = utf8Of(skippedUpdateVersion_);
     j["lyricFollowAlbum"] = lyricFollowAlbum_;
     j["secondaryLyricEnabled"] = secondaryLyricEnabled_;
     j["secondaryLyricType"] = preferRomanization_ ? "romanization" : "translation";

@@ -1415,7 +1415,26 @@ void App::setAutoCheckOnStartup(bool enabled) {
     if (settings_.autoCheckOnStartup_ == enabled)
         return;
     settings_.autoCheckOnStartup_ = enabled;
-    runtime_log::writef(L"[action][update] auto-check-on-startup=%s", enabled ? L"on" : L"off");
+    runtime_log::writef(L"[action][update] auto-check=%s", enabled ? L"on" : L"off");
+    if (startupUpdateCheck_)
+        startupUpdateCheck_->setEnabled(enabled);
+    saveSettings();
+}
+
+void App::applyUpdateCheckPersistedState(const StartupUpdateCheck::PersistedState& state) {
+    if (settings_.updateLastCheckUnixSec_ == state.lastCheckUnixSec &&
+        settings_.updateGithubEtag_ == state.githubEtag &&
+        settings_.updateGithubEtagVersion_ == state.githubEtagVersion &&
+        settings_.updateGiteeEtag_ == state.giteeEtag &&
+        settings_.updateGiteeEtagVersion_ == state.giteeEtagVersion &&
+        settings_.skippedUpdateVersion_ == state.skippedVersion)
+        return;
+    settings_.updateLastCheckUnixSec_ = state.lastCheckUnixSec;
+    settings_.updateGithubEtag_ = state.githubEtag;
+    settings_.updateGithubEtagVersion_ = state.githubEtagVersion;
+    settings_.updateGiteeEtag_ = state.giteeEtag;
+    settings_.updateGiteeEtagVersion_ = state.giteeEtagVersion;
+    settings_.skippedUpdateVersion_ = state.skippedVersion;
     saveSettings();
 }
 

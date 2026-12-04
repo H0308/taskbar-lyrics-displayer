@@ -1,5 +1,7 @@
 #pragma once
 
+#include "update/update_service.h"
+
 #include <windows.h>
 
 #include <functional>
@@ -17,15 +19,19 @@ public:
     AboutDialog(const AboutDialog&) = delete;
     AboutDialog& operator=(const AboutDialog&) = delete;
 
-    bool create(HINSTANCE inst, HWND parent, bool autoCheckOnStartup = true,
-                bool useGiteeUpdateSource = false,
-                std::function<void(bool)> onAutoCheckChanged = {},
-                std::function<void(bool)> onUpdateSourceChanged = {},
-                std::function<bool(const std::wstring&)> onInstallUpdate = {},
-                StartupUpdateCheck* startupCheck = nullptr);
+    bool create(
+        HINSTANCE inst, HWND parent, bool autoCheckOnStartup = true,
+        bool useGiteeUpdateSource = false,
+        std::function<void(bool)> onAutoCheckChanged = {},
+        std::function<void(bool)> onUpdateSourceChanged = {},
+        std::function<bool(const std::wstring&)> onInstallUpdate = {},
+        StartupUpdateCheck* startupCheck = nullptr,
+        std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
+            onCheckResult = {});
     void show(bool downloadUpdate = false);
     void destroy();
     bool isOpen() const;
+    bool isUpdateBusy() const;
     HWND hwnd() const;
 
 private:

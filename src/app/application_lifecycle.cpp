@@ -285,12 +285,28 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
         runtime_log::writef(L"failed to create tray window");
         return false;
     }
-    // 对话框按需创建；启动检查通过主线程队列接收结果，不预创建关于界面。
-    if (settings_.autoCheckOnStartup_) {
-        startupUpdateCheck_ = std::make_unique<StartupUpdateCheck>(
-            settings_.useGiteeUpdateSource_,
-            [this](const std::wstring& version) { showUpdatePrompt(version); });
-    }
+    // 对话框按需创建；后台更新检查常驻运行，按启动延迟、冷却周期与唤醒事件调度。
+    StartupUpdateCheck::PersistedState updateState;
+    updateState.lastCheckUnixSec = settings_.updateLastCheckUnixSec_;
+    updateState.githubEtag = settings_.updateGithubEtag_;
+    updateState.githubEtagVersion = settings_.updateGithubEtagVersion_;
+    updateState.giteeEtag = settings_.updateGiteeEtag_;
+    updateState.giteeEtagVersion = settings_.updateGiteeEtagVersion_;
+    updateState.skippedVersion = settings_.skippedUpdateVersion_;
+    StartupUpdateCheck::Callbacks updateCallbacks;
+    updateCallbacks.onAvailable = [this](const std::wstring& version) {
+        showUpdatePrompt(version);
+    };
+    updateCallbacks.onPersistState = [this](const StartupUpdateCheck::PersistedState& state) {
+        applyUpdateCheckPersistedState(state);
+    };
+    updateCallbacks.isManualCheckBusy = [this]() {
+        return aboutDialog && aboutDialog->isUpdateBusy();
+    };
+    startupUpdateCheck_ = std::make_unique<StartupUpdateCheck>(
+        settings_.autoCheckOnStartup_, settings_.useGiteeUpdateSource_, std::move(updateState),
+        std::move(updateCallbacks));
+    startupUpdateCheck_->setTimerWindow(trayHwnd, kTimerAutoUpdateCheck);
     if (wantTaskbar) {
         const TaskbarCreateResult result = createTaskbar(inst);
         if (result == TaskbarCreateResult::Failed) {
