@@ -172,6 +172,7 @@ std::wstring normalizeIdleCustomWelcome(std::wstring text);
 bool validExePath(const std::wstring& path);
 std::wstring fallbackExeName(const std::wstring& path);
 std::wstring configDir();
+void registerProcessNotificationIdentity();
 bool autoStartEnabled();
 bool setAutoStart(bool enable);
 AudioSessionTarget audioTargetForSnapshot(const SmtcSnapshot& snap);
@@ -299,6 +300,7 @@ private:
     fluent::FluentDialogSurface updatePromptSurface_;
     std::wstring updatePromptLatestVersion_;
     bool updatePromptUseGiteeSource_ = false;
+    bool updatePromptPreview_ = false;
     D2D1_RECT_F updatePromptTitleRect_{};
     D2D1_RECT_F updatePromptSubtitleRect_{};
     D2D1_RECT_F updatePromptVersionCardRect_{};
@@ -722,7 +724,11 @@ private:
     void applyUiFont();
     void showFontColorDialog();
     void showAbout(bool downloadUpdate = false);
-    void showUpdatePrompt(const std::wstring& latestVersion);
+    void openOrFocusAbout();
+    void notifyUpdateAvailable(const std::wstring& latestVersion);
+    void previewUpdateNotification(bool useSystemNotification);
+    void showUpdateSystemNotification(const std::wstring& latestVersion, bool preview = false);
+    void showUpdatePrompt(const std::wstring& latestVersion, bool preview = false);
     void onTaskbarPlacementStatus(TaskbarPlacementStatus status);
     void handleTaskbarNoSpace();
     void showTaskbarSpacePrompt();
@@ -738,6 +744,7 @@ private:
     bool launchUpdateInstaller(const std::wstring& path);
     void onDialogClosed(DialogKind kind);
     void setAutoCheckOnStartup(bool enabled);
+    void setUseSystemUpdateNotification(bool useSystem);
     void applyUpdateCheckPersistedState(const StartupUpdateCheck::PersistedState& state);
     void pickQqLocalLyricsPath();
     void applyQqLocalLyricsPath(const std::wstring& path);

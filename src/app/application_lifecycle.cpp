@@ -295,7 +295,7 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     updateState.skippedVersion = settings_.skippedUpdateVersion_;
     StartupUpdateCheck::Callbacks updateCallbacks;
     updateCallbacks.onAvailable = [this](const std::wstring& version) {
-        showUpdatePrompt(version);
+        notifyUpdateAvailable(version);
     };
     updateCallbacks.onPersistState = [this](const StartupUpdateCheck::PersistedState& state) {
         applyUpdateCheckPersistedState(state);
@@ -516,6 +516,8 @@ int runApplication() {
         ~TimerResolution() { timeEndPeriod(1); }
     } timerResolution;
     winrt::init_apartment();
+    // 必须在创建托盘图标和窗口前注册进程 AUMID，使 Windows 系统通知标题显示应用中文名。
+    registerProcessNotificationIdentity();
     // 主线程上的 WinRT 线程局部缓存（例如 UISettings）必须在 uninit_apartment() 前释放。
     struct WinrtThreadResourcesGuard {
         ~WinrtThreadResourcesGuard() {

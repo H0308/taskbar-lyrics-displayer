@@ -44,7 +44,23 @@ find_package(TagLib CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
 
-# 生成资源脚本（嵌入深浅主题 ICO 图标）
+# 从 app_info.h 同步版本号给资源脚本（VS_VERSION_INFO），避免多处维护漂移。
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app_info.h")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/app_info.h" _app_info_content)
+if(_app_info_content MATCHES "kVersion\\[\\][ \t]*=[ \t]*L\"([0-9]+)\\.([0-9]+)\\.([0-9]+)\"")
+    set(APP_VERSION_MAJOR "${CMAKE_MATCH_1}")
+    set(APP_VERSION_MINOR "${CMAKE_MATCH_2}")
+    set(APP_VERSION_PATCH "${CMAKE_MATCH_3}")
+    set(APP_VERSION_STRING "${APP_VERSION_MAJOR}.${APP_VERSION_MINOR}.${APP_VERSION_PATCH}")
+else()
+    set(APP_VERSION_MAJOR "0")
+    set(APP_VERSION_MINOR "0")
+    set(APP_VERSION_PATCH "0")
+    set(APP_VERSION_STRING "0.0.0")
+endif()
+
+# 生成资源脚本（嵌入深浅主题 ICO 图标与版本信息）
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/resource.rc.in
                ${CMAKE_CURRENT_BINARY_DIR}/resource.rc @ONLY)
 

@@ -70,6 +70,38 @@ void App::updateTrayIcon() {
     Shell_NotifyIconW(NIM_ADD, &nid);
 }
 
+void App::showUpdateSystemNotification(const std::wstring& latestVersion, bool preview) {
+    if (!trayHwnd || latestVersion.empty())
+        return;
+
+    const std::wstring visibleVersion = update_service::displayVersion(latestVersion);
+    const std::wstring title = preview ? L"发现新版本（预览）" : L"发现新版本";
+    const std::wstring body = L"检测到新版本 " + visibleVersion + L"，点击打开检查更新页面";
+
+    // 先清除旧通知，避免短时间内重复预览同一内容被系统静默合并。
+    NOTIFYICONDATAW clearNid{};
+    clearNid.cbSize = sizeof(clearNid);
+    clearNid.hWnd = trayHwnd;
+    clearNid.uID = kTrayIconId;
+    clearNid.uFlags = NIF_INFO;
+    clearNid.szInfo[0] = L'\0';
+    clearNid.szInfoTitle[0] = L'\0';
+    Shell_NotifyIconW(NIM_MODIFY, &clearNid);
+
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = trayHwnd;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+    nid.hBalloonIcon = app_icon::windowIcon();
+    wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(nid.szInfo, body.c_str(), _TRUNCATE);
+    const BOOL ok = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    runtime_log::writef(L"[action][update] system-notification version=%s preview=%d ok=%d",
+                        visibleVersion.c_str(), preview ? 1 : 0, ok ? 1 : 0);
+}
+
 std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                                                         const TaskbarHost* menuHost,
                                                         bool includePlaybackSources) {
@@ -654,6 +686,11 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == kTrayMsg && LOWORD(lp) == WM_RBUTTONUP) {
         app->showTrayMenu();
+        return 0;
+    }
+    if (msg == kTrayMsg && LOWORD(lp) == NIN_BALLOONUSERCLICK) {
+        runtime_log::writef(L"[action][update] system-notification-click");
+        app->openOrFocusAbout();
         return 0;
     }
     if (msg == WM_DISPLAYCHANGE) {

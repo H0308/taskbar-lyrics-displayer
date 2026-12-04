@@ -593,6 +593,8 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     coverBackgroundOpacity_ = std::clamp(j.value("coverBackgroundOpacity", 60), 0, 100);
     autoCheckOnStartup_ = j.value("autoCheckOnStartup", true);
     useGiteeUpdateSource_ = j.value("updateSource", std::string("github")) == "gitee";
+    useSystemUpdateNotification_ =
+        j.value("updateNotifyStyle", std::string("dialog")) == "system";
     updateLastCheckUnixSec_ = std::max<int64_t>(0, j.value("updateLastCheckTime", int64_t{0}));
     updateGithubEtag_ = j.value("updateGithubEtag", std::string());
     if (updateGithubEtag_.size() > 256)
@@ -923,6 +925,7 @@ nlohmann::json AppSettings::toJson() const {
     j["coverBackgroundOpacity"] = coverBackgroundOpacity_;
     j["autoCheckOnStartup"] = autoCheckOnStartup_;
     j["updateSource"] = useGiteeUpdateSource_ ? "gitee" : "github";
+    j["updateNotifyStyle"] = useSystemUpdateNotification_ ? "system" : "dialog";
     j["updateLastCheckTime"] = updateLastCheckUnixSec_;
     j["updateGithubEtag"] = updateGithubEtag_;
     j["updateGithubEtagVersion"] = utf8Of(updateGithubEtagVersion_);

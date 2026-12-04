@@ -132,6 +132,7 @@ struct AppSettings {
     int coverBackgroundOpacity_ = 60;
     bool autoCheckOnStartup_ = true; // 自动检查更新（涵盖启动后与运行期间）
     bool useGiteeUpdateSource_ = false;
+    bool useSystemUpdateNotification_ = false;
     int64_t updateLastCheckUnixSec_ = 0;
     std::string updateGithubEtag_;
     std::wstring updateGithubEtagVersion_;

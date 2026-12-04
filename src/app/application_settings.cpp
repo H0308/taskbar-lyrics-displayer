@@ -1360,6 +1360,7 @@ LRESULT CALLBACK App::updatePromptWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp
         app->updatePromptHwnd_ = nullptr;
         app->updatePromptHoverId_ = 0;
         app->updatePromptPressedId_ = 0;
+        app->updatePromptPreview_ = false;
         app->updatePromptLatestVersion_.clear();
         return 0;
     }
@@ -1418,6 +1419,14 @@ void App::setAutoCheckOnStartup(bool enabled) {
     runtime_log::writef(L"[action][update] auto-check=%s", enabled ? L"on" : L"off");
     if (startupUpdateCheck_)
         startupUpdateCheck_->setEnabled(enabled);
+    saveSettings();
+}
+
+void App::setUseSystemUpdateNotification(bool useSystem) {
+    if (settings_.useSystemUpdateNotification_ == useSystem)
+        return;
+    settings_.useSystemUpdateNotification_ = useSystem;
+    runtime_log::writef(L"[action][update] notify-style=%s", useSystem ? L"system" : L"dialog");
     saveSettings();
 }
 

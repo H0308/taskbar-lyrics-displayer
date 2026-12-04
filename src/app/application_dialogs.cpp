@@ -951,18 +951,66 @@ void App::pickCustomLocalLyricsPath() {
     }).detach();
 }
 
-void App::showUpdatePrompt(const std::wstring& latestVersion) {
+void App::notifyUpdateAvailable(const std::wstring& latestVersion) {
     if (latestVersion.empty())
         return;
-    runtime_log::writef(L"[action][update] prompt version=%s source=%s", latestVersion.c_str(),
-                        settings_.useGiteeUpdateSource_ ? L"gitee" : L"github");
-    if (updatePromptHwnd_) {
-        SetForegroundWindow(updatePromptHwnd_);
+    if (settings_.useSystemUpdateNotification_)
+        showUpdateSystemNotification(latestVersion, false);
+    else
+        showUpdatePrompt(latestVersion, false);
+}
+
+void App::previewUpdateNotification(bool useSystemNotification) {
+    const update_service::UpdateSource currentSource =
+        settings_.useGiteeUpdateSource_ ? update_service::UpdateSource::Gitee
+                                        : update_service::UpdateSource::GitHub;
+    std::wstring version = startupUpdateCheck_
+                               ? startupUpdateCheck_->availableVersion(currentSource)
+                               : std::wstring{};
+    if (version.empty()) {
+        if (auto parsed = update_service::parseVersion(app_info::kVersion);
+            parsed && !parsed->empty()) {
+            parsed->back() += 1;
+            for (size_t i = 0; i < parsed->size(); ++i) {
+                if (i > 0)
+                    version += L'.';
+                version += std::to_wstring((*parsed)[i]);
+            }
+        } else {
+            version = L"9.9.9";
+        }
+    }
+    if (useSystemNotification)
+        showUpdateSystemNotification(version, true);
+    else
+        showUpdatePrompt(version, true);
+}
+
+void App::openOrFocusAbout() {
+    if (aboutDialog && aboutDialog->isOpen()) {
+        aboutDialog->focusWindow();
         return;
+    }
+    showAbout(false);
+}
+
+void App::showUpdatePrompt(const std::wstring& latestVersion, bool preview) {
+    if (latestVersion.empty())
+        return;
+    runtime_log::writef(L"[action][update] prompt version=%s source=%s preview=%d",
+                        latestVersion.c_str(),
+                        settings_.useGiteeUpdateSource_ ? L"gitee" : L"github", preview ? 1 : 0);
+    if (updatePromptHwnd_) {
+        if (updatePromptPreview_ == preview && updatePromptLatestVersion_ == latestVersion) {
+            SetForegroundWindow(updatePromptHwnd_);
+            return;
+        }
+        closeUpdatePrompt();
     }
 
     updatePromptLatestVersion_ = latestVersion;
     updatePromptUseGiteeSource_ = settings_.useGiteeUpdateSource_;
+    updatePromptPreview_ = preview;
     updatePromptHoverId_ = 0;
     updatePromptPressedId_ = 0;
     updatePromptFocusedId_ = kUpdatePromptAbout;
@@ -991,10 +1039,12 @@ void App::showUpdatePrompt(const std::wstring& latestVersion) {
     const int h = rc.bottom - rc.top;
     const int x = work.left + ((work.right - work.left) - w) / 2;
     const int y = work.top + ((work.bottom - work.top) - h) / 2;
-    HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"发现新版本", style, x, y, w, h,
+    HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName,
+                                preview ? L"发现新版本（预览）" : L"发现新版本", style, x, y, w, h,
                                 nullptr, nullptr, wc.hInstance, this);
     if (!hwnd) {
         updatePromptLatestVersion_.clear();
+        updatePromptPreview_ = false;
         return;
     }
     fluent::ensureDialogMinimumSize(hwnd, style, exStyle, 500.0f, 280.0f);
@@ -1091,8 +1141,10 @@ void App::paintUpdatePrompt(fluent::FluentDialogSurface::Painter& painter, float
     painter.drawText(std::wstring(L"更新源：") +
                          (updatePromptUseGiteeSource_ ? L"Gitee" : L"GitHub"),
                      painter.textFormat(13.0f, 400), updatePromptSourceRect_, p.textSecondary);
-    painter.drawText(L"检测到新的正式版本，可选择查看详情或立即更新",
-                     painter.textFormat(13.0f, 400), updatePromptSubtitleRect_, p.textSecondary);
+    painter.drawText(
+        updatePromptPreview_ ? L"当前为软件弹窗预览，跳过操作不会保存为真实的忽略版本"
+                             : L"检测到新的正式版本，可选择查看详情或立即更新",
+        painter.textFormat(13.0f, 400), updatePromptSubtitleRect_, p.textSecondary);
 
     painter.fillRoundRect(p.cardFill, updatePromptVersionCardRect_, fluent::metrics::cardRadius);
     painter.strokeRoundRect(p.cardStroke, updatePromptVersionCardRect_, 1.0f,
@@ -1160,10 +1212,13 @@ void App::onUpdatePromptCommand(int command) {
                                                                   : L"open-about";
     const std::wstring latestVersion = updatePromptLatestVersion_;
     const bool useGiteeSource = updatePromptUseGiteeSource_;
-    runtime_log::writef(L"[action][update-prompt] command=%s version=%s", action,
-                        latestVersion.c_str());
+    const bool isPreview = updatePromptPreview_;
+    runtime_log::writef(L"[action][update-prompt] command=%s version=%s preview=%d", action,
+                        latestVersion.c_str(), isPreview ? 1 : 0);
     closeUpdatePrompt();
     if (command == kUpdatePromptSkipVersion) {
+        if (isPreview)
+            return;
         if (startupUpdateCheck_) {
             startupUpdateCheck_->skipVersion(latestVersion);
         } else {
@@ -1175,9 +1230,15 @@ void App::onUpdatePromptCommand(int command) {
             useGiteeSource ? app_info::kGiteeLatestReleasePage : app_info::kLatestReleasePage;
         ShellExecuteW(nullptr, L"open", releasePage, nullptr, nullptr, SW_SHOWNORMAL);
     } else if (command == kUpdatePromptDownload) {
-        showAbout(true);
+        if (isPreview)
+            openOrFocusAbout();
+        else
+            showAbout(true);
     } else {
-        showAbout();
+        if (isPreview)
+            openOrFocusAbout();
+        else
+            showAbout();
     }
 }
 
@@ -1354,7 +1415,7 @@ void App::showAbout(bool downloadUpdate) {
     aboutDialog = std::make_unique<AboutDialog>();
     if (!aboutDialog->create(
             GetModuleHandleW(nullptr), trayHwnd, settings_.autoCheckOnStartup_,
-            settings_.useGiteeUpdateSource_,
+            settings_.useGiteeUpdateSource_, settings_.useSystemUpdateNotification_,
             [this](bool enabled) { setAutoCheckOnStartup(enabled); },
             [this](bool useGitee) {
                 if (settings_.useGiteeUpdateSource_ == useGitee)
@@ -1365,6 +1426,8 @@ void App::showAbout(bool downloadUpdate) {
                     startupUpdateCheck_->setUseGiteeUpdateSource(useGitee);
                 saveSettings();
             },
+            [this](bool useSystem) { setUseSystemUpdateNotification(useSystem); },
+            [this](bool useSystem) { previewUpdateNotification(useSystem); },
             [this](const std::wstring& path) { return launchUpdateInstaller(path); },
             startupUpdateCheck_.get(),
             [this](update_service::UpdateSource source,

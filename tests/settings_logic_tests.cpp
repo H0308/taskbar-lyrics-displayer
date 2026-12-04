@@ -375,6 +375,7 @@ TEST_CASE("app_settings.update_check_state_persistence_and_sanitization") {
     AppSettings original;
     original.autoCheckOnStartup_ = false;
     original.useGiteeUpdateSource_ = true;
+    original.useSystemUpdateNotification_ = true;
     original.updateLastCheckUnixSec_ = 1796377757;
     original.updateGithubEtag_ = "W/\"gh-2250\"";
     original.updateGithubEtagVersion_ = L"2.25.0";
@@ -388,6 +389,7 @@ TEST_CASE("app_settings.update_check_state_persistence_and_sanitization") {
     loaded.readJson(serialized, false, migrateLog);
     EXPECT_FALSE(loaded.autoCheckOnStartup_);
     EXPECT_TRUE(loaded.useGiteeUpdateSource_);
+    EXPECT_TRUE(loaded.useSystemUpdateNotification_);
     EXPECT_EQ(loaded.updateLastCheckUnixSec_, 1796377757);
     EXPECT_EQ(loaded.updateGithubEtag_, std::string("W/\"gh-2250\""));
     EXPECT_EQ(loaded.updateGithubEtagVersion_, std::wstring(L"2.25.0"));
@@ -396,10 +398,12 @@ TEST_CASE("app_settings.update_check_state_persistence_and_sanitization") {
     EXPECT_EQ(loaded.skippedUpdateVersion_, std::wstring(L"2.25.0"));
 
     nlohmann::json dirty = serialized;
+    dirty["updateNotifyStyle"] = "unknown";
     dirty["updateLastCheckTime"] = -42;
     dirty["updateGithubEtag"] = std::string(300, 'a');
     AppSettings sanitized;
     sanitized.readJson(dirty, false, migrateLog);
+    EXPECT_FALSE(sanitized.useSystemUpdateNotification_);
     EXPECT_EQ(sanitized.updateLastCheckUnixSec_, 0);
     EXPECT_TRUE(sanitized.updateGithubEtag_.empty());
 }
