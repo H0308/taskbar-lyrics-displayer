@@ -38,9 +38,15 @@ struct AiConnectionResult {
     std::wstring message;
 };
 
+struct AiModelInfo {
+    std::wstring id;    // 请求时使用的模型标识
+    std::wstring name;  // 接口提供的显示名（display_name / name），缺失时为空
+    std::wstring group; // 服务商分组：id 中 “/” 前缀，否则取 owned_by
+};
+
 struct AiModelListResult {
     bool ok = false;
-    std::vector<std::wstring> models; // 已去重并按名称排序
+    std::vector<AiModelInfo> models; // 保留接口返回顺序，按 id 去重
     std::wstring error;
 };
 
@@ -54,7 +60,7 @@ uint64_t contentHash(const std::vector<std::wstring>& lines);
 std::string chatCompletionsUrl(const std::wstring& baseUrl);
 std::string modelsUrl(const std::wstring& baseUrl);
 // 解析 GET /models 的返回体（OpenAI 格式 data[].id）。
-bool parseModelList(const std::string& body, std::vector<std::wstring>& out);
+bool parseModelList(const std::string& body, std::vector<AiModelInfo>& out);
 // content 为模型回复正文；requested 中的每个行号都必须出现，否则整首作废。
 bool parseLineResponse(const std::string& content, size_t lineCount,
                        const std::vector<size_t>& requested, std::vector<std::wstring>& out);

@@ -1245,44 +1245,75 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
     if (!settingsDialog || !settingsDialog->isOpen())
         return;
 
-    // 菜单没有滚动能力；超过一屏的列表按名称顺序拆成多级子菜单，每级最多 kMaxItems 项。
+    // 保留接口返回顺序。菜单没有滚动能力：总数超过 kMaxItems 时按服务商分组为子菜单，
+    // 单个服务商仍超过上限时再按顺序拆成若干段。
     constexpr size_t kMaxItems = 20;
     const auto models =
-        std::make_shared<const std::vector<std::wstring>>(std::move(payload->result.models));
-    std::function<std::vector<fluent::FluentMenuItem>(size_t, size_t)> build =
-        [&](size_t begin, size_t end) {
-            std::vector<fluent::FluentMenuItem> items;
-            const size_t count = end - begin;
-            if (count <= kMaxItems) {
-                for (size_t i = begin; i < end; ++i) {
-                    fluent::FluentMenuItem item;
-                    item.id = static_cast<int>(i) + 1;
-                    item.text = (*models)[i];
-                    item.checked = (*models)[i] == settings_.aiModel_;
-                    items.push_back(std::move(item));
-                }
-                return items;
-            }
-            const size_t groupSize = (count + kMaxItems - 1) / kMaxItems;
-            for (size_t groupBegin = begin; groupBegin < end; groupBegin += groupSize) {
-                const size_t groupEnd = std::min(end, groupBegin + groupSize);
-                fluent::FluentMenuItem group;
-                group.text = (*models)[groupBegin] + L" … " + (*models)[groupEnd - 1];
-                group.submenu = build(groupBegin, groupEnd);
-                group.checked = std::any_of(models->begin() + static_cast<ptrdiff_t>(groupBegin),
-                                            models->begin() + static_cast<ptrdiff_t>(groupEnd),
-                                            [&](const std::wstring& model) {
-                                                return model == settings_.aiModel_;
-                                            });
-                items.push_back(std::move(group));
-            }
-            return items;
-        };
-    fluent::FluentMenu::show(settingsDialog->hwnd(), aiModelMenuPoint_, build(0, models->size()),
+        std::make_shared<const std::vector<AiModelInfo>>(std::move(payload->result.models));
+    auto modelItems = [&](const std::vector<size_t>& indices) {
+        std::vector<fluent::FluentMenuItem> items;
+        for (const size_t i : indices) {
+            const AiModelInfo& model = (*models)[i];
+            // 显示名在本级重复时（如多个服务商的同名模型）改用 id 区分。
+            const bool nameUnique =
+                !model.name.empty() &&
+                std::count_if(indices.begin(), indices.end(), [&](size_t other) {
+                    return (*models)[other].name == model.name;
+                }) == 1;
+            fluent::FluentMenuItem item;
+            item.id = static_cast<int>(i) + 1;
+            item.text = nameUnique ? model.name : model.id;
+            item.checked = model.id == settings_.aiModel_;
+            items.push_back(std::move(item));
+        }
+        return items;
+    };
+    auto anySelected = [&](const std::vector<size_t>& indices) {
+        return std::any_of(indices.begin(), indices.end(),
+                           [&](size_t i) { return (*models)[i].id == settings_.aiModel_; });
+    };
+    std::vector<std::pair<std::wstring, std::vector<size_t>>> groups;
+    for (size_t i = 0; i < models->size(); ++i) {
+        const std::wstring& key = (*models)[i].group;
+        auto it = std::find_if(groups.begin(), groups.end(),
+                               [&](const auto& group) { return group.first == key; });
+        if (it == groups.end()) {
+            groups.push_back({key, {}});
+            it = groups.end() - 1;
+        }
+        it->second.push_back(i);
+    }
+    std::vector<fluent::FluentMenuItem> menu;
+    if (models->size() <= kMaxItems || groups.size() <= 1) {
+        std::vector<size_t> all;
+        for (const auto& group : groups)
+            all.insert(all.end(), group.second.begin(), group.second.end());
+        if (all.size() <= kMaxItems) {
+            menu = modelItems(all);
+            groups.clear();
+        }
+    }
+    for (const auto& [key, indices] : groups) {
+        const std::wstring title = key.empty() ? std::wstring(L"其他") : key;
+        const size_t parts = (indices.size() + kMaxItems - 1) / kMaxItems;
+        for (size_t part = 0; part < parts; ++part) {
+            const std::vector<size_t> slice(
+                indices.begin() + static_cast<ptrdiff_t>(part * kMaxItems),
+                indices.begin() + static_cast<ptrdiff_t>(std::min(indices.size(), (part + 1) * kMaxItems)));
+            fluent::FluentMenuItem group;
+            group.text = parts > 1 ? title + L"（" + std::to_wstring(part + 1) + L"）" : title;
+            group.rightText = std::to_wstring(slice.size());
+            group.checked = anySelected(slice);
+            group.submenu = modelItems(slice);
+            menu.push_back(std::move(group));
+        }
+    }
+    fluent::FluentMenu::show(settingsDialog->hwnd(), aiModelMenuPoint_, std::move(menu),
                              [this, models](int cmd) {
                                  if (cmd <= 0 || static_cast<size_t>(cmd) > models->size())
                                      return;
-                                 const std::wstring& model = (*models)[static_cast<size_t>(cmd) - 1];
+                                 const std::wstring& model =
+                                     (*models)[static_cast<size_t>(cmd) - 1].id;
                                  if (model == settings_.aiModel_)
                                      return;
                                  settings_.aiModel_ = model;

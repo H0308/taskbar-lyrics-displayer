@@ -467,7 +467,7 @@ std::string modelsUrl(const std::wstring& baseUrl) {
     return apiBaseUrl(baseUrl) + "/models";
 }
 
-bool parseModelList(const std::string& body, std::vector<std::wstring>& out) {
+bool parseModelList(const std::string& body, std::vector<AiModelInfo>& out) {
     const json value = json::parse(body, nullptr, false);
     if (value.is_discarded())
         return false;
@@ -478,19 +478,35 @@ bool parseModelList(const std::string& body, std::vector<std::wstring>& out) {
         items = &value;
     if (!items)
         return false;
-    std::vector<std::wstring> models;
+    auto stringOf = [](const json& item, const char* key) {
+        if (item.is_object() && item.contains(key) && item[key].is_string())
+            return trimmed(lyric_detail::toWide(item[key].get<std::string>()));
+        return std::wstring();
+    };
+    std::vector<AiModelInfo> models;
     for (const auto& item : *items) {
-        std::string id;
-        if (item.is_object() && item.contains("id") && item["id"].is_string())
-            id = item["id"].get<std::string>();
-        else if (item.is_string())
-            id = item.get<std::string>();
-        std::wstring model = trimmed(lyric_detail::toWide(id));
-        if (!model.empty())
+        AiModelInfo model;
+        if (item.is_string()) {
+            model.id = trimmed(lyric_detail::toWide(item.get<std::string>()));
+        } else {
+            model.id = stringOf(item, "id");
+            model.name = stringOf(item, "display_name");
+            if (model.name.empty())
+                model.name = stringOf(item, "name");
+            model.group = stringOf(item, "owned_by");
+        }
+        if (model.id.empty())
+            continue;
+        if (const size_t slash = model.id.find(L'/'); slash != std::wstring::npos && slash > 0)
+            model.group = model.id.substr(0, slash);
+        if (model.name == model.id)
+            model.name.clear();
+        const bool duplicate = std::any_of(models.begin(), models.end(), [&](const AiModelInfo& m) {
+            return m.id == model.id;
+        });
+        if (!duplicate)
             models.push_back(std::move(model));
     }
-    std::sort(models.begin(), models.end());
-    models.erase(std::unique(models.begin(), models.end()), models.end());
     out = std::move(models);
     return true;
 }
