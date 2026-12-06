@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 #include <array>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <utility>
@@ -60,6 +61,7 @@ class LyricEffectsRenderer {
     struct LyricFxPoint {
         D2D1_POINT_2F center{};
         D2D1_POINT_2F edge{};
+        D2D1_RECT_F box{};
         bool valid = false;
     };
     struct LyricFxGeometry {
@@ -76,6 +78,12 @@ class LyricEffectsRenderer {
     };
 
 public:
+    // 逐字弹入的当前字：left/right 为布局内横向坐标，scale 为本帧缩放。
+    struct LyricPop {
+        float left = 0.0f;
+        float right = 0.0f;
+        float scale = 1.0f;
+    };
     static float starRadius(float fontSize);
     void setContext(const LyricEffectsContext& context) { context_ = context; }
     bool consumeRedraw() { return std::exchange(redraw_, false); }
@@ -90,6 +98,7 @@ public:
     bool prepareWordWave(IDWriteTextLayout* layout, int lineIndex);
     void drawWordWaveText(D2D1_POINT_2F origin, ID2D1Brush* brush) const;
     void drawEasterEggs(D2D1_RECT_F viewport);
+    std::optional<LyricPop> lyricPop(int lineIndex, float width);
     const std::vector<LyricFxToken>& lyricEffectTokens(int lineIndex);
     float lyricEffectProgress(int lineIndex);
     LyricFxGeometry& lyricEffectGeometry(IDWriteTextLayout* layout, int lineIndex, float width,
@@ -102,6 +111,9 @@ public:
 
 private:
     float lyricStarRadius() const { return starRadius(context_.fontSize); }
+    bool timedEffectLine(int lineIndex) const;
+    void drawGlyphs(IDWriteTextLayout* layout, LyricFxGeometry& geometry, bool wave,
+                    D2D1_POINT_2F origin, D2D1_RECT_F clip, ID2D1Brush* brush);
     LyricEffectsContext context_;
     bool redraw_ = false;
     void requestFrame() { redraw_ = true; }
@@ -120,4 +132,5 @@ private:
     LyricEasterEggs easterEggs_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushLyricFx_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushLyricFollow_;
+    Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> brushSpotlight_;
 };

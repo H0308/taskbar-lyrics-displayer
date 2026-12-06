@@ -329,14 +329,42 @@ void SettingsArtwork::drawLyricEffectArtwork(fluent::FluentDialogSurface::Painte
             }
         }
     }
-    if (effect == LyricEffect::WordWave) {
+    const auto softAccent =
+        D2D1::ColorF(p.accent.r + (1 - p.accent.r) * 0.6f, p.accent.g + (1 - p.accent.g) * 0.6f,
+                     p.accent.b + (1 - p.accent.b) * 0.6f, p.accent.a);
+    if (effect == LyricEffect::LongNoteGlow) {
+        for (float radius : {11.0f, 8.0f, 5.0f}) {
+            if (auto* brush = painter.brush(tone(softAccent, 0.09f)))
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 21.0f, cy), radius, radius * 0.8f),
+                                brush);
+        }
+    }
+    if (effect == LyricEffect::Spotlight) {
+        for (float radius : {13.0f, 10.0f, 7.0f, 4.0f}) {
+            if (auto* brush = painter.brush(tone(softAccent, 0.08f)))
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 7.0f, cy), radius, radius * 0.7f),
+                                brush);
+        }
+    }
+    if (effect == LyricEffect::WordWave || effect == LyricEffect::PopIn) {
         const wchar_t* letters[] = {L"听", L"见", L"音", L"乐"};
         const float offsets[] = {0.2f, 1.0f, 1.5f, 0.5f};
         for (int i = 0; i < 4; ++i) {
             const float left = cx - 28.0f + i * 14.0f;
+            const float offset = effect == LyricEffect::WordWave ? offsets[i] : 0.0f;
+            const bool popped = effect == LyricEffect::PopIn && i == 2;
+            D2D1_MATRIX_3X2_F previous{};
+            if (popped) {
+                rt->GetTransform(&previous);
+                rt->SetTransform(D2D1::Matrix3x2F::Scale(1.18f, 1.18f,
+                                                         D2D1::Point2F(left + 7.0f, cy)) *
+                                 previous);
+            }
             painter.drawText(letters[i], format,
-                D2D1::RectF(left, textRect.top + offsets[i], left + 14.0f,
-                            textRect.bottom + offsets[i]), tone(p.accent, 0.82f));
+                D2D1::RectF(left, textRect.top + offset, left + 14.0f,
+                            textRect.bottom + offset), tone(p.accent, 0.82f));
+            if (popped)
+                rt->SetTransform(previous);
         }
     } else {
         painter.drawText(effect == LyricEffect::EasterEggs ? L"歌词彩蛋" : L"听见音乐",

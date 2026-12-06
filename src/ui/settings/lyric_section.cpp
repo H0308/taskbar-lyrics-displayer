@@ -29,6 +29,24 @@ bool hasGenericCustomLocalRule(const std::vector<GenericSmtcAppRule>& rules) {
     return false;
 }
 
+// 临时限制只让开关置灰，勾选状态仍显示保存的偏好。
+bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
+    const bool vertical = state.verticalTaskbar;
+    if (state.renderMode == kRenderModeMinimal)
+        return false;
+    switch (static_cast<LyricEffect>(effect)) {
+    case LyricEffect::Stardust:
+        return vertical || !state.doubleLineLyrics;
+    case LyricEffect::WordWave:
+    case LyricEffect::EasterEggs:
+        return !vertical && !state.compactTaskbar;
+    case LyricEffect::PopIn:
+        return !vertical;
+    default:
+        return true;
+    }
+}
+
 std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
     const bool customEnabled = s.customLocalLyricsEnabled;
     const bool customHasDir = !s.customLocalLyricsPath.empty();
@@ -153,23 +171,24 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     simulateKaraoke.enabled = !minimal;
     builder.addHeader(L"歌词特效");
     const wchar_t* lyricEffectNames[kLyricEffectCount] = {L"星尘跟唱", L"跟唱流光", L"笔触下划线",
-                                                          L"字间涟漪", L"逐字浮波", L"歌词彩蛋"};
+                                                          L"字间涟漪", L"逐字浮波", L"歌词彩蛋",
+                                                          L"长音辉光", L"唱词聚光", L"逐字弹入"};
+    const wchar_t* lyricEffectHints[kLyricEffectCount] = {
+        L"仅单行逐字歌词生效，歌词下沉、星星跳动旋转并带流星粒子拖尾；与逐字浮波及翻译/罗马音互斥。",
+        L"需要逐字歌词，仅作用于当前演唱行。",
+        L"需要逐字歌词，仅作用于当前演唱行。",
+        L"需要逐字歌词，仅作用于当前演唱行。",
+        L"支持单行和双行逐字歌词，整行长波轻柔起伏，逐字下沉后缓慢浮起；与星尘跟唱及逐字弹入互斥。",
+        L"仅横向逐字歌词生效，小任务栏及极简模式下停用。",
+        L"需要逐字歌词，拖长的字在演唱时逐渐亮起柔光，唱完后缓慢淡出。",
+        L"需要逐字歌词，正在演唱的字背后有一团柔光随进度移动，换字时轻微拉长。",
+        L"仅横向逐字歌词生效，每个字唱到时轻微放大后回弹；与逐字浮波互斥。"};
     for (int i = 0; i < kLyricEffectCount; ++i) {
         Row& effect = builder.addRow(
-            kIdLyricEffectFirst + i, ControlKind::Toggle, lyricEffectNames[i],
-            i == 0
-                ? L"仅单行逐字歌词生效，歌词下沉、星星跳动旋转并带流星粒子拖尾；与逐字浮波及翻译/罗马音互斥。"
-                : i == static_cast<int>(LyricEffect::WordWave)
-                    ? L"支持单行和双行逐字歌词，整行长波轻柔起伏，逐字下沉后缓慢浮起；与星尘跟唱互斥。"
-                    : i == static_cast<int>(LyricEffect::EasterEggs)
-                        ? L"仅横向逐字歌词生效，小任务栏及极简模式下停用。"
-                        : L"需要逐字歌词，仅作用于当前演唱行。",
+            kIdLyricEffectFirst + i, ControlKind::Toggle, lyricEffectNames[i], lyricEffectHints[i],
             40.0f, kRowTallH);
         effect.checked = (state.lyricEffects & (1u << i)) != 0;
-        effect.enabled = !minimal && (i != 0 || vertical || !state.doubleLineLyrics);
-        if (i == static_cast<int>(LyricEffect::WordWave) ||
-            i == static_cast<int>(LyricEffect::EasterEggs))
-            effect.enabled = !minimal && !vertical && !state.compactTaskbar;
+        effect.enabled = lyricEffectRowEnabled(state, i);
     }
     builder.addHeader(L"翻译与罗马音");
     builder.addToggle(kIdSecondaryOn, L"开启翻译/罗马音", state.secondaryEnabled);
@@ -252,10 +271,7 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     for (int i = 0; i < kLyricEffectCount; ++i) {
         if (auto* row = findRow(kIdLyricEffectFirst + i)) {
             row->checked = (s.lyricEffects & (1u << i)) != 0;
-            row->enabled = !minimal && (i != 0 || vertical || !s.doubleLineLyrics);
-            if (i == static_cast<int>(LyricEffect::WordWave) ||
-                i == static_cast<int>(LyricEffect::EasterEggs))
-                row->enabled = !minimal && !vertical && !s.compactTaskbar;
+            row->enabled = lyricEffectRowEnabled(s, i);
         }
     }
     if (auto* row = findRow(kIdAlignment)) {
@@ -386,6 +402,9 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
     case kIdLyricEffectFirst + 3:
     case kIdLyricEffectFirst + 4:
     case kIdLyricEffectFirst + 5:
+    case kIdLyricEffectFirst + 6:
+    case kIdLyricEffectFirst + 7:
+    case kIdLyricEffectFirst + 8:
         row->checked = !row->checked;
         state.lyricEffects = withLyricEffect(state.lyricEffects,
             static_cast<LyricEffect>(row->id - kIdLyricEffectFirst), row->checked);

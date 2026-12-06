@@ -61,6 +61,16 @@ TEST_CASE("display_rules.constraints_and_lyric_conflict_resolution") {
     EXPECT_NE(effects & lyricEffectBit(LyricEffect::Stardust), 0u);
     EXPECT_EQ(effects & lyricEffectBit(LyricEffect::WordWave), 0u);
 
+    // 逐字弹入与逐字浮波互斥，且不影响星尘
+    effects = withLyricEffect(effects, LyricEffect::PopIn, true);
+    EXPECT_NE(effects & lyricEffectBit(LyricEffect::PopIn), 0u);
+    EXPECT_NE(effects & lyricEffectBit(LyricEffect::Stardust), 0u);
+    effects = withLyricEffect(effects, LyricEffect::WordWave, true);
+    EXPECT_EQ(effects & lyricEffectBit(LyricEffect::PopIn), 0u);
+    EXPECT_EQ(effects & lyricEffectBit(LyricEffect::Stardust), 0u);
+    effects = withLyricEffect(effects, LyricEffect::PopIn, true);
+    EXPECT_EQ(effects & lyricEffectBit(LyricEffect::WordWave), 0u);
+
     // 星尘与辅助歌词冲突按最后一次用户操作优先级裁决
     settings.secondaryLyricEnabled_ = true;
     settings.lyricEffects_ = lyricEffectBit(LyricEffect::Stardust) |
