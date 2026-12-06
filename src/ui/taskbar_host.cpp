@@ -171,6 +171,8 @@ constexpr float kImmersiveControlPitchFactor = 3.0f;
 constexpr float kLyricPreviewScale =
     fluent::font_sizes::taskbar::previewScale / fluent::font_sizes::taskbar::mainScale;
 constexpr float kCompactTaskbarHeightDip = 36.0f;
+constexpr float kTaskbarCrossMarginDip = 2.0f;
+constexpr float kNativeTaskbarCrossMarginDip = 4.0f;
 
 
 constexpr float kImmersiveSpectrumClockGap = 10.0f;
@@ -874,7 +876,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     float embeddedResourceExtra() const {
         if (embeddedResourceOnly())
-            return resourceZoneWidth() + kDockResourceRightPadding;
+            return resourceZoneWidth() + 2.0f * kTextPadding;
         return embeddedResourceVisible() ? resourceZoneWidth() + kDockResourceZoneGap : 0.0f;
     }
 
@@ -1473,7 +1475,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         const bool vertical = isVerticalTaskbar();
         const int taskbarCross = taskbarCrossPixels(rcTaskbar_, taskbarEdge_);
-        const int crossMargin = std::max(2, (int)std::lround(2.0f * scale()));
+        const int crossMargin = taskbarCrossMarginPixels();
         int crossPx = taskbarCross - crossMargin * 2;
         if (crossPx < 16)
             crossPx = taskbarCross;
@@ -3186,6 +3188,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     D2D1_RECT_F horizontalResourceRect(float hostW, float hostH) const {
         if (hostW <= 0.0f || hostH <= 0.0f)
             return {};
+        if (embeddedResourceOnly()) {
+            const float resourceW =
+                std::min(resourceZoneWidth(), std::max(1.0f, hostW - 2.0f * kTextPadding));
+            return D2D1::RectF(kTextPadding, 0.0f, kTextPadding + resourceW, hostH);
+        }
         const float resourceW =
             embeddedResourceVisible()
                 ? std::min(resourceZoneWidth(), std::max(1.0f, hostW - kDockResourceRightPadding))
@@ -3743,12 +3750,20 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                (compactTaskbarHeight_ - 2.0f) * 0.44f));
     }
 
+    int taskbarCrossMarginPixels() const {
+        const float taskbarHeight = dip(rcTaskbar_.bottom - rcTaskbar_.top);
+        const float marginDip = !isVerticalTaskbar() && taskbarHeight >= kCompactTaskbarHeightDip
+                                    ? kNativeTaskbarCrossMarginDip
+                                    : kTaskbarCrossMarginDip;
+        return std::max(2, (int)std::lround(marginDip * scale()));
+    }
+
     float verticalResourceWidthDip() const {
         if (!isVerticalTaskbar())
             return 0.0f;
         const int taskbarCross = taskbarCrossPixels(rcTaskbar_, taskbarEdge_);
         if (taskbarCross > 0) {
-            const int crossMargin = std::max(2, (int)std::lround(2.0f * scale()));
+            const int crossMargin = taskbarCrossMarginPixels();
             int crossPx = taskbarCross - crossMargin * 2;
             if (crossPx < 16)
                 crossPx = taskbarCross;
