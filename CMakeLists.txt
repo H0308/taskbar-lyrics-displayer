@@ -109,6 +109,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/settings/sections_state.cpp
     src/ui/settings/spectrum_section.cpp
     src/ui/taskbar/interaction.cpp
+    src/ui/taskbar/karaoke_timeline.cpp
     src/ui/taskbar/karaoke_tracker.cpp
     src/ui/taskbar/layout.cpp
     src/ui/taskbar/placement.cpp

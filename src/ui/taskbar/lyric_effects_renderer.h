@@ -4,6 +4,7 @@
 #include "ui/lyric_effects.h"
 #include "ui/lyric_star.h"
 #include "ui/taskbar/animation_clock.h"
+#include "ui/taskbar/karaoke_timeline.h"
 #include "ui/taskbar/lyric_easter_eggs.h"
 #include "ui/taskbar/word_wave_renderer.h"
 #include <d2d1_1.h>
@@ -46,17 +47,11 @@ struct LyricEffectsContext {
 
 // Layout 仅借用；布局重建前清理缓存，特效拥有自己的几何和离屏资源。
 class LyricEffectsRenderer {
-    struct LyricFxToken {
-        int64_t startMs = 0;
-        int64_t endMs = 0;
-        float first = 0.0f;
-        float last = 0.0f;
-        bool visible = false;
-    };
+    // tokens 的横向坐标按行宽归一化到 [0, 1]。
     struct LyricFxSource {
         const IDWriteTextLayout* layout = nullptr;
         int line = -1;
-        std::vector<LyricFxToken> tokens;
+        std::vector<KaraokeSpan> tokens;
     };
     struct LyricFxPoint {
         D2D1_POINT_2F center{};
@@ -99,7 +94,7 @@ public:
     void drawWordWaveText(D2D1_POINT_2F origin, ID2D1Brush* brush) const;
     void drawEasterEggs(D2D1_RECT_F viewport);
     std::optional<LyricPop> lyricPop(int lineIndex, float width);
-    const std::vector<LyricFxToken>& lyricEffectTokens(int lineIndex);
+    const std::vector<KaraokeSpan>& lyricEffectTokens(int lineIndex);
     float lyricEffectProgress(int lineIndex);
     LyricFxGeometry& lyricEffectGeometry(IDWriteTextLayout* layout, int lineIndex, float width,
                                          float height, bool vertical, float rangeStart,

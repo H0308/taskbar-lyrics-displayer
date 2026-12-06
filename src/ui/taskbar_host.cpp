@@ -4646,12 +4646,21 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // 每个字的过渡快慢随其时长自然变化，且同步误差有界（约 τ）。
     // SMTC 锚点校正造成的目标抖动经低通后不再闪烁；非自然切换或大幅 seek 直接对齐，
     // 自然转场中的新行则从首字平滑追赶真实位置。暂停时保留已绘制的高亮。
-    float karaokeSmoothStep(const LyricLine&) {
-        return karaoke_.advance(currentLine, typesetter_.resources().lyricLayout_.Get(),
-                                positionMs_, clientAnimations_ && media.playing,
-                                isLyricTransitionActive(),
-                                monotonicNowMs());
+    // 每帧只在排版完成后推进一次，同一帧内的多次绘制（含合成层快照）读取同一结果。
+    void advanceKaraokeFrame() {
+        if (!karaokeLine())
+            return;
+        karaoke_.advance(currentLine, typesetter_.resources().lyricLayout_.Get(), positionMs_,
+                         clientAnimations_ && media.playing, isLyricTransitionActive(),
+                         monotonicNowMs());
     }
+
+    // 当前行按逐字双色绘制的条件；进度取本帧 advanceKaraokeFrame 的结果。
+    bool karaokeFillActive() const {
+        return karaokeLine() && brushLyric_.Get() && brushLyricDim_.Get();
+    }
+
+    float karaokeFillX() const { return karaoke_.progressForLine(currentLine); }
 
     // ---------- 图标几何 ----------
 
@@ -6051,10 +6060,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                           outgoingVerticalLyricColumns_, oldY, outgoingSecondaryScrollOffset_,
                           1.0f - transition.fadeOut, false);
 
-            const LyricLine* incomingLine = !idleScene ? karaokeLine() : nullptr;
-            const bool incomingKaraoke = incomingLine && brushLyric_.Get() && brushLyricDim_.Get();
-            const float incomingKaraokeX =
-                incomingKaraoke ? karaokeSmoothStep(*incomingLine) : 0.0f;
+            const bool incomingKaraoke = !idleScene && karaokeFillActive();
+            const float incomingKaraokeX = incomingKaraoke ? karaokeFillX() : 0.0f;
             drawLine(typesetter_.resources().verticalLyricLayout_.Get(),
                      &typesetter_.resources().verticalLyricParts_, verticalLyricWidth_,
                      verticalLyricHeight_, verticalLyricColumns_, newY, scroll_.lyric(),
@@ -6067,9 +6074,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                           newY, scroll_.secondary(), transition.fadeIn, true);
         } else if (typesetter_.resources().verticalLyricLayout_.Get() ||
                    !typesetter_.resources().verticalLyricParts_.empty()) {
-            const LyricLine* currentLine = !idleScene ? karaokeLine() : nullptr;
-            const bool karaoke = currentLine && brushLyric_.Get() && brushLyricDim_.Get();
-            const float karaokeX = karaoke ? karaokeSmoothStep(*currentLine) : 0.0f;
+            const bool karaoke = !idleScene && karaokeFillActive();
+            const float karaokeX = karaoke ? karaokeFillX() : 0.0f;
             drawLine(typesetter_.resources().verticalLyricLayout_.Get(),
                      &typesetter_.resources().verticalLyricParts_, verticalLyricWidth_,
                      verticalLyricHeight_, verticalLyricColumns_, layout.lyricY, scroll_.lyric(),
@@ -6210,11 +6216,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                        ? outgoingY + outgoingLyricHeight_ + kLyricPreviewGap
                                        : coreY - travel;
             float incomingY = incomingStartY + (coreY - incomingStartY) * movementT;
-            const LyricLine* incomingLine = karaokeLine();
-            bool incomingKaraoke = incomingLine && brushLyric_.Get() && brushLyricDim_.Get();
+            bool incomingKaraoke = karaokeFillActive();
             ID2D1Brush* incomingBrush =
                 incomingKaraoke ? static_cast<ID2D1Brush*>(brushLyricDim_.Get()) : coreBrush;
-            float incomingProgX = incomingKaraoke ? karaokeSmoothStep(*incomingLine) : 0.0f;
+            float incomingProgX = incomingKaraoke ? karaokeFillX() : 0.0f;
             float incomingScale = kLyricPreviewScale + (1.0f - kLyricPreviewScale) * movementT;
             // y 是主字号布局的位置；缩小时校正半个缩放差，使视觉中心跟随位移而不跳动。
             float scaledIncomingY = incomingY - lyricHeight_ * (1.0f - incomingScale) * 0.5f;
@@ -6255,9 +6260,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
 
         // 核心行仍保留原有逐字高亮；下一行只作为低透明度预览，不参与逐字填充。
-        const LyricLine* curLine = karaokeLine();
-        bool karaoke = curLine && brushLyric_.Get() && brushLyricDim_.Get();
-        float progX = karaoke ? karaokeSmoothStep(*curLine) : 0.0f;
+        bool karaoke = karaokeFillActive();
+        float progX = karaoke ? karaokeFillX() : 0.0f;
         drawLyricScrollingText(
             typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_, lyricAreaW,
             lyricAreaX, coreY, scroll_.lyric(),
@@ -6328,11 +6332,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             incomingEffects && lyricOutline_ ? brushLyricOutline_.Get() : nullptr;
         ID2D1Brush* incomingGlow = incomingEffects && lyricGlow_ ? brushLyricGlow_.Get() : nullptr;
 
-        const LyricLine* incomingLine = scene_ == DisplayScene::Lyrics ? karaokeLine() : nullptr;
-        const bool incomingKaraoke = incomingLine && brushLyric_.Get() && brushLyricDim_.Get();
+        const bool incomingKaraoke = scene_ == DisplayScene::Lyrics && karaokeFillActive();
         if (incomingKaraoke)
             incomingBrush = brushLyricDim_.Get();
-        const float incomingProgX = incomingKaraoke ? karaokeSmoothStep(*incomingLine) : 0.0f;
+        const float incomingProgX = incomingKaraoke ? karaokeFillX() : 0.0f;
 
         rt->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
         drawLyricScrollingTextAligned(
@@ -6471,13 +6474,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         ID2D1Brush* karaokeBrush = nullptr;
         float karaokeX = 0.0f;
         if (!outgoing) {
-            const LyricLine* incomingLine = karaokeLine();
-            const bool incomingKaraoke = incomingLine && brushLyric_.Get() && brushLyricDim_.Get();
+            const bool incomingKaraoke = karaokeFillActive();
             mainBrush =
                 incomingKaraoke ? static_cast<ID2D1Brush*>(brushLyricDim_.Get()) : mainBrush;
             if (incomingKaraoke) {
                 karaokeBrush = brushLyric_.Get();
-                karaokeX = karaokeSmoothStep(*incomingLine);
+                karaokeX = karaokeFillX();
             }
             mainOffset = scroll_.lyric();
             secondaryOffset = scroll_.secondary();
@@ -6653,14 +6655,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     // 位移使用平滑的 ease-in-out，避免一开始就冲得太快。
                     const LyricTransitionSample transition = lyricTransitionSample();
                     const float movementT = transition.movement;
-                    const LyricLine* incomingLine = karaokeLine();
-                    const bool incomingKaraoke =
-                        incomingLine && brushLyric_.Get() && brushLyricDim_.Get();
+                    const bool incomingKaraoke = karaokeFillActive();
                     ID2D1Brush* incomingBrush = incomingKaraoke
                                                     ? static_cast<ID2D1Brush*>(brushLyricDim_.Get())
                                                     : primaryBrush;
-                    const float incomingProgX =
-                        incomingKaraoke ? karaokeSmoothStep(*incomingLine) : 0.0f;
+                    const float incomingProgX = incomingKaraoke ? karaokeFillX() : 0.0f;
                     const float outgoingPreviewH =
                         transition_.outgoingDoubleLine() &&
                                 typesetter_.resources().outgoingNextLyricLayout_.Get()
@@ -6731,9 +6730,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 } else {
                     // 逐字高亮：当前行有逐字时间轴且歌词布局对应该行时，
                     // 整行先画未播放色，再按像素进度裁剪出已唱区域画已播放色
-                    const LyricLine* curLine = karaokeLine();
-                    const bool karaoke = curLine && brushLyric_.Get() && brushLyricDim_.Get();
-                    const float progX = karaoke ? karaokeSmoothStep(*curLine) : 0.0f;
+                    const bool karaoke = karaokeFillActive();
+                    const float progX = karaoke ? karaokeFillX() : 0.0f;
                     drawLyricScrollingText(
                         typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_,
                         lyricAreaW, lyricAreaX, h * 0.5f - lyricBlockH * 0.5f, scroll_.lyric(),
@@ -7153,6 +7151,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (isInvalidated(RenderInvalidation::Text) ||
                 isInvalidated(RenderInvalidation::SongInfo))
                 buildTextLayouts(0.0f, 0.0f);
+            advanceKaraokeFrame();
             if (isLyricDCompActive() || isLyricDCompEndRequested()) {
                 renderer.clearTransitionLayers();
                 clearLyricDCompState();
@@ -7178,6 +7177,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         if (isInvalidated(RenderInvalidation::Text) || isInvalidated(RenderInvalidation::SongInfo))
             buildTextLayouts(leftW, rightW);
+        advanceKaraokeFrame();
 
         const LyricArea lyricArea = lyricAreaForScene(scene_, logicalPxW, logicalPxH);
         const float lyricAreaX = lyricArea.x;
@@ -7339,14 +7339,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                         // 位移使用平滑的 ease-in-out，避免一开始就冲得太快。
                         const LyricTransitionSample transition = lyricTransitionSample();
                         const float movementT = transition.movement;
-                        const LyricLine* incomingLine = karaokeLine();
-                        bool incomingKaraoke =
-                            incomingLine && brushLyric_.Get() && brushLyricDim_.Get();
+                        bool incomingKaraoke = karaokeFillActive();
                         ID2D1Brush* incomingBrush =
                             incomingKaraoke ? static_cast<ID2D1Brush*>(brushLyricDim_.Get())
                                             : primaryBrush;
-                        const float incomingProgX =
-                            incomingKaraoke ? karaokeSmoothStep(*incomingLine) : 0.0f;
+                        const float incomingProgX = incomingKaraoke ? karaokeFillX() : 0.0f;
                         const float outgoingPreviewH =
                             transition_.outgoingDoubleLine() &&
                                     typesetter_.resources().outgoingNextLyricLayout_.Get()
@@ -7418,9 +7415,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     } else {
                         // 逐字高亮：当前行有逐字时间轴且歌词布局对应该行时，
                         // 整行先画未播放色，再按像素进度裁剪出已唱区域画已播放色
-                        const LyricLine* curLine = karaokeLine();
-                        bool karaoke = curLine && brushLyric_.Get() && brushLyricDim_.Get();
-                        float progX = karaoke ? karaokeSmoothStep(*curLine) : 0.0f;
+                        bool karaoke = karaokeFillActive();
+                        float progX = karaoke ? karaokeFillX() : 0.0f;
                         drawLyricScrollingText(
                             typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_,
                             lyricAreaW, lyricAreaX, lyricY, scroll_.lyric(),

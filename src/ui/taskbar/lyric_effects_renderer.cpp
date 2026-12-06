@@ -90,19 +90,17 @@ std::optional<LyricEffectsRenderer::LyricPop> LyricEffectsRenderer::lyricPop(int
         wordWaveEnabled(lineIndex))
         return std::nullopt;
     const auto& tokens = lyricEffectTokens(lineIndex);
-    auto upper = std::upper_bound(
-        tokens.begin(), tokens.end(), context_.positionMs,
-        [](int64_t time, const LyricFxToken& token) { return time < token.startMs; });
-    if (upper == tokens.begin())
+    const KaraokeSpan* found = karaoke_timeline::activeSpan(tokens, context_.positionMs);
+    if (!found)
         return std::nullopt;
-    const auto& active = *std::prev(upper);
+    const auto& active = *found;
     // 弹入不超过字本身的时长，下一个字开始前已回到原尺寸，避免缩放跳变。
     const int64_t duration = std::clamp<int64_t>(active.endMs - active.startMs, 60, kPopMaxMs);
     const float t = static_cast<float>(context_.positionMs - active.startMs) /
                     static_cast<float>(duration);
-    if (!active.visible || t < 0.0f || t >= 1.0f || active.last <= active.first)
+    if (!active.visible || t < 0.0f || t >= 1.0f || active.endX <= active.startX)
         return std::nullopt;
-    return LyricPop{active.first * width, active.last * width,
+    return LyricPop{active.startX * width, active.endX * width,
                     1.0f + 0.08f * std::sin(kPi * t)};
 }
 
@@ -209,8 +207,7 @@ bool LyricEffectsRenderer::lyricStarEnabled(int lineIndex) const {
            context_.scene == DisplayScene::Lyrics && lyricEffectEnabled(LyricEffect::Stardust);
 }
 
-const std::vector<LyricEffectsRenderer::LyricFxToken>&
-LyricEffectsRenderer::lyricEffectTokens(int lineIndex) {
+const std::vector<KaraokeSpan>& LyricEffectsRenderer::lyricEffectTokens(int lineIndex) {
     const bool current = lineIndex == context_.currentLine;
     auto& cache = lyricFxSources_[current ? 0 : 1];
     IDWriteTextLayout* layout = current                              ? context_.currentLayout
@@ -225,22 +222,10 @@ LyricEffectsRenderer::lyricEffectTokens(int lineIndex) {
     if (!layout || width <= 0 || lineIndex < 0 ||
         static_cast<size_t>(lineIndex) >= (*context_.lines).size())
         return cache.tokens;
-    UINT32 offset = 0;
-    cache.tokens.reserve((*context_.lines)[lineIndex].chars.size());
-    for (const auto& token : (*context_.lines)[lineIndex].chars) {
-        const UINT32 length = static_cast<UINT32>(token.text.size());
-        if (length == 0)
-            continue;
-        DWRITE_HIT_TEST_METRICS hit{};
-        float first = 0, last = 0, y = 0;
-        const bool valid =
-            SUCCEEDED(layout->HitTestTextPosition(offset, FALSE, &first, &y, &hit)) &&
-            SUCCEEDED(layout->HitTestTextPosition(offset + length - 1, TRUE, &last, &y, &hit));
-        const bool visible =
-            valid && token.text.find_first_not_of(L" \t\r\n") != std::wstring::npos;
-        cache.tokens.push_back({token.startMs, token.endMs, std::clamp(first / width, 0.0f, 1.0f),
-                                std::clamp(last / width, 0.0f, 1.0f), visible});
-        offset += length;
+    cache.tokens = karaoke_timeline::buildSpans((*context_.lines)[lineIndex], layout);
+    for (auto& token : cache.tokens) {
+        token.startX = std::clamp(token.startX / width, 0.0f, 1.0f);
+        token.endX = std::clamp(token.endX / width, 0.0f, 1.0f);
     }
     return cache.tokens;
 }
@@ -249,18 +234,7 @@ float LyricEffectsRenderer::lyricEffectProgress(int lineIndex) {
     // 预览、翻译和歌曲信息没有演唱行，不得驱逐旧行的时间轴缓存。
     if (lineIndex < 0 || static_cast<size_t>(lineIndex) >= (*context_.lines).size())
         return 0.0f;
-    const auto& tokens = lyricEffectTokens(lineIndex);
-    auto it = std::upper_bound(
-        tokens.begin(), tokens.end(), context_.positionMs,
-        [](int64_t time, const LyricFxToken& token) { return time < token.startMs; });
-    if (it == tokens.begin())
-        return 0;
-    --it;
-    const float t =
-        static_cast<float>(std::clamp(static_cast<double>(context_.positionMs - it->startMs) /
-                                          std::max<int64_t>(1, it->endMs - it->startMs),
-                                      0.0, 1.0));
-    return it->first + (it->last - it->first) * t;
+    return karaoke_timeline::progressX(lyricEffectTokens(lineIndex), context_.positionMs);
 }
 
 LyricEffectsRenderer::LyricFxGeometry&
@@ -306,8 +280,8 @@ LyricEffectsRenderer::lyricEffectGeometry(IDWriteTextLayout* layout, int lineInd
     const auto& tokens = lyricEffectTokens(lineIndex);
     geometry->tokens.reserve(tokens.size());
     for (const auto& token : tokens) {
-        const float first = std::max(token.first, rangeStart);
-        const float last = std::min(token.last, rangeStart + rangeSize);
+        const float first = std::max(token.startX, rangeStart);
+        const float last = std::min(token.endX, rangeStart + rangeSize);
         const auto point =
             token.visible && last > first ? locate((first + last) * 0.5f) : LyricFxPoint{};
         geometry->tokens.push_back(point);
@@ -423,9 +397,7 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
         value.a *= std::clamp(alpha * opacity, 0.0f, 1.0f);
         brushLyricFx_->SetColor(value);
     };
-    auto upper = std::upper_bound(
-        tokens.begin(), tokens.end(), context_.positionMs,
-        [](int64_t time, const LyricFxToken& token) { return time < token.startMs; });
+    const auto upper = karaoke_timeline::upperSpan(tokens, context_.positionMs);
     const float localProgress = std::clamp((progress - rangeStart) / rangeSize, 0.0f, 1.0f);
     if (!foreground) {
         // 背景层只画唱词聚光，位于文字下方，随逐字进度移动，换字后 180ms 内由拉长恢复。
@@ -465,10 +437,7 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
         const size_t index = static_cast<size_t>(active - tokens.begin());
         const auto& origin = geometry.starAnchor;
         if (origin.valid) {
-            const float t = static_cast<float>(std::clamp(
-                static_cast<double>(context_.positionMs - active->startMs) /
-                    static_cast<double>(std::max<int64_t>(1, active->endMs - active->startMs)),
-                0.0, 1.0));
+            const float t = karaoke_timeline::spanFraction(*active, context_.positionMs);
             constexpr float pi = 3.14159265358979323846f;
             const float hop = std::sin(pi * t) * 3.0f;
             const float radius = lyricStarRadius();
@@ -489,7 +458,7 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
                                  0.0f, 1.0f)
                     : 1.0f;
             // 每 24ms 沿缓存轨迹发射一粒，最多 18 粒；固定出生时间保证粒子连续漂移。
-            const float rawProgress = active->first + (active->last - active->first) * t;
+            const float rawProgress = active->startX + (active->endX - active->startX) * t;
             const float rawAlong =
                 std::clamp((rawProgress - rangeStart) / rangeSize * extent, inset, extent - inset);
             const float smoothOffset = along - rawAlong;
@@ -497,18 +466,12 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
                 const int64_t sampleMs = (context_.positionMs / 24 - i) * 24;
                 if (sampleMs < lyricFxEmitFromMs_)
                     continue;
-                auto sample = std::upper_bound(
-                    tokens.begin(), tokens.end(), sampleMs,
-                    [](int64_t time, const LyricFxToken& token) { return time < token.startMs; });
-                if (sample == tokens.begin())
+                const KaraokeSpan* sample = karaoke_timeline::activeSpan(tokens, sampleMs);
+                if (!sample)
                     continue;
-                --sample;
-                const float sampleT = static_cast<float>(std::clamp(
-                    static_cast<double>(sampleMs - sample->startMs) /
-                        static_cast<double>(std::max<int64_t>(1, sample->endMs - sample->startMs)),
-                    0.0, 1.0));
+                const float sampleT = karaoke_timeline::spanFraction(*sample, sampleMs);
                 const float sampleProgress =
-                    sample->first + (sample->last - sample->first) * sampleT;
+                    sample->startX + (sample->endX - sample->startX) * sampleT;
                 if (sampleProgress < rangeStart || sampleProgress > rangeStart + rangeSize)
                     continue;
                 const float sampleAlong =
@@ -637,10 +600,10 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
             return std::nullopt;
         const auto& point = geometry.tokens[index];
         const float a = vertical ? point.box.top
-                                 : std::clamp((tokens[index].first - rangeStart) / rangeSize,
+                                 : std::clamp((tokens[index].startX - rangeStart) / rangeSize,
                                               0.0f, 1.0f) * width;
         const float b = vertical ? point.box.bottom
-                                 : std::clamp((tokens[index].last - rangeStart) / rangeSize,
+                                 : std::clamp((tokens[index].endX - rangeStart) / rangeSize,
                                               0.0f, 1.0f) * width;
         return vertical ? D2D1::RectF(x - pad, y + a - pad, x + width + pad, y + b + pad)
                         : D2D1::RectF(x + a - pad, y - pad, x + b + pad, y + height + pad);
