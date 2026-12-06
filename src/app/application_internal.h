@@ -137,6 +137,8 @@ constexpr UINT kCmdAppBarTop = 138;
 constexpr UINT kCmdAppBarBottom = 139;
 constexpr UINT kCmdRestart = 140;
 constexpr UINT kCmdGenericSmtc = 141;
+constexpr UINT kCmdAiSecondaryTranslation = 142;
+constexpr UINT kCmdAiSecondaryRomanization = 143;
 constexpr int kCmdTaskbarMonitorAll = 150;
 constexpr int kCmdTaskbarMonitorBase = 151;
 constexpr int kDockQuickAppCommandBase = 21000;
@@ -144,6 +146,7 @@ constexpr int kCmdTaskbarAnchorBase = 22000;
 constexpr int kCmdTaskbarAnchorMax = 64;
 constexpr int kCmdPlaybackSourceAuto = 23000;
 constexpr int kCmdPlaybackSourceBase = kCmdPlaybackSourceAuto + 1;
+constexpr int kCmdAiTranslationStyleBase = 24000;
 constexpr int kUpdatePromptReleasePage = 1;
 constexpr int kUpdatePromptDownload = 2;
 constexpr int kUpdatePromptAbout = 3;
@@ -185,6 +188,16 @@ struct QqLocalFolderPayload {
 
 struct IdleAppPayload {
     std::wstring path;
+};
+
+struct AiConnectionTestPayload {
+    uint64_t revision = 0;
+    AiConnectionResult result;
+};
+
+struct AiModelListPayload {
+    uint64_t revision = 0;
+    AiModelListResult result;
 };
 
 class App {
@@ -254,6 +267,7 @@ private:
     std::unique_ptr<IdleAppNameDialog> idleAppNameDialog;
     std::unique_ptr<IdleAppNameDialog> idleWelcomeDialog;
     std::unique_ptr<IdleAppNameDialog> tickTickApiTokenDialog;
+    std::unique_ptr<IdleAppNameDialog> aiServiceFieldDialog_;
     std::unique_ptr<SettingsDialog> settingsDialog;
     std::unique_ptr<RuntimeLogDialog> runtimeLogDialog;
     bool songToastCoverWaitArmed_ = false; // 切歌弹窗正在等待封面补齐
@@ -273,6 +287,16 @@ private:
     // 滴答清单今日任务：普通用户 API 口令由 TickTickProvider 保存在 Windows
     // 凭据管理器；这里只保留连接状态和当前展示快照。
     bool tickTickEnableAfterTokenSave_ = false;
+
+    // AI 补全：API Key 只保存在凭据管理器，这里缓存是否已配置；连接测试结果仅本次运行有效。
+    bool aiApiKeyConfigured_ = false;
+    bool aiConnectionTesting_ = false;
+    uint64_t aiConnectionTestRevision_ = 0;
+    std::wstring aiConnectionStatus_;
+    bool aiModelsLoading_ = false;
+    uint64_t aiModelListRevision_ = 0;
+    std::wstring aiModelStatus_;
+    POINT aiModelMenuPoint_{};
 
     bool backgroundBlurSettingsSavePending_ = false;
     bool immersiveBackgroundBlurLogPending_ = false;
@@ -576,6 +600,27 @@ private:
     void applyPreferRomanization(bool on);
 
     void applySecondaryChoice(bool romanization);
+    void applyAiSecondaryEnabled(bool on);
+    void applyAiSecondaryAutoRequest(bool on);
+    void applyAiTargetLanguage(int language);
+    void applyAiTranslationStyle(int style);
+    void applyAiAlwaysTranslate(bool on);
+    void reapplyAiTranslation();
+    AiSecondaryOptions aiSecondaryOptions() const;
+    void showAiTargetLanguageMenu();
+    void showAiTranslationStyleMenu();
+    std::vector<fluent::FluentMenuItem> aiTranslationStyleMenuItems(int idBase) const;
+    bool aiServiceConfigured() const;
+    bool aiSecondaryMenuAvailable(AiSecondaryKind kind) const;
+    std::wstring aiSecondaryStatusText() const;
+    void autoRequestAiSecondary();
+    void requestAiSecondary(AiSecondaryKind kind, bool userInitiated, bool cacheOnly = false);
+    void editAiServiceField(int field);
+    void fetchAiModels();
+    void onAiModelListReady(std::unique_ptr<AiModelListPayload> payload);
+    void resetAiServiceStatus();
+    void testAiConnection();
+    void onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload> payload);
 
     void applyQqLocalLyricsEnabled(bool on);
 

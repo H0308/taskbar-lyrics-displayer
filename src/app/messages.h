@@ -18,5 +18,8 @@ constexpr UINT kMsgRequestQuit = WM_APP + 14;
 constexpr UINT kMsgGenericSmtcAppReady = WM_APP + 15;
 constexpr UINT kMsgCustomLocalFolderReady = WM_APP + 16;
 constexpr UINT kMsgCustomLocalPlayerExeReady = WM_APP + 17;
+constexpr UINT kMsgAiSecondaryReady = WM_APP + 18;
+constexpr UINT kMsgAiConnectionTestReady = WM_APP + 19;
+constexpr UINT kMsgAiModelListReady = WM_APP + 20;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

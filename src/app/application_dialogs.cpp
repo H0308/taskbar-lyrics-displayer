@@ -772,6 +772,7 @@ void App::showManualSearch(HINSTANCE inst) {
             snap.title, snap.artist, snap.timelineStale ? 0 : snap.durationMs,
             result.lines, result.info, snap.player, snap.album);
         playback_.applyManualLyrics(std::move(result), snap);
+        autoRequestAiSecondary();
     });
     manualSearchDialog->show();
 }

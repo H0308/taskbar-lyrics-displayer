@@ -135,6 +135,16 @@ void App::dispatchThreadMessage(const MSG& msg) {
     } else if (msg.message == kMsgLyricReady) {
         playback_.onLyricReady(
             std::unique_ptr<LyricPayload>(reinterpret_cast<LyricPayload*>(msg.lParam)));
+        autoRequestAiSecondary();
+    } else if (msg.message == kMsgAiSecondaryReady) {
+        playback_.onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload>(
+            reinterpret_cast<AiSecondaryPayload*>(msg.lParam)));
+    } else if (msg.message == kMsgAiConnectionTestReady) {
+        onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload>(
+            reinterpret_cast<AiConnectionTestPayload*>(msg.lParam)));
+    } else if (msg.message == kMsgAiModelListReady) {
+        onAiModelListReady(
+            std::unique_ptr<AiModelListPayload>(reinterpret_cast<AiModelListPayload*>(msg.lParam)));
     } else if (msg.message == kMsgCoverReady) {
         playback_.onCoverReady(
             std::unique_ptr<CoverPayload>(reinterpret_cast<CoverPayload*>(msg.lParam)));

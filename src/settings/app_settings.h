@@ -1,6 +1,7 @@
 #pragma once
 
 #include "idle/idle_types.h"
+#include "lyric/ai_secondary_types.h"
 #include "media/generic_smtc_filter.h"
 #include "model/display_types.h"
 #include <nlohmann/json_fwd.hpp>
@@ -142,6 +143,13 @@ struct AppSettings {
     bool lyricFollowAlbum_ = false;
     bool secondaryLyricEnabled_ = true;
     bool preferRomanization_ = false;
+    bool aiSecondaryEnabled_ = false;
+    bool aiSecondaryAutoRequest_ = false;
+    bool aiAlwaysTranslate_ = false;
+    AiTargetLanguage aiTargetLanguage_ = AiTargetLanguage::SimplifiedChinese;
+    AiTranslationStyle aiTranslationStyle_ = AiTranslationStyle::Standard;
+    std::wstring aiBaseUrl_;
+    std::wstring aiModel_;
     bool doubleLineLyricsEnabled_ = false;
     uint32_t lyricEffects_ = 0;
     bool lyricPlayedGradient_ = false;

@@ -617,6 +617,23 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         secondaryLyricEnabled_ = oldTranslation || oldRomanization;
         preferRomanization_ = oldRomanization && !oldTranslation;
     }
+    aiSecondaryEnabled_ = j.value("aiSecondaryEnabled", false);
+    aiSecondaryAutoRequest_ = j.value("aiSecondaryAutoRequest", false);
+    aiAlwaysTranslate_ = j.value("aiAlwaysTranslate", false);
+    const std::string aiTargetLanguage = j.value("aiTargetLanguage", std::string("zh-Hans"));
+    aiTargetLanguage_ = aiTargetLanguage == "zh-Hant" ? AiTargetLanguage::TraditionalChinese
+                        : aiTargetLanguage == "en"    ? AiTargetLanguage::English
+                                                      : AiTargetLanguage::SimplifiedChinese;
+    {
+        const std::string style = j.value("aiTranslationStyle", std::string("standard"));
+        aiTranslationStyle_ = AiTranslationStyle::Standard;
+        for (int i = 0; i < kAiTranslationStyleCount; ++i) {
+            if (style == aiTranslationStyleCode(static_cast<AiTranslationStyle>(i)))
+                aiTranslationStyle_ = static_cast<AiTranslationStyle>(i);
+        }
+    }
+    aiBaseUrl_ = wideOf(j.value("aiBaseUrl", std::string()));
+    aiModel_ = wideOf(j.value("aiModel", std::string()));
     doubleLineLyricsEnabled_ = j.value("doubleLineLyrics", false);
     lyricPlayedGradient_ = j.value("lyricPlayedGradient", false);
     simulateWordByWordLyrics_ = j.value("simulateWordByWordLyrics", false);
@@ -935,6 +952,15 @@ nlohmann::json AppSettings::toJson() const {
     j["lyricFollowAlbum"] = lyricFollowAlbum_;
     j["secondaryLyricEnabled"] = secondaryLyricEnabled_;
     j["secondaryLyricType"] = preferRomanization_ ? "romanization" : "translation";
+    j["aiSecondaryEnabled"] = aiSecondaryEnabled_;
+    j["aiSecondaryAutoRequest"] = aiSecondaryAutoRequest_;
+    j["aiAlwaysTranslate"] = aiAlwaysTranslate_;
+    j["aiTargetLanguage"] = aiTargetLanguage_ == AiTargetLanguage::TraditionalChinese ? "zh-Hant"
+                            : aiTargetLanguage_ == AiTargetLanguage::English          ? "en"
+                                                                                      : "zh-Hans";
+    j["aiTranslationStyle"] = aiTranslationStyleCode(aiTranslationStyle_);
+    j["aiBaseUrl"] = utf8Of(aiBaseUrl_);
+    j["aiModel"] = utf8Of(aiModel_);
     j["doubleLineLyrics"] = doubleLineLyricsEnabled_;
     j["lyricEffects"] = lyricEffects_;
     j["lyricPlayedGradient"] = lyricPlayedGradient_;

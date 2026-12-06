@@ -16,4 +16,6 @@ struct LyricLine {
     std::vector<LyricChar> chars; // 非空表示有逐字时间轴；text 为 chars 拼接
     std::wstring translation;     // 与本行时间轴对齐的翻译（可空）
     std::wstring romanization;    // 与本行时间轴对齐的罗马音（可空）
+    bool translationAi = false;   // translation 由 AI 补全生成
+    bool romanizationAi = false;  // romanization 由 AI 补全生成
 };

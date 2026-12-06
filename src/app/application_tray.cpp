@@ -304,7 +304,10 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                                                           : L"切换到本地版歌词",
                 settings_icon::Kind::LocalLyrics);
     }
-    if (playback_.state().currentHasTranslation_ || playback_.state().currentHasRomanization_) {
+    const bool aiTranslationItem = aiSecondaryMenuAvailable(AiSecondaryKind::Translation);
+    const bool aiRomanizationItem = aiSecondaryMenuAvailable(AiSecondaryKind::Romanization);
+    if (playback_.state().currentHasTranslation_ || playback_.state().currentHasRomanization_ ||
+        aiTranslationItem || aiRomanizationItem) {
         fluent::FluentMenuItem secondary;
         secondary.text = L"辅助歌词";
         secondary.icon = settings_icon::Kind::Lyrics;
@@ -328,6 +331,40 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         secondaryOff.icon = settings_icon::Kind::Disconnect;
         secondaryOff.checked = !settings_.secondaryLyricEnabled_;
         secondary.submenu.push_back(std::move(secondaryOff));
+        auto addAiItem = [&](AiSecondaryKind kind, UINT id, const wchar_t* text,
+                             const wchar_t* pendingText) {
+            fluent::FluentMenuItem item;
+            item.id = static_cast<int>(id);
+            const bool pending = playback_.aiSecondaryTask(kind).pending;
+            item.text = pending ? pendingText : text;
+            item.icon = settings_icon::Kind::Language;
+            item.enabled = !pending;
+            secondary.submenu.push_back(std::move(item));
+        };
+        if (aiTranslationItem || aiRomanizationItem) {
+            fluent::FluentMenuItem separator;
+            separator.separator = true;
+            secondary.submenu.push_back(std::move(separator));
+        }
+        if (aiTranslationItem)
+            addAiItem(AiSecondaryKind::Translation, kCmdAiSecondaryTranslation, L"AI 生成翻译",
+                      L"正在生成 AI 翻译…");
+        if (aiRomanizationItem)
+            addAiItem(AiSecondaryKind::Romanization, kCmdAiSecondaryRomanization,
+                      L"AI 生成罗马音", L"正在生成 AI 罗马音…");
+        if (settings_.aiSecondaryEnabled_) {
+            if (!aiTranslationItem && !aiRomanizationItem) {
+                fluent::FluentMenuItem separator;
+                separator.separator = true;
+                secondary.submenu.push_back(std::move(separator));
+            }
+            fluent::FluentMenuItem style;
+            style.text = L"翻译版本";
+            style.icon = settings_icon::Kind::Language;
+            style.rightText = aiTranslationStyleLabel(settings_.aiTranslationStyle_);
+            style.submenu = aiTranslationStyleMenuItems(kCmdAiTranslationStyleBase);
+            secondary.submenu.push_back(std::move(style));
+        }
         items.push_back(std::move(secondary));
     }
     addSeparator();
@@ -474,6 +511,11 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         }
         return;
     }
+    if (cmd >= kCmdAiTranslationStyleBase &&
+        cmd < kCmdAiTranslationStyleBase + kAiTranslationStyleCount) {
+        applyAiTranslationStyle(cmd - kCmdAiTranslationStyleBase);
+        return;
+    }
     switch (cmd) {
     case kCmdToggleTaskbar:
         toggleTaskbar();
@@ -567,6 +609,15 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
     case kCmdSecondaryRomanization:
         applySecondaryChoice(true);
         break;
+    case kCmdAiSecondaryTranslation:
+    case kCmdAiSecondaryRomanization: {
+        const bool romanization = cmd == kCmdAiSecondaryRomanization;
+        requestAiSecondary(romanization ? AiSecondaryKind::Romanization
+                                        : AiSecondaryKind::Translation,
+                           true);
+        applySecondaryChoice(romanization);
+        break;
+    }
     case kCmdSettings:
         showSettings();
         break;

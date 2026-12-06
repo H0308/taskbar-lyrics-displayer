@@ -407,6 +407,15 @@ struct MenuWnd {
 MenuWnd* g_root = nullptr;
 constexpr wchar_t kMenuClass[] = L"QQMusicLyricFluentMenu";
 
+// 菜单链关闭期间的嵌套深度。DestroyWindow 会同步切换激活窗口，若此时按 WM_ACTIVATE
+// 再关闭整条链，会提前销毁仍在调用栈上的父菜单对象；关闭期间的失焦一律忽略。
+int g_closeDepth = 0;
+
+struct CloseScope {
+    CloseScope() { ++g_closeDepth; }
+    ~CloseScope() { --g_closeDepth; }
+};
+
 // 菜单存活期间的全局鼠标点击检测：消隐不能依赖 WM_ACTIVATE（点任务栏空白、
 // 托盘区、WS_EX_NOACTIVATE 窗口等不会切换前台窗口，WA_INACTIVE 不触发），
 // 通过进程级 RIDEV_INPUTSINK 在根菜单上接收点击通知，避免系统级 WH_MOUSE_LL 钩子在 UI 线程卡顿时冻结全系统鼠标输入
@@ -461,13 +470,21 @@ void MenuWnd::closeChildren() {
     if (child) {
         MenuWnd* c = child;
         child = nullptr;
-        c->closeAll();
+        {
+            CloseScope scope;
+            c->closeAll();
+        }
+        // 子菜单持有前台时销毁会把激活交给链外窗口；仍打开的菜单取回前台，
+        // 保持键盘操作和之后的链外失焦关闭。
+        if (!closing && hwnd && !chainOwns(GetForegroundWindow()))
+            SetForegroundWindow(hwnd);
     }
 }
 
 void MenuWnd::closeAll() {
     if (closing)
         return;
+    CloseScope scope;
     closing = true;
     closeChildren();
     if (this == g_root)
@@ -759,7 +776,7 @@ LRESULT MenuWnd::handleMsg(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_ACTIVATE:
-        if (LOWORD(wp) == WA_INACTIVE) {
+        if (LOWORD(wp) == WA_INACTIVE && g_closeDepth == 0 && !closing) {
             HWND other = reinterpret_cast<HWND>(lp);
             if (!chainOwns(other))
                 closeChain();

@@ -3,6 +3,7 @@
 #include "app/messages.h"
 #include "media/smtc_monitor.h"
 #include "lyric/cover_provider.h"
+#include "lyric/ai_secondary_lyric.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
 
@@ -27,6 +28,32 @@ struct LyricPayload {
     LyricResult result;
 };
 
+struct AiSecondaryPayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    uint64_t aiGeneration = 0;
+    uint64_t contentHash = 0;
+    AiSecondaryKind kind = AiSecondaryKind::Translation;
+    AiSecondaryResult result;
+};
+
+// 当前歌词的单类 AI 补全状态；歌词内容变化时整体重置。
+struct AiSecondaryTaskState {
+    bool pending = false;
+    bool cacheOnly = false;    // 在途请求只查缓存
+    bool cacheChecked = false; // 本首歌已按当前配置查过缓存且未命中
+    bool failed = false;
+    uint64_t generation = 0;
+    std::wstring error;
+};
+
+struct AiSecondaryOptions {
+    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
+    AiTranslationStyle style = AiTranslationStyle::Standard;
+    bool alwaysTranslate = false; // 有来源翻译时也改用 AI 翻译
+    std::wstring cacheDir;
+};
+
 struct PlaybackState {
     std::wstring currentKey;
     std::wstring currentTitle;
@@ -39,6 +66,7 @@ struct PlaybackState {
     ULONGLONG lyricDebounceDeadline_ = 0; // 防抖续等截止时刻（QQ 等新时间线，椒盐音乐等空标题恢复）
     bool lyricRequestStale_ = false;      // 当前在途/最近一次歌词请求是否发于时间线不可信期间
     std::vector<LyricLine> currentLyrics_;
+    std::vector<std::wstring> sourceTranslations_; // 歌词来源自带的翻译，按行对应，撤销 AI 翻译时恢复
     bool currentLyricsFromLocal_ = false;
     bool currentLyricsFromManual_ = false;
     LyricOrigin currentLyricOrigin_ = LyricOrigin::Unknown;
@@ -50,6 +78,9 @@ struct PlaybackState {
     std::shared_ptr<const std::vector<uint8_t>> lastSmtcThumbnail;
     bool currentHasTranslation_ = false;
     bool currentHasRomanization_ = false;
+    AiSecondaryTaskState aiTranslation_;
+    AiSecondaryTaskState aiRomanization_;
+    uint64_t aiGeneration_ = 0;
     bool hasAlbumColor_ = false; // 当前曲目是否已提取到主色调（切歌后失效）
     COLORREF albumColor_ = RGB(49, 194, 124);
     std::shared_ptr<const std::vector<uint8_t>>
@@ -72,6 +103,7 @@ public:
                        std::function<void()> coverChanged);
     const PlaybackState& state() const { return state_; }
     LyricProvider& lyricProvider() { return provider; }
+    AiSecondaryLyricProvider& aiSecondaryProvider() { return aiProvider_; }
     void setTimerWindow(HWND window) { timerWindow_ = window; }
     TrackChange updateTrack(const SmtcSnapshot& snap);
     bool matchesCurrentTrack(const SmtcSnapshot& snap) const;
@@ -94,6 +126,16 @@ public:
     void onCoverReady(std::unique_ptr<CoverPayload> payload);
     void reloadCurrentLyrics(bool forceOnline = false, bool forceLocal = false,
                              bool persistOrder = false);
+    const AiSecondaryTaskState& aiSecondaryTask(AiSecondaryKind kind) const;
+    // 翻译：未应用 AI 结果，且来源没有翻译或开启了始终使用 AI 翻译；
+    // 罗马音：整首缺失。另需歌词已加载、没有在途请求且原文语言适用。
+    bool canRequestAiSecondary(AiSecondaryKind kind, const AiSecondaryOptions& options) const;
+    // cacheOnly 只读缓存；retryFailed 为 false 时不重复请求本首歌已失败的类型。返回是否已发起请求。
+    bool requestAiSecondary(AiSecondaryKind kind, const AiServiceConfig& service,
+                            const AiSecondaryOptions& options, bool cacheOnly, bool retryFailed);
+    void onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload> payload);
+    // 撤销 AI 内容（翻译恢复为来源翻译）并作废在途请求；返回显示内容是否变化。
+    bool discardAiSecondary(bool translation, bool romanization);
 
 private:
     CoverProvider::ReadyCallback coverReadyCallback(CoverSource source, bool reportFailure = false);
@@ -101,6 +143,10 @@ private:
     void requestQqCoverInfoFallback(const SmtcSnapshot& snap);
     void requestNeteaseCoverFallback(const std::wstring& songId);
     void requestMusicBrainzCover(const SmtcSnapshot& snap);
+    AiSecondaryTaskState& aiSecondaryTaskMutable(AiSecondaryKind kind);
+    void resetAiSecondary();
+    void captureSourceSecondary();
+    bool sourceHasTranslation() const;
 
     PlaybackState state_;
     std::wstring currentSourceAppId_;
@@ -113,4 +159,5 @@ private:
     std::function<void()> coverChanged_;
     LyricProvider provider;
     CoverProvider coverProvider;
+    AiSecondaryLyricProvider aiProvider_;
 };

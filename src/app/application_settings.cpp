@@ -895,6 +895,7 @@ void App::refreshThemeWindows() {
     refresh(idleAppNameDialog ? idleAppNameDialog->hwnd() : nullptr);
     refresh(idleWelcomeDialog ? idleWelcomeDialog->hwnd() : nullptr);
     refresh(tickTickApiTokenDialog ? tickTickApiTokenDialog->hwnd() : nullptr);
+    refresh(aiServiceFieldDialog_ ? aiServiceFieldDialog_->hwnd() : nullptr);
     refresh(updatePromptHwnd_);
     if (songToast_)
         songToast_->refreshTheme();
@@ -981,6 +982,7 @@ void App::applySecondaryEnabled(bool on) {
     enforceSecondaryLyricConstraint();
     logSettingBool(L"secondary-lyrics", on);
     commitAppearanceSettings();
+    autoRequestAiSecondary();
 }
 
 void App::applyPreferRomanization(bool on) {
@@ -988,6 +990,7 @@ void App::applyPreferRomanization(bool on) {
     enforceSecondaryLyricConstraint();
     logSettingBool(L"prefer-romanization", on);
     commitAppearanceSettings();
+    autoRequestAiSecondary();
 }
 
 void App::applySecondaryChoice(bool romanization) {
@@ -998,6 +1001,330 @@ void App::applySecondaryChoice(bool romanization) {
     logSettingBool(L"secondary-lyrics", true);
     logSettingBool(L"prefer-romanization", romanization);
     commitAppearanceSettings();
+    autoRequestAiSecondary();
+}
+
+void App::applyAiSecondaryEnabled(bool on) {
+    settings_.aiSecondaryEnabled_ = on;
+    logSettingBool(L"ai-secondary", on);
+    saveSettings();
+    if (on)
+        autoRequestAiSecondary();
+    else
+        playback_.discardAiSecondary(true, true);
+    refreshSettingsDialog(true);
+}
+
+void App::applyAiSecondaryAutoRequest(bool on) {
+    settings_.aiSecondaryAutoRequest_ = on;
+    logSettingBool(L"ai-secondary-auto-request", on);
+    saveSettings();
+    autoRequestAiSecondary();
+    refreshSettingsDialog(true);
+}
+
+void App::applyAiTargetLanguage(int language) {
+    const auto value =
+        static_cast<AiTargetLanguage>(std::clamp(language, 0, kAiTargetLanguageCount - 1));
+    if (value == settings_.aiTargetLanguage_)
+        return;
+    settings_.aiTargetLanguage_ = value;
+    logSettingInt(L"ai-target-language", static_cast<int>(value));
+    saveSettings();
+    reapplyAiTranslation();
+}
+
+void App::applyAiTranslationStyle(int style) {
+    const auto value =
+        static_cast<AiTranslationStyle>(std::clamp(style, 0, kAiTranslationStyleCount - 1));
+    if (value == settings_.aiTranslationStyle_)
+        return;
+    settings_.aiTranslationStyle_ = value;
+    runtime_log::writef(L"[settings] ai-translation-style=%S", aiTranslationStyleCode(value));
+    saveSettings();
+    reapplyAiTranslation();
+}
+
+void App::applyAiAlwaysTranslate(bool on) {
+    settings_.aiAlwaysTranslate_ = on;
+    logSettingBool(L"ai-always-translate", on);
+    saveSettings();
+    reapplyAiTranslation();
+}
+
+void App::reapplyAiTranslation() {
+    // 已生成的 AI 翻译属于旧配置：恢复来源翻译后按新配置重新补全（未开启自动请求时只读缓存）。
+    playback_.discardAiSecondary(true, false);
+    autoRequestAiSecondary();
+    refreshSettingsDialog(true);
+}
+
+AiSecondaryOptions App::aiSecondaryOptions() const {
+    const std::wstring dir = configDir();
+    return {settings_.aiTargetLanguage_, settings_.aiTranslationStyle_,
+            settings_.aiAlwaysTranslate_,
+            dir.empty() ? std::wstring() : dir + L"\\ai_secondary_lyrics"};
+}
+
+void App::showAiTargetLanguageMenu() {
+    if (!settingsDialog || !settingsDialog->isOpen())
+        return;
+    std::vector<fluent::FluentMenuItem> items;
+    for (int i = 0; i < kAiTargetLanguageCount; ++i) {
+        fluent::FluentMenuItem item;
+        item.id = i + 1;
+        item.text = aiTargetLanguageLabel(static_cast<AiTargetLanguage>(i));
+        item.checked = static_cast<int>(settings_.aiTargetLanguage_) == i;
+        items.push_back(std::move(item));
+    }
+    POINT pt{};
+    GetCursorPos(&pt);
+    fluent::FluentMenu::show(settingsDialog->hwnd(), pt, std::move(items),
+                             [this](int cmd) { applyAiTargetLanguage(cmd - 1); });
+}
+
+std::vector<fluent::FluentMenuItem> App::aiTranslationStyleMenuItems(int idBase) const {
+    std::vector<fluent::FluentMenuItem> items;
+    for (int i = 0; i < kAiTranslationStyleCount; ++i) {
+        fluent::FluentMenuItem item;
+        item.id = idBase + i;
+        item.text = aiTranslationStyleLabel(static_cast<AiTranslationStyle>(i));
+        item.checked = static_cast<int>(settings_.aiTranslationStyle_) == i;
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+void App::showAiTranslationStyleMenu() {
+    if (!settingsDialog || !settingsDialog->isOpen())
+        return;
+    POINT pt{};
+    GetCursorPos(&pt);
+    fluent::FluentMenu::show(settingsDialog->hwnd(), pt, aiTranslationStyleMenuItems(1),
+                             [this](int cmd) { applyAiTranslationStyle(cmd - 1); });
+}
+
+bool App::aiServiceConfigured() const {
+    return !settings_.aiBaseUrl_.empty() && !settings_.aiModel_.empty() && aiApiKeyConfigured_;
+}
+
+bool App::aiSecondaryMenuAvailable(AiSecondaryKind kind) const {
+    return settings_.aiSecondaryEnabled_ && aiServiceConfigured() &&
+           (playback_.aiSecondaryTask(kind).pending ||
+            playback_.canRequestAiSecondary(kind, aiSecondaryOptions()));
+}
+
+std::wstring App::aiSecondaryStatusText() const {
+    if (!settings_.aiSecondaryEnabled_)
+        return {};
+    const auto& translation = playback_.aiSecondaryTask(AiSecondaryKind::Translation);
+    const auto& romanization = playback_.aiSecondaryTask(AiSecondaryKind::Romanization);
+    if (translation.pending && !translation.cacheOnly)
+        return std::wstring(L"正在生成 AI 翻译（") +
+               aiTranslationStyleLabel(settings_.aiTranslationStyle_) + L"）…";
+    if (romanization.pending && !romanization.cacheOnly)
+        return L"正在生成 AI 罗马音…";
+    const auto& selected = settings_.preferRomanization_ ? romanization : translation;
+    if (selected.failed)
+        return L"AI 补全失败：" + selected.error;
+    return {};
+}
+
+void App::autoRequestAiSecondary() {
+    if (!settings_.secondaryLyricEnabled_)
+        return;
+    // 未开启自动请求时仍读取已缓存的结果，只是不联网生成。
+    requestAiSecondary(settings_.preferRomanization_ ? AiSecondaryKind::Romanization
+                                                     : AiSecondaryKind::Translation,
+                       false, !settings_.aiSecondaryAutoRequest_);
+}
+
+void App::requestAiSecondary(AiSecondaryKind kind, bool userInitiated, bool cacheOnly) {
+    if (!settings_.aiSecondaryEnabled_)
+        return;
+    AiServiceConfig service;
+    if (!cacheOnly) {
+        if (!aiServiceConfigured())
+            return;
+        service = {settings_.aiBaseUrl_, settings_.aiModel_, {}};
+        if (!ai_secondary::loadApiKey(service.apiKey)) {
+            aiApiKeyConfigured_ = false;
+            refreshSettingsDialog(true);
+            return;
+        }
+    }
+    if (playback_.requestAiSecondary(kind, service, aiSecondaryOptions(), cacheOnly,
+                                     userInitiated))
+        refreshSettingsDialog(true);
+}
+
+void App::editAiServiceField(int field) {
+    aiServiceFieldDialog_.reset();
+    auto dialog = std::make_unique<IdleAppNameDialog>();
+    HWND parent = settingsDialog ? settingsDialog->hwnd() : trayHwnd;
+    bool created = false;
+    if (field == 0) {
+        created = dialog->create(GetModuleHandleW(nullptr), parent, settings_.aiBaseUrl_,
+                                 L"设置 AI 接口地址",
+                                 L"填写服务商提供的 OpenAI 兼容接口 Base URL（通常以 /v1 结尾）",
+                                 L"输入接口地址", 512);
+    } else {
+        created = dialog->create(GetModuleHandleW(nullptr), parent, std::wstring(),
+                                 L"设置 AI API Key", L"保存在 Windows 凭据管理器；留空可清除",
+                                 L"输入 API Key", 512);
+    }
+    if (!created)
+        return;
+    dialog->setApplyCallback([this, field](const std::wstring& text) {
+        const size_t begin = text.find_first_not_of(L" \t\r\n");
+        const std::wstring value =
+            begin == std::wstring::npos
+                ? std::wstring()
+                : text.substr(begin, text.find_last_not_of(L" \t\r\n") - begin + 1);
+        if (field == 0) {
+            settings_.aiBaseUrl_ = value;
+            runtime_log::writef(L"[settings] ai-base-url=%s", value.c_str());
+            saveSettings();
+        } else {
+            ai_secondary::saveApiKey(value);
+            std::wstring stored;
+            aiApiKeyConfigured_ = ai_secondary::loadApiKey(stored);
+            runtime_log::writef(L"[settings] ai-api-key configured=%d", aiApiKeyConfigured_ ? 1 : 0);
+        }
+        resetAiServiceStatus();
+        autoRequestAiSecondary();
+        refreshSettingsDialog(true);
+    });
+    aiServiceFieldDialog_ = std::move(dialog);
+    aiServiceFieldDialog_->show();
+}
+
+void App::resetAiServiceStatus() {
+    ++aiConnectionTestRevision_;
+    aiConnectionTesting_ = false;
+    aiConnectionStatus_.clear();
+    ++aiModelListRevision_;
+    aiModelsLoading_ = false;
+    aiModelStatus_.clear();
+}
+
+void App::fetchAiModels() {
+    if (aiModelsLoading_ || settings_.aiBaseUrl_.empty() || !aiApiKeyConfigured_)
+        return;
+    AiServiceConfig service{settings_.aiBaseUrl_, {}, {}};
+    if (!ai_secondary::loadApiKey(service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return;
+    }
+    GetCursorPos(&aiModelMenuPoint_);
+    aiModelsLoading_ = true;
+    aiModelStatus_ = L"正在获取模型列表…";
+    const uint64_t revision = ++aiModelListRevision_;
+    playback_.aiSecondaryProvider().listModelsAsync(
+        std::move(service), [threadId = mainThread, revision](AiModelListResult result) {
+            auto* payload = new AiModelListPayload{revision, std::move(result)};
+            if (!PostThreadMessageW(threadId, kMsgAiModelListReady, 0,
+                                    reinterpret_cast<LPARAM>(payload)))
+                delete payload;
+        });
+    refreshSettingsDialog(true);
+}
+
+void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
+    if (!payload || payload->revision != aiModelListRevision_)
+        return;
+    aiModelsLoading_ = false;
+    if (!payload->result.ok) {
+        aiModelStatus_ = L"获取模型列表失败：" + payload->result.error;
+        refreshSettingsDialog(true);
+        return;
+    }
+    aiModelStatus_.clear();
+    refreshSettingsDialog(true);
+    if (!settingsDialog || !settingsDialog->isOpen())
+        return;
+
+    // 菜单没有滚动能力；超过一屏的列表按名称顺序拆成多级子菜单，每级最多 kMaxItems 项。
+    constexpr size_t kMaxItems = 20;
+    const auto models =
+        std::make_shared<const std::vector<std::wstring>>(std::move(payload->result.models));
+    std::function<std::vector<fluent::FluentMenuItem>(size_t, size_t)> build =
+        [&](size_t begin, size_t end) {
+            std::vector<fluent::FluentMenuItem> items;
+            const size_t count = end - begin;
+            if (count <= kMaxItems) {
+                for (size_t i = begin; i < end; ++i) {
+                    fluent::FluentMenuItem item;
+                    item.id = static_cast<int>(i) + 1;
+                    item.text = (*models)[i];
+                    item.checked = (*models)[i] == settings_.aiModel_;
+                    items.push_back(std::move(item));
+                }
+                return items;
+            }
+            const size_t groupSize = (count + kMaxItems - 1) / kMaxItems;
+            for (size_t groupBegin = begin; groupBegin < end; groupBegin += groupSize) {
+                const size_t groupEnd = std::min(end, groupBegin + groupSize);
+                fluent::FluentMenuItem group;
+                group.text = (*models)[groupBegin] + L" … " + (*models)[groupEnd - 1];
+                group.submenu = build(groupBegin, groupEnd);
+                group.checked = std::any_of(models->begin() + static_cast<ptrdiff_t>(groupBegin),
+                                            models->begin() + static_cast<ptrdiff_t>(groupEnd),
+                                            [&](const std::wstring& model) {
+                                                return model == settings_.aiModel_;
+                                            });
+                items.push_back(std::move(group));
+            }
+            return items;
+        };
+    fluent::FluentMenu::show(settingsDialog->hwnd(), aiModelMenuPoint_, build(0, models->size()),
+                             [this, models](int cmd) {
+                                 if (cmd <= 0 || static_cast<size_t>(cmd) > models->size())
+                                     return;
+                                 const std::wstring& model = (*models)[static_cast<size_t>(cmd) - 1];
+                                 if (model == settings_.aiModel_)
+                                     return;
+                                 settings_.aiModel_ = model;
+                                 runtime_log::writef(L"[settings] ai-model=%s", model.c_str());
+                                 saveSettings();
+                                 ++aiConnectionTestRevision_;
+                                 aiConnectionTesting_ = false;
+                                 aiConnectionStatus_.clear();
+                                 autoRequestAiSecondary();
+                                 refreshSettingsDialog(true);
+                             });
+}
+
+void App::testAiConnection() {
+    if (aiConnectionTesting_ || !aiServiceConfigured())
+        return;
+    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
+    if (!ai_secondary::loadApiKey(service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return;
+    }
+    aiConnectionTesting_ = true;
+    aiConnectionStatus_ = L"正在测试连接…";
+    const uint64_t revision = ++aiConnectionTestRevision_;
+    playback_.aiSecondaryProvider().testConnectionAsync(
+        std::move(service), [threadId = mainThread, revision](AiConnectionResult result) {
+            auto* payload = new AiConnectionTestPayload{revision, std::move(result)};
+            if (!PostThreadMessageW(threadId, kMsgAiConnectionTestReady, 0,
+                                    reinterpret_cast<LPARAM>(payload)))
+                delete payload;
+        });
+    refreshSettingsDialog(true);
+}
+
+void App::onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload> payload) {
+    if (!payload || payload->revision != aiConnectionTestRevision_)
+        return;
+    aiConnectionTesting_ = false;
+    aiConnectionStatus_ = payload->result.ok ? payload->result.message
+                                             : L"连接失败：" + payload->result.message;
+    refreshSettingsDialog(true);
 }
 
 void App::applyQqLocalLyricsEnabled(bool on) {
@@ -1100,6 +1427,10 @@ void App::loadSettings() {
         return;
     settingsPath_ = dir + L"\\settings.json";
     idle_.initializeCredentials();
+    {
+        std::wstring apiKey;
+        aiApiKeyConfigured_ = ai_secondary::loadApiKey(apiKey);
+    }
     settings_.logDirectory_ = runtime_log::RuntimeLogger::defaultDirectory();
     bool migrateLegacyLogDirectory = false;
     playback_.lyricProvider().setManualOverrideDir(dir + L"\\manual_lyrics");
@@ -1590,11 +1921,27 @@ SettingsState App::currentSettingsState() const {
     st.secondaryEnabled =
         view.secondaryLyricMode.translation || view.secondaryLyricMode.romanization;
     st.preferRomanization = settings_.preferRomanization_;
+    const bool aiSecondaryPossible = aiSecondaryMenuAvailable(AiSecondaryKind::Translation) ||
+                                     aiSecondaryMenuAvailable(AiSecondaryKind::Romanization);
     st.secondaryAvailability =
         playback_.state().lyricLoading_ ? SecondaryLyricAvailability::Loading
-        : (!playback_.state().currentHasTranslation_ && !playback_.state().currentHasRomanization_)
+        : (!playback_.state().currentHasTranslation_ &&
+           !playback_.state().currentHasRomanization_ && !aiSecondaryPossible)
             ? SecondaryLyricAvailability::Unavailable
             : SecondaryLyricAvailability::Available;
+    st.secondaryAiStatus = aiSecondaryStatusText();
+    st.aiSecondaryEnabled = settings_.aiSecondaryEnabled_;
+    st.aiSecondaryAutoRequest = settings_.aiSecondaryAutoRequest_;
+    st.aiTargetLanguage = static_cast<int>(settings_.aiTargetLanguage_);
+    st.aiTranslationStyle = static_cast<int>(settings_.aiTranslationStyle_);
+    st.aiAlwaysTranslate = settings_.aiAlwaysTranslate_;
+    st.aiBaseUrl = settings_.aiBaseUrl_;
+    st.aiModel = settings_.aiModel_;
+    st.aiModelsLoading = aiModelsLoading_;
+    st.aiModelStatus = aiModelStatus_;
+    st.aiApiKeyConfigured = aiApiKeyConfigured_;
+    st.aiConnectionTesting = aiConnectionTesting_;
+    st.aiConnectionStatus = aiConnectionStatus_;
     st.qqLocalLyricsEnabled = settings_.qqLocalLyricsEnabled_;
     st.qqLocalLyricsPersistOrder = settings_.qqLocalLyricsPersistOrder_;
     st.qqLocalLyricsPath = settings_.qqLocalLyricsPath_;
@@ -1753,6 +2100,15 @@ SettingsActions App::buildSettingsActions() {
     act.onIdleQuoteAlignment = [this](int a) { applyIdleQuoteAlignment(a); };
     act.onSecondaryEnabled = [this](bool on) { applySecondaryEnabled(on); };
     act.onPreferRomanization = [this](bool on) { applyPreferRomanization(on); };
+    act.onAiSecondaryEnabled = [this](bool on) { applyAiSecondaryEnabled(on); };
+    act.onAiSecondaryAutoRequest = [this](bool on) { applyAiSecondaryAutoRequest(on); };
+    act.onPickAiTargetLanguage = [this] { showAiTargetLanguageMenu(); };
+    act.onPickAiTranslationStyle = [this] { showAiTranslationStyleMenu(); };
+    act.onAiAlwaysTranslate = [this](bool on) { applyAiAlwaysTranslate(on); };
+    act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
+    act.onPickAiModel = [this] { fetchAiModels(); };
+    act.onEditAiApiKey = [this] { editAiServiceField(1); };
+    act.onTestAiConnection = [this] { testAiConnection(); };
     act.onTickTickEnabled = [this](bool on) { applyTickTickEnabled(on); };
     act.onEditTickTickApiToken = [this] { editTickTickApiToken(); };
     act.onTickTickConnect = [this] { idle_.connectTickTick(); };

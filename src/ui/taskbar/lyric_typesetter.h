@@ -15,6 +15,7 @@ struct LyricTextInput {
     std::wstring lyric;
     std::wstring secondary;
     std::wstring next;
+    bool secondaryAiMarker = false; // 辅助歌词由 AI 生成，行首显示 AI 标识
     bool doubleLine = false;
     bool vertical = false;
     float verticalWidth = 0.0f;
@@ -60,6 +61,7 @@ public:
         Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtClockTime_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtClockDate_;
         Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtResource_;
+        Microsoft::WRL::ComPtr<IDWriteInlineObject> aiMarker_; // 按辅助歌词字号创建
         Microsoft::WRL::ComPtr<IDWriteTextLayout> titleLayout_;
         Microsoft::WRL::ComPtr<IDWriteTextLayout> artistLayout_;
         Microsoft::WRL::ComPtr<IDWriteTextLayout> lyricLayout_;

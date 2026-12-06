@@ -3,6 +3,7 @@
 #include "media/track_identity.h"
 #include "logging/runtime_logger.h"
 #include "util/dominant_color.h"
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -264,6 +265,7 @@ void PlaybackController::applyManualLyrics(LyricResult result, const SmtcSnapsho
     cancelLyricDebounce(); // 防止挂起的切歌防抖请求到点后覆盖手动选择
     releaseCurrentLyrics();
     state_.currentLyrics_ = std::move(result.lines);
+    captureSourceSecondary();
     state_.currentLyricsFromLocal_ = false;
     state_.currentLyricsFromManual_ = true;
     state_.currentLyricOrigin_ = result.info.lyricOrigin;
@@ -316,6 +318,7 @@ void PlaybackController::releaseCurrentLyrics() {
                             state_.currentLyrics_.size());
     }
     state_.currentLyrics_.clear();
+    state_.sourceTranslations_.clear();
     state_.currentLyricsFromLocal_ = false;
     state_.currentLyricsFromManual_ = false;
     state_.currentLyricOrigin_ = LyricOrigin::Unknown;
@@ -324,6 +327,7 @@ void PlaybackController::releaseCurrentLyrics() {
     state_.currentLyricLoadMs_ = 0;
     state_.lyricDiagnostics_.clear();
     updateLyricCapabilities({});
+    resetAiSecondary();
 }
 
 void PlaybackController::logCoverCreated(CoverSource source,
@@ -423,6 +427,7 @@ void PlaybackController::startLyricRequest(const SmtcSnapshot& snap, bool forceO
     state_.lyricRequestStale_ = snap.timelineStale;
     state_.lyricDiagnostics_.clear();
     state_.currentLyricLoadMs_ = 0;
+    resetAiSecondary();
     const int64_t durationMs = snap.timelineStale ? 0 : snap.durationMs;
     ++state_.requestGeneration_;
     logState_(snap);
@@ -512,6 +517,7 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
     state_.lyricDiagnostics_ = payload->result.diagnostics;
     if (payload->result.ok) {
         state_.currentLyrics_ = std::move(payload->result.lines);
+        captureSourceSecondary();
         state_.currentLyricsFromLocal_ = payload->result.fromLocal;
         state_.currentLyricsFromManual_ = payload->result.fromManual;
         state_.currentLyricOrigin_ = payload->result.info.lyricOrigin;
@@ -616,4 +622,177 @@ void PlaybackController::reloadCurrentLyrics(bool forceOnline, bool forceLocal,
     state_.lyricLoading_ = true;
     startLyricRequest(snap, forceOnline, forceLocal, persistOrder);
     publish_(snap, {.lyricsChanged = true, .refreshSettings = true});
+}
+
+AiSecondaryTaskState& PlaybackController::aiSecondaryTaskMutable(AiSecondaryKind kind) {
+    return kind == AiSecondaryKind::Translation ? state_.aiTranslation_ : state_.aiRomanization_;
+}
+
+const AiSecondaryTaskState& PlaybackController::aiSecondaryTask(AiSecondaryKind kind) const {
+    return kind == AiSecondaryKind::Translation ? state_.aiTranslation_ : state_.aiRomanization_;
+}
+
+void PlaybackController::resetAiSecondary() {
+    state_.aiTranslation_ = {};
+    state_.aiRomanization_ = {};
+}
+
+void PlaybackController::captureSourceSecondary() {
+    state_.sourceTranslations_.clear();
+    state_.sourceTranslations_.reserve(state_.currentLyrics_.size());
+    for (const auto& line : state_.currentLyrics_)
+        state_.sourceTranslations_.push_back(line.translation);
+}
+
+bool PlaybackController::sourceHasTranslation() const {
+    return std::any_of(state_.sourceTranslations_.begin(), state_.sourceTranslations_.end(),
+                       [](const std::wstring& text) { return !text.empty(); });
+}
+
+bool PlaybackController::canRequestAiSecondary(AiSecondaryKind kind,
+                                               const AiSecondaryOptions& options) const {
+    if (state_.lyricLoading_ || state_.currentKey.empty() || state_.currentLyrics_.empty())
+        return false;
+    if (aiSecondaryTask(kind).pending)
+        return false;
+    if (kind == AiSecondaryKind::Translation) {
+        const bool applied =
+            std::any_of(state_.currentLyrics_.begin(), state_.currentLyrics_.end(),
+                        [](const LyricLine& line) { return line.translationAi; });
+        if (applied || (!options.alwaysTranslate && sourceHasTranslation()))
+            return false;
+    } else if (state_.currentHasRomanization_) {
+        return false;
+    }
+    return ai_secondary::eligible(state_.currentLyrics_, kind, options.language, options.style);
+}
+
+bool PlaybackController::requestAiSecondary(AiSecondaryKind kind, const AiServiceConfig& service,
+                                            const AiSecondaryOptions& options, bool cacheOnly,
+                                            bool retryFailed) {
+    if (!canRequestAiSecondary(kind, options))
+        return false;
+    AiSecondaryTaskState& task = aiSecondaryTaskMutable(kind);
+    if ((task.failed && !retryFailed) || (cacheOnly && task.cacheChecked))
+        return false;
+    task.pending = true;
+    task.cacheOnly = cacheOnly;
+    task.failed = false;
+    task.error.clear();
+    task.generation = ++state_.aiGeneration_;
+
+    AiSecondaryRequest request;
+    request.service = service;
+    request.kind = kind;
+    request.language = options.language;
+    request.style = options.style;
+    request.cacheOnly = cacheOnly;
+    request.title = state_.currentTitle;
+    request.artist = state_.currentArtist;
+    request.cacheDir = options.cacheDir;
+    request.lines.reserve(state_.currentLyrics_.size());
+    for (const auto& line : state_.currentLyrics_)
+        request.lines.push_back(line.text);
+    auto postResult = [threadId = mainThread_, key = state_.currentKey,
+                       requestGeneration = state_.requestGeneration_,
+                       aiGeneration = task.generation,
+                       hash = ai_secondary::contentHash(state_.currentLyrics_),
+                       kind](AiSecondaryResult result) {
+        auto* payload = new AiSecondaryPayload{key,  requestGeneration, aiGeneration,
+                                               hash, kind,              std::move(result)};
+        if (!PostThreadMessageW(threadId, kMsgAiSecondaryReady, 0,
+                                reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    };
+    runtime_log::writef(L"[lyric][ai] request kind=%ls style=%S cache-only=%d retry=%d lines=%zu: %s",
+                        kind == AiSecondaryKind::Translation ? L"translation" : L"romanization",
+                        aiTranslationStyleCode(options.style), cacheOnly ? 1 : 0,
+                        retryFailed ? 1 : 0, request.lines.size(), state_.currentKey.c_str());
+    aiProvider_.requestAsync(std::move(request), std::move(postResult));
+    return true;
+}
+
+void PlaybackController::onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload> payload) {
+    if (!payload || payload->key != state_.currentKey ||
+        payload->requestGeneration != state_.requestGeneration_)
+        return;
+    AiSecondaryTaskState& task = aiSecondaryTaskMutable(payload->kind);
+    if (!task.pending || task.generation != payload->aiGeneration)
+        return;
+    task.pending = false;
+    const bool cacheOnly = task.cacheOnly;
+    task.cacheOnly = false;
+    SmtcSnapshot snap = snapshot_();
+    if (!matchesCurrentTrack(snap) ||
+        payload->contentHash != ai_secondary::contentHash(state_.currentLyrics_))
+        return;
+    if (payload->result.cacheMiss) {
+        // 仅查缓存未命中不算失败；同一首歌在配置变化前不再重复查缓存。
+        task.cacheChecked = cacheOnly;
+        publish_(snap, {.refreshSettings = true});
+        return;
+    }
+
+    const bool translation = payload->kind == AiSecondaryKind::Translation;
+    size_t filled = 0;
+    if (payload->result.ok) {
+        for (const auto& text : payload->result.lines)
+            filled += text.empty() ? 0 : 1;
+    }
+    if (filled == 0) {
+        task.failed = true;
+        task.error = payload->result.ok ? L"AI 没有返回可用内容" : payload->result.error;
+        publish_(snap, {.refreshSettings = true});
+        return;
+    }
+    // 请求只在该类型整首缺失或「始终使用 AI 翻译」时发出，结果整首替换当前显示内容；
+    // 来源翻译保留在 sourceTranslations_，撤销 AI 结果时恢复。
+    auto& texts = payload->result.lines;
+    for (size_t i = 0; i < state_.currentLyrics_.size(); ++i) {
+        LyricLine& line = state_.currentLyrics_[i];
+        std::wstring text = i < texts.size() ? std::move(texts[i]) : std::wstring();
+        const bool fromAi = !text.empty();
+        (translation ? line.translation : line.romanization) = std::move(text);
+        (translation ? line.translationAi : line.romanizationAi) = fromAi;
+    }
+    updateLyricCapabilities(state_.currentLyrics_);
+    runtime_log::writef(L"[lyric][ai] applied kind=%ls lines=%zu source=%ls: %s",
+                        translation ? L"translation" : L"romanization", filled,
+                        payload->result.fromCache ? L"cache" : L"service",
+                        state_.currentKey.c_str());
+    publish_(snap, {.lyricsChanged = true, .refreshSettings = true});
+    logState_(snap);
+}
+
+bool PlaybackController::discardAiSecondary(bool translation, bool romanization) {
+    bool removed = false;
+    for (size_t i = 0; i < state_.currentLyrics_.size(); ++i) {
+        LyricLine& line = state_.currentLyrics_[i];
+        if (translation) {
+            const std::wstring& source =
+                i < state_.sourceTranslations_.size() ? state_.sourceTranslations_[i]
+                                                      : std::wstring();
+            if (line.translationAi || line.translation != source) {
+                line.translation = source;
+                line.translationAi = false;
+                removed = true;
+            }
+        }
+        if (romanization && line.romanizationAi) {
+            line.romanization.clear();
+            line.romanizationAi = false;
+            removed = true;
+        }
+    }
+    if (translation)
+        state_.aiTranslation_ = {};
+    if (romanization)
+        state_.aiRomanization_ = {};
+    if (!removed)
+        return false;
+    updateLyricCapabilities(state_.currentLyrics_);
+    const SmtcSnapshot snap = snapshot_();
+    publish_(snap, {.lyricsChanged = true, .refreshSettings = true});
+    logState_(snap);
+    return true;
 }

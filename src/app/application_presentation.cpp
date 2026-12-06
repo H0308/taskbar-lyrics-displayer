@@ -66,10 +66,17 @@ void App::updateRuntimeLogState(const SmtcSnapshot& snap) {
             format += words ? L" YRC" : L" LRC";
         else if (state.currentLyricOrigin_ == LyricOrigin::Lrclib)
             format += words ? L" Lyricsfile" : L" LRC";
+        const auto anyLine = [&](bool LyricLine::*flag) {
+            return std::any_of(state.currentLyrics_.begin(), state.currentLyrics_.end(),
+                               [flag](const LyricLine& value) { return value.*flag; });
+        };
         if (state.currentHasTranslation_)
-            format += L" · 翻译";
+            format += anyLine(&LyricLine::translationAi)
+                          ? std::wstring(L" · 翻译（AI 生成 · ") +
+                                aiTranslationStyleLabel(settings_.aiTranslationStyle_) + L"）"
+                          : std::wstring(L" · 翻译");
         if (state.currentHasRomanization_)
-            format += L" · 罗马音";
+            format += anyLine(&LyricLine::romanizationAi) ? L" · 罗马音（AI 生成）" : L" · 罗马音";
     }
     const auto& info = state.currentLyricInfo_;
     const auto offset = info.timingOffsetMs + info.sourceOffsetMs;

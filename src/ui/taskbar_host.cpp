@@ -185,7 +185,8 @@ constexpr float kPetLaneMinWidthDip = 44.0f;
 
 bool sameLyricLine(const LyricLine& a, const LyricLine& b) {
     if (a.ms != b.ms || a.text != b.text || a.translation != b.translation ||
-        a.romanization != b.romanization || a.chars.size() != b.chars.size())
+        a.romanization != b.romanization || a.translationAi != b.translationAi ||
+        a.romanizationAi != b.romanizationAi || a.chars.size() != b.chars.size())
         return false;
     for (size_t i = 0; i < a.chars.size(); ++i) {
         const LyricChar& ac = a.chars[i];
@@ -4152,6 +4153,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return {};
     }
 
+    bool selectedSecondaryFromAi(const LyricLine& line) const {
+        if (compactTaskbarHeight_ > 0.0f)
+            return false;
+        if (translationEnabled_)
+            return line.translationAi;
+        if (romanizationEnabled_)
+            return line.romanizationAi;
+        return false;
+    }
+
     bool useDoubleLineLyricsForLine(int lineIndex) const {
         return compactTaskbarHeight_ <= 0.0f && doubleLineLyricsEnabled_ && lineIndex >= 0 &&
                static_cast<size_t>(lineIndex) < lines.size() &&
@@ -4367,15 +4378,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         lyricEffectLayoutLine_ = displayLine;
         std::wstring lyric;
         std::wstring secondary;
+        bool secondaryAiMarker = false;
         if (displayLine >= 0) {
             lyric = lines[(size_t)displayLine].text;
             secondary = selectedSecondary(lines[(size_t)displayLine]);
+            secondaryAiMarker = selectedSecondaryFromAi(lines[(size_t)displayLine]);
         } else {
             lyric = statusText;
         }
         LyricTextInput input;
         input.lyric = lyric;
         input.secondary = secondary;
+        input.secondaryAiMarker = secondaryAiMarker;
         input.doubleLine = doubleLineLyrics;
         input.vertical = isVerticalTaskbar();
         if (input.vertical) {

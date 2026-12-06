@@ -109,6 +109,19 @@ struct SettingsState {
     bool secondaryEnabled = true;
     bool preferRomanization = false;
     SecondaryLyricAvailability secondaryAvailability = SecondaryLyricAvailability::Available;
+    std::wstring secondaryAiStatus; // 当前歌曲 AI 补全进度或失败原因，非空时替代可用性提示
+    bool aiSecondaryEnabled = false;
+    bool aiSecondaryAutoRequest = false;
+    int aiTargetLanguage = 0; // 0 简体中文 1 繁体中文 2 English
+    int aiTranslationStyle = 0; // AiTranslationStyle 下标
+    bool aiAlwaysTranslate = false;
+    std::wstring aiBaseUrl;
+    std::wstring aiModel;
+    bool aiModelsLoading = false;
+    std::wstring aiModelStatus; // 拉取模型列表的进度或失败原因
+    bool aiApiKeyConfigured = false;
+    bool aiConnectionTesting = false;
+    std::wstring aiConnectionStatus;
     bool qqLocalLyricsEnabled = false;
     bool qqLocalLyricsPersistOrder = false;
     std::wstring qqLocalLyricsPath;
@@ -218,6 +231,15 @@ struct SettingsActions {
     std::function<void(int)> onLyricAlignment;
     std::function<void(bool)> onSecondaryEnabled;
     std::function<void(bool)> onPreferRomanization; // true = 罗马音
+    std::function<void(bool)> onAiSecondaryEnabled;
+    std::function<void(bool)> onAiSecondaryAutoRequest;
+    std::function<void()> onPickAiTargetLanguage;    // 弹出目标语言下拉菜单
+    std::function<void()> onPickAiTranslationStyle;  // 弹出翻译版本下拉菜单
+    std::function<void(bool)> onAiAlwaysTranslate;
+    std::function<void()> onEditAiBaseUrl;
+    std::function<void()> onPickAiModel; // 从接口拉取模型列表并弹出选择菜单
+    std::function<void()> onEditAiApiKey;
+    std::function<void()> onTestAiConnection;
     std::function<void(bool)> onQqLocalLyricsEnabled;
     std::function<void(bool)> onQqLocalLyricsPersistOrder;
     std::function<void()> onPickQqLocalLyricsPath;

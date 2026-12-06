@@ -1,4 +1,5 @@
 #include "ui/taskbar/lyric_typesetter.h"
+#include "ui/taskbar/ai_marker_inline.h"
 #include "ui/font_sizes.h"
 #include <algorithm>
 #include "ui/fluent_theme.h"
@@ -163,6 +164,7 @@ bool LyricTypesetter::createVerticalLyricLayout(const std::wstring& text, IDWrit
         return false;
     }
 
+    ai_marker::bind(*out, layoutText, resources_.aiMarker_.Get());
     (*out)->SetTextAlignment(rotateText ? DWRITE_TEXT_ALIGNMENT_LEADING
                                         : DWRITE_TEXT_ALIGNMENT_CENTER);
     (*out)->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -240,6 +242,7 @@ bool LyricTypesetter::createMixedVerticalLyricLayout(const std::wstring& text,
                 layout.Reset();
             return false;
         }
+        ai_marker::bind(layout.Get(), partText, resources_.aiMarker_.Get());
         layout->SetTextAlignment(rotated ? DWRITE_TEXT_ALIGNMENT_LEADING
                                          : DWRITE_TEXT_ALIGNMENT_CENTER);
         layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -455,7 +458,7 @@ void LyricTypesetter::buildVerticalContent(const LyricTextInput& input, LyricTex
     buildPrimary(input.verticalWidth);
 }
 
-LyricTextMetrics LyricTypesetter::buildContent(const LyricTextInput& input) {
+LyricTextMetrics LyricTypesetter::buildContent(const LyricTextInput& source) {
     LyricTextMetrics metrics;
     resources_.lyricLayout_.Reset();
     resources_.verticalLyricLayout_.Reset();
@@ -465,6 +468,9 @@ LyricTextMetrics LyricTypesetter::buildContent(const LyricTextInput& input) {
     resources_.nextLyricLayout_.Reset();
     if (!factory_)
         return metrics;
+    LyricTextInput input = source;
+    if (input.secondaryAiMarker && !input.secondary.empty() && resources_.aiMarker_)
+        input.secondary.insert(input.secondary.begin(), ai_marker::kPlaceholder);
     const auto create = [&](const std::wstring& text, IDWriteTextFormat* format,
                             Microsoft::WRL::ComPtr<IDWriteTextLayout>& layout, float& width,
                             float& height) {
@@ -473,6 +479,7 @@ LyricTextMetrics LyricTypesetter::buildContent(const LyricTextInput& input) {
         factory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format,
                                    100000.0f, 100.0f, layout.ReleaseAndGetAddressOf());
         if (layout) {
+            ai_marker::bind(layout.Get(), text, resources_.aiMarker_.Get());
             layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             DWRITE_TEXT_METRICS value{};
             layout->GetMetrics(&value);
@@ -536,6 +543,7 @@ void LyricTypesetter::recreateLyricFormats(const std::wstring& family, LyricFont
                  DWRITE_TEXT_ALIGNMENT_LEADING);
     createFormat(resources_.fmtSecondary_, family, style, sizes.secondary,
                  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING);
+    resources_.aiMarker_ = ai_marker::create(factory_, sizes.secondary);
 }
 
 void LyricTypesetter::recreateClockFormats(const std::wstring& family, LyricFontStyle style,

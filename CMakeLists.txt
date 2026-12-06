@@ -75,6 +75,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/graphics/gdiplus_runtime.cpp
     src/graphics/pixel_luminance.cpp
     src/logging/runtime_logger.cpp
+    src/lyric/ai_secondary_lyric.cpp
     src/lyric/cover_provider.cpp
     src/lyric/custom_local_lyric_index.cpp
     src/lyric/local_lyric_index.cpp
@@ -119,6 +120,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/word_wave_renderer.cpp
     src/update/update_service.cpp
     src/util/base64.cpp
+    src/util/credential_store.cpp
     src/util/dominant_color.cpp
 )
 
@@ -171,6 +173,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/lyric_easter_egg_scenes.cpp
     src/ui/taskbar/lyric_city_landmarks.cpp
     src/ui/taskbar/lyric_typesetter.cpp
+    src/ui/taskbar/ai_marker_inline.cpp
     src/app/application_dialogs.cpp
     src/app/application_lifecycle.cpp
     src/app/application_presentation.cpp

@@ -201,6 +201,19 @@ inline settings_icon::Kind iconForRow(int id) {
         return settings_icon::Kind::Alignment;
     case kIdSecondaryType:
         return settings_icon::Kind::Language;
+    case kIdAiSecondaryEnabled:
+    case kIdAiTargetLanguage:
+    case kIdAiTranslationStyle:
+        return settings_icon::Kind::Language;
+    case kIdAiSecondaryAutoRequest:
+    case kIdAiAlwaysTranslate:
+        return settings_icon::Kind::Trigger;
+    case kIdAiBaseUrl:
+    case kIdAiModel:
+    case kIdAiApiKey:
+        return settings_icon::Kind::Api;
+    case kIdAiTestConnection:
+        return settings_icon::Kind::Connect;
     case kIdQqLocalLyricsEnabled:
     case kIdCustomLocalLyricsEnabled:
         return settings_icon::Kind::LocalLyrics;
