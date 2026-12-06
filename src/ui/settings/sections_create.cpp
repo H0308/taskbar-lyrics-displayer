@@ -1,6 +1,7 @@
 #include "ui/settings/sections.h"
 #include "ui/settings/section_labels.h"
 #include "ui/settings/section_metrics.h"
+#include "ui/settings/ai_section.h"
 #include "ui/settings/lyric_section.h"
 #include "ui/settings/spectrum_section.h"
 #include <algorithm>
@@ -423,6 +424,7 @@ void SettingsSections::create() {
     createPerformanceRows();
     rows[kSpectrumPage] = settings_ui::createSpectrumRows(state);
     rows[kLyricsPage] = settings_ui::createLyricRows(state);
+    rows[kAiPage] = settings_ui::createAiRows(state);
     updateProgressBackgroundRowsEnabled();
     updateCompactLyricRows();
     updateImmersiveRowsEnabled();

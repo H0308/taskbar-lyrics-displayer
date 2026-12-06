@@ -75,6 +75,13 @@ struct SearchCandidate {
     std::wstring localPath; // 自定义本地目录候选文件路径（LocalLrc / LocalAudio 使用）
 };
 
+// AI 识别出的检索词：只影响在线检索，缓存键、手动覆盖和本地歌词仍按原始元数据。
+// 非空时先按检索词查找，未命中再按原始元数据查找。
+struct LyricQueryHint {
+    std::wstring title;
+    std::wstring artist;
+};
+
 // 自动匹配优先取原生歌词，随后按酷狗、QQ 音乐、LRCLIB 和剩余来源查找。
 class LyricProvider {
 public:
@@ -105,7 +112,8 @@ public:
                       ReadyCallback cb, RequestSource source = RequestSource::Default,
                       bool persistOrder = false, const std::wstring& album = {},
                       OrderPreference order = OrderPreference::Default,
-                      const std::wstring& sourceAppUserModelId = {});
+                      const std::wstring& sourceAppUserModelId = {},
+                      const LyricQueryHint& hint = {});
 
     // 按网易云歌曲 ID 异步取歌词：优先 YRC，失败后回退网易云 LRC。
     // 曲目元数据用于手动覆盖、自定义本地歌词和原生未命中后的通用匹配。
@@ -114,7 +122,8 @@ public:
                              int64_t durationMs, ReadyCallback cb,
                              OrderPreference order = OrderPreference::Default,
                              bool persistOrder = false,
-                             const std::wstring& sourceAppUserModelId = {});
+                             const std::wstring& sourceAppUserModelId = {},
+                             const LyricQueryHint& hint = {});
 
     // 汽水优先搜索原生逐字/LRC，试听片段按原生的试听起点对齐。
     // 联网前合并切歌元数据事件，新请求使旧请求取消；手动覆盖、自定义本地和缓存立即返回。
@@ -122,7 +131,16 @@ public:
                             const std::wstring& album, int64_t durationMs, ReadyCallback cb,
                             OrderPreference order = OrderPreference::Default,
                             bool persistOrder = false,
-                            const std::wstring& sourceAppUserModelId = {});
+                            const std::wstring& sourceAppUserModelId = {},
+                            const LyricQueryHint& hint = {});
+
+    // AI 识别歌名后的在线重试：缓存键沿用播放器原始元数据，只用 queryTitle/queryArtist
+    // 检索在线来源，不读取手动覆盖和本地歌词。新请求使旧请求取消。
+    void requestOnlineQueryAsync(SmtcPlayerType player, const std::wstring& title,
+                                 const std::wstring& artist, const std::wstring& album,
+                                 int64_t durationMs, const std::wstring& neteaseSongId,
+                                 const std::wstring& queryTitle, const std::wstring& queryArtist,
+                                 ReadyCallback cb);
 
     // 仅按当前元数据查询 QQ songmid/albummid，不读取或替换当前歌词。
     void requestQqSongInfoAsync(const std::wstring& title, const std::wstring& artist,

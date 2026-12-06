@@ -1,7 +1,7 @@
 #pragma once
 
 namespace settings_ui {
-inline constexpr int kSettingsPageCount = 10;
+inline constexpr int kSettingsPageCount = 11;
 inline constexpr int kTaskbarModePage = 1;
 inline constexpr int kPerformancePage = 2;
 inline constexpr int kFloatingCardPage = 3;
@@ -9,7 +9,8 @@ inline constexpr int kMediaPopupPage = 4;
 inline constexpr int kPlayerPage = 5;
 inline constexpr int kSpectrumPage = 6;
 inline constexpr int kLyricsPage = 7;
-inline constexpr int kSongToastPage = 8;
+inline constexpr int kAiPage = 8;
+inline constexpr int kSongToastPage = 9;
 inline constexpr int kIdlePage = kSettingsPageCount - 1;
 inline constexpr int kIdNav = 400;
 inline constexpr int kIdSettingsSearch = 4900;
@@ -82,6 +83,8 @@ inline constexpr int kIdAiApiKey = 538;
 inline constexpr int kIdAiTestConnection = 539;
 inline constexpr int kIdAiTranslationStyle = 540;
 inline constexpr int kIdAiAlwaysTranslate = 541;
+inline constexpr int kIdAiTrackMatchEnabled = 542;
+inline constexpr int kIdAiTrackMatchFirstPlayers = 543;
 inline constexpr int kIdGenericSmtcEnabled = 518;
 inline constexpr int kIdGenericSmtcFilterMode = 519;
 inline constexpr int kIdGenericSmtcApps = 520;

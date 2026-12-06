@@ -2,6 +2,7 @@
 #include "media_control_icons.h"
 
 #include <algorithm>
+#include <initializer_list>
 
 namespace settings_icon {
 namespace {
@@ -483,6 +484,58 @@ void draw(ID2D1RenderTarget* target, Kind kind, const D2D1_RECT_F& bounds, ID2D1
         c.line(13.8f, 11.8f, 16.5f, 14.2f);
         c.line(13.8f, 16.6f, 16.5f, 14.2f);
         break;
+    case Kind::Ai: {
+        // 侧脸轮廓加“AI”字样：头顶为弧线，前额向下依次是鼻、唇、下巴和颈部折线。
+        ID2D1Factory* factory = nullptr;
+        target->GetFactory(&factory);
+        if (!factory)
+            break;
+        ID2D1StrokeStyle* roundStyle = nullptr;
+        factory->CreateStrokeStyle(
+            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+            nullptr, 0, &roundStyle);
+        auto drawPolyline = [&](std::initializer_list<D2D1_POINT_2F> points, bool headArc) {
+            ID2D1PathGeometry* geometry = nullptr;
+            if (FAILED(factory->CreatePathGeometry(&geometry)))
+                return;
+            ID2D1GeometrySink* sink = nullptr;
+            if (SUCCEEDED(geometry->Open(&sink))) {
+                auto it = points.begin();
+                sink->BeginFigure(c.point(it->x, it->y), D2D1_FIGURE_BEGIN_HOLLOW);
+                ++it;
+                if (headArc && it != points.end()) {
+                    sink->AddArc(D2D1::ArcSegment(
+                        c.point(it->x, it->y), D2D1::SizeF(6.1f * c.scale, 6.1f * c.scale), 0.0f,
+                        D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_LARGE));
+                    ++it;
+                }
+                for (; it != points.end(); ++it)
+                    sink->AddLine(c.point(it->x, it->y));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                if (SUCCEEDED(sink->Close()))
+                    target->DrawGeometry(geometry, brush, c.stroke, roundStyle);
+                sink->Release();
+            }
+            geometry->Release();
+        };
+        drawPolyline({D2D1::Point2F(15.8f, 7.0f), D2D1::Point2F(3.7f, 7.8f),
+                      D2D1::Point2F(3.4f, 9.6f), D2D1::Point2F(2.0f, 11.0f),
+                      D2D1::Point2F(3.4f, 12.0f), D2D1::Point2F(3.5f, 13.0f),
+                      D2D1::Point2F(3.0f, 13.7f), D2D1::Point2F(3.8f, 14.8f),
+                      D2D1::Point2F(5.8f, 15.3f), D2D1::Point2F(6.2f, 17.4f),
+                      D2D1::Point2F(7.6f, 18.5f)},
+                     true);
+        drawPolyline({D2D1::Point2F(9.7f, 15.6f), D2D1::Point2F(12.0f, 8.6f),
+                      D2D1::Point2F(14.3f, 15.6f)},
+                     false);
+        drawPolyline({D2D1::Point2F(10.5f, 13.3f), D2D1::Point2F(13.5f, 13.3f)}, false);
+        drawPolyline({D2D1::Point2F(16.3f, 8.6f), D2D1::Point2F(16.3f, 15.6f)}, false);
+        if (roundStyle)
+            roundStyle->Release();
+        factory->Release();
+        break;
+    }
     case Kind::None:
         break;
     }

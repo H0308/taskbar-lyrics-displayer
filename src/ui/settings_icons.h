@@ -63,6 +63,7 @@ enum class Kind {
     Restart,
     MusicNote,
     WordByWord,
+    Ai,
 };
 
 // 以 brush 的当前颜色绘制一个小型矢量图标；bounds 建议使用 16~20 DIP。

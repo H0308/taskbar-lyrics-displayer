@@ -450,10 +450,43 @@ void App::removeGenericSmtcRule(int index) {
     refreshSettingsDialog();
 }
 
-void App::showAddCustomLocalLyricsPlayerMenu() {
+std::vector<GenericSmtcAppRule>* App::editablePlayerRuleList(PlayerRuleList list) {
+    if (list == PlayerRuleList::AiTrackMatchFirst)
+        return &settings_.aiTrackMatchFirstPlayers_;
     if (settings_.customLocalLyricsScope_ != CustomLocalLyricsScope::SelectedPlayers)
+        return nullptr;
+    return &settings_.customLocalLyricsPlayers_;
+}
+
+void App::onPlayerRuleListChanged(PlayerRuleList list) {
+    saveSettings();
+    if (list == PlayerRuleList::AiTrackMatchFirst) {
+        // 前置识别从下一次歌词请求起生效，不打断当前已显示的歌词。
+        refreshSettingsDialog(true);
         return;
-    const auto& currentList = settings_.customLocalLyricsPlayers_;
+    }
+    syncCustomLocalLyricsScopeToProvider();
+    playback_.reloadCurrentLyrics();
+}
+
+bool App::aiTrackMatchIdentifiesFirst(const SmtcSnapshot& snap) const {
+    const auto& rules = settings_.aiTrackMatchFirstPlayers_;
+    if (rules.empty())
+        return false;
+    const AudioSessionTarget target =
+        snap.sourceAppUserModelId.empty()
+            ? AudioSessionTarget{}
+            : platform_icon::resolveSourceAudioTarget(SmtcPlayerType::Generic,
+                                                      snap.sourceAppUserModelId);
+    return lyric_detail::matchesCustomLocalPlayerRules(snap.player, snap.sourceAppUserModelId,
+                                                       target, rules);
+}
+
+void App::showAddPlayerRuleMenu(PlayerRuleList list) {
+    const auto* editable = editablePlayerRuleList(list);
+    if (!editable)
+        return;
+    const auto& currentList = *editable;
     if (currentList.size() >= kMaxGenericSmtcRules)
         return;
 
@@ -494,29 +527,41 @@ void App::showAddCustomLocalLyricsPlayerMenu() {
 
     {
         fluent::FluentMenuItem header;
-        header.text = L"内置播放器";
+        header.text = L"已开启的内置播放器";
         header.enabled = false;
         items.push_back(std::move(header));
     }
+    size_t runningBuiltinCount = 0;
     for (size_t i = 0; i < _countof(kBuiltinPlayers); ++i) {
         const SmtcPlayerType player = kBuiltinPlayers[i];
         const auto* def = player_source::find(player);
         if (!def)
+            continue;
+        // 只列出正在运行的内置播放器：能从运行中的进程解析到程序路径才显示。
+        std::wstring exePath;
+        for (const wchar_t* proc : def->processNames) {
+            exePath = platform_icon::resolveSourceExePath(proc);
+            if (!exePath.empty())
+                break;
+        }
+        if (exePath.empty())
             continue;
         const bool alreadyAdded = builtinAlreadyAdded(player);
         fluent::FluentMenuItem item;
         item.id = kCmdBuiltinBase + static_cast<int>(i);
         item.text = def->displayName;
         item.icon = settings_icon::Kind::MusicNote;
-        if (!def->processNames.empty()) {
-            const std::wstring exePath =
-                platform_icon::resolveSourceExePath(def->processNames.front());
-            if (!exePath.empty())
-                item.nativeIcon = shellIconForPath(exePath);
-        }
+        item.nativeIcon = shellIconForPath(exePath);
         item.checked = alreadyAdded;
         item.enabled = !alreadyAdded;
         items.push_back(std::move(item));
+        ++runningBuiltinCount;
+    }
+    if (runningBuiltinCount == 0) {
+        fluent::FluentMenuItem empty;
+        empty.text = L"暂未检测到已开启的内置播放器";
+        empty.enabled = false;
+        items.push_back(std::move(empty));
     }
 
     {
@@ -570,9 +615,9 @@ void App::showAddCustomLocalLyricsPlayerMenu() {
     POINT pt{};
     GetCursorPos(&pt);
     HWND owner = (settingsDialog && settingsDialog->isOpen()) ? settingsDialog->hwnd() : trayHwnd;
-    fluent::FluentMenu::show(owner, pt, std::move(items), [this, detected](int cmd) {
+    fluent::FluentMenu::show(owner, pt, std::move(items), [this, list, detected](int cmd) {
         if (cmd == kCmdPickExe) {
-            pickCustomLocalLyricsPlayerExe();
+            pickPlayerRuleExe(list);
             return;
         }
         if (cmd >= kCmdBuiltinBase && cmd < kCmdBuiltinBase + 5) {
@@ -580,23 +625,25 @@ void App::showAddCustomLocalLyricsPlayerMenu() {
                 SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase, SmtcPlayerType::Soda,
                 SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer,
             };
-            addCustomLocalPlayerBuiltin(kBuiltins[cmd - kCmdBuiltinBase]);
+            addPlayerRuleBuiltin(list, kBuiltins[cmd - kCmdBuiltinBase]);
             return;
         }
         if (cmd >= kCmdDetectedBase) {
             const size_t idx = static_cast<size_t>(cmd - kCmdDetectedBase);
             if (idx < detected.size())
-                addCustomLocalPlayerFromSource(detected[idx]);
+                addPlayerRuleFromSource(list, detected[idx]);
         }
     });
 }
 
-void App::pickCustomLocalLyricsPlayerExe() {
-    if (customLocalPlayerExePickerOpen_)
+void App::pickPlayerRuleExe(PlayerRuleList list) {
+    if (playerRuleExePickerOpen_)
         return;
 
-    customLocalPlayerExePickerOpen_ = true;
-    runtime_log::writef(L"[action][custom-local-lyrics] choose-player-exe start");
+    playerRuleExePickerOpen_ = true;
+    playerRuleExePickerList_ = list;
+    runtime_log::writef(L"[action][player-rules] choose-player-exe start list=%d",
+                        static_cast<int>(list));
     const DWORD mainThreadId = mainThread;
 
     std::thread([mainThreadId] {
@@ -630,41 +677,34 @@ void App::pickCustomLocalLyricsPlayerExe() {
             CoUninitialize();
         }
 
-        runtime_log::writef(L"[action][custom-local-lyrics] choose-player-exe result=%s path=%s",
+        runtime_log::writef(L"[action][player-rules] choose-player-exe result=%s path=%s",
                             selectedPath.empty() ? L"cancelled" : L"selected",
                             selectedPath.c_str());
         auto* payload = new IdleAppPayload{std::move(selectedPath)};
-        if (!PostThreadMessageW(mainThreadId, kMsgCustomLocalPlayerExeReady, 0,
+        if (!PostThreadMessageW(mainThreadId, kMsgPlayerRuleExeReady, 0,
                                 reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
 }
 
-void App::addCustomLocalPlayerBuiltin(SmtcPlayerType player) {
-    if (settings_.customLocalLyricsScope_ != CustomLocalLyricsScope::SelectedPlayers)
-        return;
-    auto& targetList = settings_.customLocalLyricsPlayers_;
-    if (targetList.size() >= kMaxGenericSmtcRules)
+void App::addPlayerRuleBuiltin(PlayerRuleList list, SmtcPlayerType player) {
+    auto* targetList = editablePlayerRuleList(list);
+    if (!targetList || targetList->size() >= kMaxGenericSmtcRules)
         return;
 
     GenericSmtcAppRule rule = lyric_detail::makeBuiltinPlayerRule(player);
-    if (rule.sourceId.empty() || ruleAlreadyExists(targetList, rule))
+    if (rule.sourceId.empty() || ruleAlreadyExists(*targetList, rule))
         return;
 
-    targetList.push_back(std::move(rule));
-    runtime_log::writef(L"[action][custom-local-lyrics] player-added builtin=%d",
-                        static_cast<int>(player));
-    syncCustomLocalLyricsScopeToProvider();
-    saveSettings();
-    playback_.reloadCurrentLyrics();
+    targetList->push_back(std::move(rule));
+    runtime_log::writef(L"[action][player-rules] player-added list=%d builtin=%d",
+                        static_cast<int>(list), static_cast<int>(player));
+    onPlayerRuleListChanged(list);
 }
 
-void App::addCustomLocalPlayerFromSource(const std::wstring& sourceId) {
-    if (sourceId.empty() ||
-        settings_.customLocalLyricsScope_ != CustomLocalLyricsScope::SelectedPlayers)
-        return;
-    auto& targetList = settings_.customLocalLyricsPlayers_;
-    if (targetList.size() >= kMaxGenericSmtcRules)
+void App::addPlayerRuleFromSource(PlayerRuleList list, const std::wstring& sourceId) {
+    auto* targetList = editablePlayerRuleList(list);
+    if (sourceId.empty() || !targetList || targetList->size() >= kMaxGenericSmtcRules)
         return;
 
     const AudioSessionTarget audioTarget =
@@ -675,22 +715,19 @@ void App::addCustomLocalPlayerFromSource(const std::wstring& sourceId) {
         rule.processName = audioTarget.processNames.front();
     rule.packageFamilyName = audioTarget.packageFamilyName;
     rule.displayName = platform_icon::resolveSourceDisplayName(sourceId);
-    if (ruleAlreadyExists(targetList, rule))
+    if (ruleAlreadyExists(*targetList, rule))
         return;
 
-    targetList.push_back(std::move(rule));
-    runtime_log::writef(L"[action][custom-local-lyrics] player-added source=%s", sourceId.c_str());
-    syncCustomLocalLyricsScopeToProvider();
-    saveSettings();
-    playback_.reloadCurrentLyrics();
+    targetList->push_back(std::move(rule));
+    runtime_log::writef(L"[action][player-rules] player-added list=%d source=%s",
+                        static_cast<int>(list), sourceId.c_str());
+    onPlayerRuleListChanged(list);
 }
 
-void App::addCustomLocalPlayerFromExe(const std::wstring& exePath) {
-    if (exePath.empty() || !validExePath(exePath) ||
-        settings_.customLocalLyricsScope_ != CustomLocalLyricsScope::SelectedPlayers)
-        return;
-    auto& targetList = settings_.customLocalLyricsPlayers_;
-    if (targetList.size() >= kMaxGenericSmtcRules)
+void App::addPlayerRuleFromExe(PlayerRuleList list, const std::wstring& exePath) {
+    auto* targetList = editablePlayerRuleList(list);
+    if (exePath.empty() || !validExePath(exePath) || !targetList ||
+        targetList->size() >= kMaxGenericSmtcRules)
         return;
 
     const size_t slash = exePath.find_last_of(L"\\/");
@@ -711,30 +748,25 @@ void App::addCustomLocalPlayerFromExe(const std::wstring& exePath) {
         rule.iconWidth = width;
         rule.iconHeight = height;
     }
-    if (ruleAlreadyExists(targetList, rule))
+    if (ruleAlreadyExists(*targetList, rule))
         return;
 
-    targetList.push_back(std::move(rule));
-    runtime_log::writef(L"[action][custom-local-lyrics] player-added exe=%s", fileName.c_str());
-    syncCustomLocalLyricsScopeToProvider();
-    saveSettings();
-    playback_.reloadCurrentLyrics();
+    targetList->push_back(std::move(rule));
+    runtime_log::writef(L"[action][player-rules] player-added list=%d exe=%s",
+                        static_cast<int>(list), fileName.c_str());
+    onPlayerRuleListChanged(list);
 }
 
-void App::removeCustomLocalPlayer(int index) {
-    if (settings_.customLocalLyricsScope_ != CustomLocalLyricsScope::SelectedPlayers)
-        return;
-    auto& targetList = settings_.customLocalLyricsPlayers_;
-    if (index < 0 || static_cast<size_t>(index) >= targetList.size())
+void App::removePlayerRule(PlayerRuleList list, int index) {
+    auto* targetList = editablePlayerRuleList(list);
+    if (!targetList || index < 0 || static_cast<size_t>(index) >= targetList->size())
         return;
 
-    const auto& removed = targetList[static_cast<size_t>(index)];
-    runtime_log::writef(L"[action][custom-local-lyrics] player-removed name=%s",
-                        removed.displayName.c_str());
-    targetList.erase(targetList.begin() + index);
-    syncCustomLocalLyricsScopeToProvider();
-    saveSettings();
-    playback_.reloadCurrentLyrics();
+    const auto& removed = (*targetList)[static_cast<size_t>(index)];
+    runtime_log::writef(L"[action][player-rules] player-removed list=%d name=%s",
+                        static_cast<int>(list), removed.displayName.c_str());
+    targetList->erase(targetList->begin() + index);
+    onPlayerRuleListChanged(list);
 }
 
 void App::showManualSearch(HINSTANCE inst) {

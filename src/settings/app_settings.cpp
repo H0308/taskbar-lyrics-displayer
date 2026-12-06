@@ -620,6 +620,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     aiSecondaryEnabled_ = j.value("aiSecondaryEnabled", false);
     aiSecondaryAutoRequest_ = j.value("aiSecondaryAutoRequest", false);
     aiAlwaysTranslate_ = j.value("aiAlwaysTranslate", false);
+    aiTrackMatchEnabled_ = j.value("aiTrackMatchEnabled", false);
     const std::string aiTargetLanguage = j.value("aiTargetLanguage", std::string("zh-Hans"));
     aiTargetLanguage_ = aiTargetLanguage == "zh-Hant" ? AiTargetLanguage::TraditionalChinese
                         : aiTargetLanguage == "en"    ? AiTargetLanguage::English
@@ -762,6 +763,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     readRuleList("genericSmtcAllowList", genericSmtcAllowList_);
     readRuleList("genericSmtcBlockList", genericSmtcBlockList_);
     readRuleList("customLocalLyricsPlayers", customLocalLyricsPlayers_);
+    readRuleList("aiTrackMatchFirstPlayers", aiTrackMatchFirstPlayers_);
 }
 
 nlohmann::json AppSettings::toJson() const {
@@ -955,6 +957,7 @@ nlohmann::json AppSettings::toJson() const {
     j["aiSecondaryEnabled"] = aiSecondaryEnabled_;
     j["aiSecondaryAutoRequest"] = aiSecondaryAutoRequest_;
     j["aiAlwaysTranslate"] = aiAlwaysTranslate_;
+    j["aiTrackMatchEnabled"] = aiTrackMatchEnabled_;
     j["aiTargetLanguage"] = aiTargetLanguage_ == AiTargetLanguage::TraditionalChinese ? "zh-Hant"
                             : aiTargetLanguage_ == AiTargetLanguage::English          ? "en"
                                                                                       : "zh-Hans";
@@ -1003,6 +1006,7 @@ nlohmann::json AppSettings::toJson() const {
     j["customLocalLyricsScope"] =
         customLocalLyricsScope_ == CustomLocalLyricsScope::SelectedPlayers ? "selected" : "all";
     writeRuleList("customLocalLyricsPlayers", customLocalLyricsPlayers_);
+    writeRuleList("aiTrackMatchFirstPlayers", aiTrackMatchFirstPlayers_);
     j["logDirectory"] = utf8Of(logDirectory_);
     j["logRetentionDays"] = logRetentionDays_;
     j["frameRate"] = frameRate_;

@@ -115,6 +115,8 @@ struct SettingsState {
     int aiTargetLanguage = 0; // 0 简体中文 1 繁体中文 2 English
     int aiTranslationStyle = 0; // AiTranslationStyle 下标
     bool aiAlwaysTranslate = false;
+    bool aiTrackMatchEnabled = false;
+    std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers;
     std::wstring aiBaseUrl;
     std::wstring aiModel;
     bool aiModelsLoading = false;
@@ -236,6 +238,9 @@ struct SettingsActions {
     std::function<void()> onPickAiTargetLanguage;    // 弹出目标语言下拉菜单
     std::function<void()> onPickAiTranslationStyle;  // 弹出翻译版本下拉菜单
     std::function<void(bool)> onAiAlwaysTranslate;
+    std::function<void(bool)> onAiTrackMatchEnabled;
+    std::function<void()> onAddAiTrackMatchFirstPlayer;
+    std::function<void(int)> onRemoveAiTrackMatchFirstPlayer;
     std::function<void()> onEditAiBaseUrl;
     std::function<void()> onPickAiModel; // 从接口拉取模型列表并弹出选择菜单
     std::function<void()> onEditAiApiKey;

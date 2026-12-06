@@ -182,6 +182,7 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdIdleApps:
     case kIdGenericSmtcApps:
     case kIdCustomLocalLyricsPlayers:
+    case kIdAiTrackMatchFirstPlayers:
         return settings_icon::Kind::Apps;
     case kIdTickTickApiToken:
         return settings_icon::Kind::Api;
@@ -208,6 +209,8 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdAiSecondaryAutoRequest:
     case kIdAiAlwaysTranslate:
         return settings_icon::Kind::Trigger;
+    case kIdAiTrackMatchEnabled:
+        return settings_icon::Kind::Search;
     case kIdAiBaseUrl:
     case kIdAiModel:
     case kIdAiApiKey:

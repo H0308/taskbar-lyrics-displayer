@@ -1052,6 +1052,35 @@ void App::applyAiAlwaysTranslate(bool on) {
     reapplyAiTranslation();
 }
 
+void App::applyAiTrackMatchEnabled(bool on) {
+    settings_.aiTrackMatchEnabled_ = on;
+    logSettingBool(L"ai-track-match", on);
+    saveSettings();
+    if (!on) {
+        playback_.discardAiTrackMatch();
+    } else {
+        playback_.startAiTrackMatch();
+    }
+    refreshSettingsDialog(true);
+}
+
+std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& snap,
+                                                            bool identifyFirst) {
+    if (!settings_.aiTrackMatchEnabled_ || !aiServiceConfigured() ||
+        (identifyFirst && !aiTrackMatchIdentifiesFirst(snap)))
+        return std::nullopt;
+    AiTrackMatchOptions options;
+    options.service = {settings_.aiBaseUrl_, settings_.aiModel_, {}};
+    if (!ai_secondary::loadApiKey(options.service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        return std::nullopt;
+    }
+    const std::wstring dir = configDir();
+    if (!dir.empty())
+        options.cacheDir = dir + L"\\ai_track_match";
+    return options;
+}
+
 void App::reapplyAiTranslation() {
     // 已生成的 AI 翻译属于旧配置：恢复来源翻译后按新配置重新补全（未开启自动请求时只读缓存）。
     playback_.discardAiSecondary(true, false);
@@ -1966,6 +1995,9 @@ SettingsState App::currentSettingsState() const {
     st.aiTargetLanguage = static_cast<int>(settings_.aiTargetLanguage_);
     st.aiTranslationStyle = static_cast<int>(settings_.aiTranslationStyle_);
     st.aiAlwaysTranslate = settings_.aiAlwaysTranslate_;
+    st.aiTrackMatchEnabled = settings_.aiTrackMatchEnabled_;
+    st.aiTrackMatchFirstPlayers = settings_.aiTrackMatchFirstPlayers_;
+    prepareGenericSmtcRuleIcons(st.aiTrackMatchFirstPlayers);
     st.aiBaseUrl = settings_.aiBaseUrl_;
     st.aiModel = settings_.aiModel_;
     st.aiModelsLoading = aiModelsLoading_;
@@ -2136,6 +2168,7 @@ SettingsActions App::buildSettingsActions() {
     act.onPickAiTargetLanguage = [this] { showAiTargetLanguageMenu(); };
     act.onPickAiTranslationStyle = [this] { showAiTranslationStyleMenu(); };
     act.onAiAlwaysTranslate = [this](bool on) { applyAiAlwaysTranslate(on); };
+    act.onAiTrackMatchEnabled = [this](bool on) { applyAiTrackMatchEnabled(on); };
     act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
     act.onPickAiModel = [this] { fetchAiModels(); };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };
@@ -2151,8 +2184,18 @@ SettingsActions App::buildSettingsActions() {
     act.onCustomLocalLyricsEnabled = [this](bool on) { applyCustomLocalLyricsEnabled(on); };
     act.onPickCustomLocalLyricsPath = [this] { pickCustomLocalLyricsPath(); };
     act.onCustomLocalLyricsScope = [this](int scope) { applyCustomLocalLyricsScope(scope); };
-    act.onAddCustomLocalLyricsPlayer = [this] { showAddCustomLocalLyricsPlayerMenu(); };
-    act.onRemoveCustomLocalLyricsPlayer = [this](int index) { removeCustomLocalPlayer(index); };
+    act.onAddCustomLocalLyricsPlayer = [this] {
+        showAddPlayerRuleMenu(PlayerRuleList::CustomLocalLyrics);
+    };
+    act.onRemoveCustomLocalLyricsPlayer = [this](int index) {
+        removePlayerRule(PlayerRuleList::CustomLocalLyrics, index);
+    };
+    act.onAddAiTrackMatchFirstPlayer = [this] {
+        showAddPlayerRuleMenu(PlayerRuleList::AiTrackMatchFirst);
+    };
+    act.onRemoveAiTrackMatchFirstPlayer = [this](int index) {
+        removePlayerRule(PlayerRuleList::AiTrackMatchFirst, index);
+    };
     act.onGenericSmtcEnabled = [this](bool on) { applyGenericSmtcEnabled(on); };
     act.onGenericSmtcFilterMode = [this](int mode) { applyGenericSmtcFilterMode(mode); };
     act.onAddGenericSmtcApp = [this] { showAddGenericSmtcAppMenu(); };

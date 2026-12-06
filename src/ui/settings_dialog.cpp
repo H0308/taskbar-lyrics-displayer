@@ -115,6 +115,8 @@ settings_icon::Kind iconForPage(int page) {
         return settings_icon::Kind::Spectrum;
     case kLyricsPage:
         return settings_icon::Kind::Lyrics;
+    case kAiPage:
+        return settings_icon::Kind::Ai;
     case kSongToastPage:
         return settings_icon::Kind::Toast;
     case kIdlePage:
@@ -243,10 +245,10 @@ struct SettingsDialog::Impl {
     std::unique_ptr<ColorPickerDialog> colorPicker;
     std::array<std::wstring, kSettingsPageCount> navItems{
         L"显示", L"展示模式", L"性能", L"悬浮卡片", L"媒体控件", L"识别播放器", L"频谱", L"歌词",
-        L"切歌行为", L"每日一言与更多"};
+        L"AI 辅助服务", L"切歌行为", L"每日一言与更多"};
     std::array<std::wstring, kSettingsPageCount> pageTitles{
         L"显示", L"展示模式", L"性能", L"悬浮卡片", L"媒体控件", L"识别播放器", L"频谱", L"歌词",
-        L"切歌行为", L"每日一言与更多"};
+        L"AI 辅助服务", L"切歌行为", L"每日一言与更多"};
     D2D1_RECT_F navRect{};
     std::array<D2D1_RECT_F, kSettingsPageCount> navItemRects{};
     std::array<D2D1_RECT_F, kFooterItemCount> footerItemRects{};
@@ -1076,7 +1078,8 @@ struct SettingsDialog::Impl {
                 y += rowH + row.gapAfter;
                 continue;
             }
-            if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers) {
+            if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
+                row.id == kIdAiTrackMatchFirstPlayers) {
                 const float titleTop = y + kTitleTopPadding;
                 placeIcon(titleTop);
                 row.labelRect = D2D1::RectF(labelX, titleTop, innerRight,
@@ -1085,7 +1088,9 @@ struct SettingsDialog::Impl {
                 row.hintRect = D2D1::RectF(labelX, hintTop, innerRight, hintTop + 30.0f);
                 const float listTop = y + kIdleAppsListTop;
                 const size_t count =
-                    row.id == kIdCustomLocalLyricsPlayers
+                    row.id == kIdAiTrackMatchFirstPlayers
+                        ? sections_.state.aiTrackMatchFirstPlayers.size()
+                    : row.id == kIdCustomLocalLyricsPlayers
                         ? (sections_.state.customLocalLyricsScope == 1
                                ? sections_.state.customLocalLyricsPlayers.size()
                                : 0)
@@ -1538,6 +1543,7 @@ struct SettingsDialog::Impl {
             sections_.state.idleApps,
             visibleGenericRules,
             visibleCustomLocalPlayers,
+            std::span<const GenericSmtcAppRule>{sections_.state.aiTrackMatchFirstPlayers},
             surface.dpi(),
             idleAppDragging,
             idleAppDragIndex,
@@ -1810,9 +1816,12 @@ struct SettingsDialog::Impl {
             if (!row.enabled || row.kind == ControlKind::Info)
                 continue;
             if (row.kind == ControlKind::AppList) {
-                if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers) {
+                if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
+                    row.id == kIdAiTrackMatchFirstPlayers) {
                     const size_t listSize =
-                        row.id == kIdCustomLocalLyricsPlayers
+                        row.id == kIdAiTrackMatchFirstPlayers
+                            ? sections_.state.aiTrackMatchFirstPlayers.size()
+                        : row.id == kIdCustomLocalLyricsPlayers
                             ? sections_.state.customLocalLyricsPlayers.size()
                             : sections_.state.genericSmtcRules.size();
                     for (size_t i = 0; i < row.appDeleteRects.size(); ++i) {

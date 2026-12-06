@@ -193,6 +193,10 @@ TEST_CASE("app_settings.json_roundtrip_and_legacy_migrations") {
         {L"builtin:saltplayer", L"Salt Player for Windows.exe", L"", L"椒盐音乐"},
         {L"", L"foobar2000.exe", L"", L"foobar2000"},
     };
+    original.aiTrackMatchEnabled_ = true;
+    original.aiTrackMatchFirstPlayers_ = {
+        {L"", L"msedge.exe", L"", L"Microsoft Edge"},
+    };
 
     const nlohmann::json dumped = original.toJson();
     AppSettings loaded;
@@ -225,6 +229,9 @@ TEST_CASE("app_settings.json_roundtrip_and_legacy_migrations") {
     EXPECT_EQ(loaded.customLocalLyricsPlayers_.size(), 2u);
     EXPECT_EQ(loaded.customLocalLyricsPlayers_[0].sourceId, std::wstring(L"builtin:saltplayer"));
     EXPECT_EQ(loaded.customLocalLyricsPlayers_[1].processName, std::wstring(L"foobar2000.exe"));
+    EXPECT_TRUE(loaded.aiTrackMatchEnabled_);
+    EXPECT_EQ(loaded.aiTrackMatchFirstPlayers_.size(), 1u);
+    EXPECT_EQ(loaded.aiTrackMatchFirstPlayers_[0].processName, std::wstring(L"msedge.exe"));
 
     // 验证旧版字段迁移、越界钳制与欢迎语规则
     nlohmann::json legacy = {

@@ -75,7 +75,9 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/graphics/gdiplus_runtime.cpp
     src/graphics/pixel_luminance.cpp
     src/logging/runtime_logger.cpp
+    src/lyric/ai_chat_client.cpp
     src/lyric/ai_secondary_lyric.cpp
+    src/lyric/ai_track_match.cpp
     src/lyric/cover_provider.cpp
     src/lyric/custom_local_lyric_index.cpp
     src/lyric/local_lyric_index.cpp
@@ -103,6 +105,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/markdown_document.cpp
     src/ui/media_popup/page_layout.cpp
     src/ui/text_edit_buffer.cpp
+    src/ui/settings/ai_section.cpp
     src/ui/settings/lyric_section.cpp
     src/ui/settings/search_model.cpp
     src/ui/settings/sections_commands.cpp

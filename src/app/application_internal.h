@@ -65,6 +65,7 @@
 #include <cmath>
 #include <ctime>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -342,7 +343,10 @@ private:
     std::wstring settingsPath_;
     bool qqLocalLyricsPickerOpen_ = false;
     bool customLocalLyricsPickerOpen_ = false;
-    bool customLocalPlayerExePickerOpen_ = false;
+    // 可在设置中增删的播放器规则列表，共用同一套添加菜单和 EXE 选择流程。
+    enum class PlayerRuleList { CustomLocalLyrics, AiTrackMatchFirst };
+    bool playerRuleExePickerOpen_ = false;
+    PlayerRuleList playerRuleExePickerList_ = PlayerRuleList::CustomLocalLyrics;
     bool idleAppPickerOpen_ = false;
     bool genericSmtcAppPickerOpen_ = false;
 
@@ -605,6 +609,11 @@ private:
     void applyAiTargetLanguage(int language);
     void applyAiTranslationStyle(int style);
     void applyAiAlwaysTranslate(bool on);
+    void applyAiTrackMatchEnabled(bool on);
+    // 返回含 API Key 的识别配置；未开启、未配置或读取凭据失败时返回空。
+    // identifyFirst 为 true 时仅对前置识别列表中的播放器返回配置。
+    std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
+                                                           bool identifyFirst);
     void reapplyAiTranslation();
     AiSecondaryOptions aiSecondaryOptions() const;
     void showAiTargetLanguageMenu();
@@ -632,17 +641,24 @@ private:
 
     void syncCustomLocalLyricsScopeToProvider();
 
-    void showAddCustomLocalLyricsPlayerMenu();
+    // 当前不可编辑时返回空（自定义本地歌词需选择“仅指定播放器”）。
+    std::vector<GenericSmtcAppRule>* editablePlayerRuleList(PlayerRuleList list);
 
-    void pickCustomLocalLyricsPlayerExe();
+    void onPlayerRuleListChanged(PlayerRuleList list);
 
-    void addCustomLocalPlayerBuiltin(SmtcPlayerType player);
+    void showAddPlayerRuleMenu(PlayerRuleList list);
 
-    void addCustomLocalPlayerFromSource(const std::wstring& sourceId);
+    void pickPlayerRuleExe(PlayerRuleList list);
 
-    void addCustomLocalPlayerFromExe(const std::wstring& exePath);
+    void addPlayerRuleBuiltin(PlayerRuleList list, SmtcPlayerType player);
 
-    void removeCustomLocalPlayer(int index);
+    void addPlayerRuleFromSource(PlayerRuleList list, const std::wstring& sourceId);
+
+    void addPlayerRuleFromExe(PlayerRuleList list, const std::wstring& exePath);
+
+    void removePlayerRule(PlayerRuleList list, int index);
+
+    bool aiTrackMatchIdentifiesFirst(const SmtcSnapshot& snap) const;
 
     void applyGenericSmtcEnabled(bool on);
 

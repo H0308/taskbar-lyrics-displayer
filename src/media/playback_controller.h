@@ -4,8 +4,10 @@
 #include "media/smtc_monitor.h"
 #include "lyric/cover_provider.h"
 #include "lyric/ai_secondary_lyric.h"
+#include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
+#include <optional>
 
 enum class CoverSource { None, Smtc, QqApi, NeteaseApi, MusicBrainz };
 
@@ -35,6 +37,28 @@ struct AiSecondaryPayload {
     uint64_t contentHash = 0;
     AiSecondaryKind kind = AiSecondaryKind::Translation;
     AiSecondaryResult result;
+};
+
+struct AiTrackMatchPayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    AiTrackMatchResult result;
+};
+
+// 每个歌词请求代次最多识别一次；代次变化即视为未尝试，无需在各切歌路径单独清理。
+struct AiTrackMatchState {
+    uint64_t requestGeneration = 0;
+    bool pending = false;
+    // 前置识别：识别完成后再按以下参数发起歌词请求；失败时回退为原始元数据请求。
+    bool identifyFirst = false;
+    bool forceOnline = false;
+    bool forceLocal = false;
+    bool persistOrder = false;
+};
+
+struct AiTrackMatchOptions {
+    AiServiceConfig service;
+    std::wstring cacheDir;
 };
 
 // 当前歌词的单类 AI 补全状态；歌词内容变化时整体重置。
@@ -81,6 +105,7 @@ struct PlaybackState {
     AiSecondaryTaskState aiTranslation_;
     AiSecondaryTaskState aiRomanization_;
     uint64_t aiGeneration_ = 0;
+    AiTrackMatchState aiTrackMatch_;
     bool hasAlbumColor_ = false; // 当前曲目是否已提取到主色调（切歌后失效）
     COLORREF albumColor_ = RGB(49, 194, 124);
     std::shared_ptr<const std::vector<uint8_t>>
@@ -97,6 +122,11 @@ struct TrackChange {
 // 独占当前曲目的状态及请求代次；窗口只能读取快照或提交明确的操作。
 class PlaybackController {
 public:
+    // 仅在需要发起识别时调用，返回含 API Key 的配置；未开启或服务不可用时返回空。
+    // identifyFirst 为 true 时只对设置为前置识别的播放器返回配置。
+    using AiTrackMatchSource =
+        std::function<std::optional<AiTrackMatchOptions>(const SmtcSnapshot&, bool identifyFirst)>;
+
     PlaybackController(std::function<SmtcSnapshot()> snapshot,
                        std::function<void(const SmtcSnapshot&, PresentationUpdate)> publish,
                        std::function<void(const SmtcSnapshot&)> logState,
@@ -105,6 +135,9 @@ public:
     LyricProvider& lyricProvider() { return provider; }
     AiSecondaryLyricProvider& aiSecondaryProvider() { return aiProvider_; }
     void setTimerWindow(HWND window) { timerWindow_ = window; }
+    void setAiTrackMatchSource(AiTrackMatchSource source) {
+        aiTrackMatchSource_ = std::move(source);
+    }
     TrackChange updateTrack(const SmtcSnapshot& snap);
     bool matchesCurrentTrack(const SmtcSnapshot& snap) const;
     void closeSession();
@@ -122,6 +155,12 @@ public:
     void cancelLyricDebounce();
     void onLyricDebounce();
     void onLyricReady(std::unique_ptr<LyricPayload> payload);
+    // 当前歌曲已判定无歌词且本代次未识别过时，可补做 AI 识别（用于开启设置后立即生效）。
+    bool canStartAiTrackMatch() const;
+    bool startAiTrackMatch();
+    void onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload> payload);
+    // 作废在途识别：前置识别改按原始元数据请求歌词，失败后识别按无歌词结束本次请求。
+    void discardAiTrackMatch();
     void onQqCoverInfoReady(std::unique_ptr<QqCoverInfoPayload> payload);
     void onCoverReady(std::unique_ptr<CoverPayload> payload);
     void reloadCurrentLyrics(bool forceOnline = false, bool forceLocal = false,
@@ -138,6 +177,12 @@ public:
     bool discardAiSecondary(bool translation, bool romanization);
 
 private:
+    LyricProvider::ReadyCallback lyricResultPoster() const;
+    void dispatchLyricRequest(const SmtcSnapshot& snap, bool forceOnline, bool forceLocal,
+                              bool persistOrder, const LyricQueryHint& hint);
+    bool aiTrackMatchAllowed(const SmtcSnapshot& snap) const;
+    bool requestAiTrackMatch(const AiTrackMatchOptions& options, const SmtcSnapshot& snap);
+    void finishAiTrackMatchMiss();
     CoverProvider::ReadyCallback coverReadyCallback(CoverSource source, bool reportFailure = false);
     void requestQqCoverFallback(const std::wstring& albummid, SmtcPlayerType player);
     void requestQqCoverInfoFallback(const SmtcSnapshot& snap);
@@ -157,7 +202,9 @@ private:
     std::function<void(const SmtcSnapshot&, PresentationUpdate)> publish_;
     std::function<void(const SmtcSnapshot&)> logState_;
     std::function<void()> coverChanged_;
+    AiTrackMatchSource aiTrackMatchSource_;
     LyricProvider provider;
     CoverProvider coverProvider;
     AiSecondaryLyricProvider aiProvider_;
+    AiTrackMatchProvider aiTrackMatchProvider_;
 };

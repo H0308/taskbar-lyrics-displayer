@@ -2,6 +2,7 @@
 #include "settings/display_rules.h"
 #include "ui/settings/section_labels.h"
 #include "ui/settings/section_metrics.h"
+#include "ui/settings/ai_section.h"
 #include "ui/settings/lyric_section.h"
 #include "ui/settings/spectrum_section.h"
 #include <algorithm>
@@ -558,6 +559,7 @@ void SettingsSections::update(const SettingsState& s) {
     syncFloatingCardRows(s);
     syncSongToastRows(s);
     settings_ui::updateLyricRows(rows[kLyricsPage], s);
+    settings_ui::updateAiRows(rows[kAiPage], s);
     updateImmersiveRowsEnabled();
 }
 

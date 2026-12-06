@@ -428,16 +428,28 @@ void PlaybackController::startLyricRequest(const SmtcSnapshot& snap, bool forceO
     state_.lyricDiagnostics_.clear();
     state_.currentLyricLoadMs_ = 0;
     resetAiSecondary();
-    const int64_t durationMs = snap.timelineStale ? 0 : snap.durationMs;
     ++state_.requestGeneration_;
     logState_(snap);
-    const std::wstring requestKey = state_.currentKey;
-    const uint64_t generation = state_.requestGeneration_;
-    auto postLyricResult = [threadId = mainThread_, requestKey, generation](LyricResult result) {
-        auto* payload = new LyricPayload{requestKey, generation, std::move(result)};
-        if (!PostThreadMessageW(threadId, kMsgLyricReady, 0, reinterpret_cast<LPARAM>(payload)))
-            delete payload;
-    };
+    // 前置识别的播放器先由 AI 识别歌名，结果返回后再带检索词发起请求。
+    if (aiTrackMatchSource_ && aiTrackMatchAllowed(snap)) {
+        const std::optional<AiTrackMatchOptions> options = aiTrackMatchSource_(snap, true);
+        if (options && requestAiTrackMatch(*options, snap)) {
+            state_.aiTrackMatch_.identifyFirst = true;
+            state_.aiTrackMatch_.forceOnline = forceOnline;
+            state_.aiTrackMatch_.forceLocal = forceLocal;
+            state_.aiTrackMatch_.persistOrder = persistOrder;
+            return;
+        }
+    }
+    dispatchLyricRequest(snap, forceOnline, forceLocal, persistOrder, {});
+}
+
+void PlaybackController::dispatchLyricRequest(const SmtcSnapshot& snap, bool forceOnline,
+                                              bool forceLocal, bool persistOrder,
+                                              const LyricQueryHint& hint) {
+    state_.lyricRequestStale_ = snap.timelineStale;
+    const int64_t durationMs = snap.timelineStale ? 0 : snap.durationMs;
+    auto postLyricResult = lyricResultPoster();
     using Order = LyricProvider::OrderPreference;
     const Order order = forceLocal    ? Order::PreferLocal
                         : forceOnline ? Order::PreferOnline
@@ -445,10 +457,10 @@ void PlaybackController::startLyricRequest(const SmtcSnapshot& snap, bool forceO
     if (snap.player == SmtcPlayerType::NetEase) {
         provider.requestNeteaseAsync(snap.neteaseSongId, snap.title, snap.artist, snap.album,
                                      durationMs, postLyricResult, order, persistOrder,
-                                     snap.sourceAppUserModelId);
+                                     snap.sourceAppUserModelId, hint);
     } else if (snap.player == SmtcPlayerType::Soda) {
         provider.requestSodaAsync(snap.title, snap.artist, snap.album, durationMs, postLyricResult,
-                                  order, persistOrder, snap.sourceAppUserModelId);
+                                  order, persistOrder, snap.sourceAppUserModelId, hint);
     } else {
         using Source = LyricProvider::RequestSource;
         const Source source = snap.player == SmtcPlayerType::SaltPlayer ? Source::SaltPlayer
@@ -456,8 +468,17 @@ void PlaybackController::startLyricRequest(const SmtcSnapshot& snap, bool forceO
                               : snap.player == SmtcPlayerType::Generic  ? Source::Generic
                                                                         : Source::Default;
         provider.requestAsync(snap.title, snap.artist, durationMs, postLyricResult, source,
-                              persistOrder, snap.album, order, snap.sourceAppUserModelId);
+                              persistOrder, snap.album, order, snap.sourceAppUserModelId, hint);
     }
+}
+
+LyricProvider::ReadyCallback PlaybackController::lyricResultPoster() const {
+    return [threadId = mainThread_, requestKey = state_.currentKey,
+            generation = state_.requestGeneration_](LyricResult result) {
+        auto* payload = new LyricPayload{requestKey, generation, std::move(result)};
+        if (!PostThreadMessageW(threadId, kMsgLyricReady, 0, reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    };
 }
 
 void PlaybackController::cancelLyricDebounce() {
@@ -540,6 +561,15 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
             logState_(snap);
             return;
         }
+        // 常规匹配失败后由 AI 识别实际歌名再检索一次；等待期间保持「加载中」。
+        if (aiTrackMatchSource_ && aiTrackMatchAllowed(snap)) {
+            const std::optional<AiTrackMatchOptions> options = aiTrackMatchSource_(snap, false);
+            if (options && requestAiTrackMatch(*options, snap)) {
+                publish_(snap, {.refreshSettings = true});
+                logState_(snap);
+                return;
+            }
+        }
         releaseCurrentLyrics();
         state_.currentLyricLoadMs_ = payload->result.elapsedMs;
         state_.lyricDiagnostics_ = payload->result.diagnostics;
@@ -558,6 +588,119 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
     }
     publish_(snap, {.animateTransition = true, .lyricsChanged = true, .refreshSettings = true});
     logState_(snap);
+}
+
+bool PlaybackController::aiTrackMatchAllowed(const SmtcSnapshot& snap) const {
+    return !state_.currentKey.empty() && !state_.lyricRequestStale_ && !snap.timelineStale &&
+           !snap.title.empty() &&
+           state_.aiTrackMatch_.requestGeneration != state_.requestGeneration_;
+}
+
+bool PlaybackController::canStartAiTrackMatch() const {
+    if (state_.lyricLoading_ || !state_.currentLyrics_.empty() || state_.currentKey.empty())
+        return false;
+    const SmtcSnapshot snap = snapshot_();
+    return matchesCurrentTrack(snap) && aiTrackMatchAllowed(snap);
+}
+
+bool PlaybackController::startAiTrackMatch() {
+    if (!aiTrackMatchSource_ || !canStartAiTrackMatch())
+        return false;
+    const SmtcSnapshot snap = snapshot_();
+    const std::optional<AiTrackMatchOptions> options = aiTrackMatchSource_(snap, false);
+    if (!options || !requestAiTrackMatch(*options, snap))
+        return false;
+    publish_(snap, {.lyricsChanged = true, .refreshSettings = true});
+    logState_(snap);
+    return true;
+}
+
+bool PlaybackController::requestAiTrackMatch(const AiTrackMatchOptions& options,
+                                             const SmtcSnapshot& snap) {
+    if (options.service.apiKey.empty())
+        return false;
+    state_.aiTrackMatch_ = AiTrackMatchState{state_.requestGeneration_, true};
+    state_.lyricLoading_ = true;
+
+    AiTrackMatchRequest request;
+    request.service = options.service;
+    request.title = snap.title;
+    request.artist = snap.artist;
+    request.album = snap.album;
+    request.albumArtist = snap.albumArtist;
+    request.sourceApp = snap.sourceAppUserModelId;
+    request.durationMs = snap.durationMs;
+    request.cacheDir = options.cacheDir;
+    auto postResult = [threadId = mainThread_, key = state_.currentKey,
+                       generation = state_.requestGeneration_](AiTrackMatchResult result) {
+        auto* payload = new AiTrackMatchPayload{key, generation, std::move(result)};
+        if (!PostThreadMessageW(threadId, kMsgAiTrackMatchReady, 0,
+                                reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    };
+    runtime_log::writef(L"[lyric][ai-match] request title=\"%ls\" artist=\"%ls\": %s",
+                        snap.title.c_str(), snap.artist.c_str(), state_.currentKey.c_str());
+    aiTrackMatchProvider_.requestAsync(std::move(request), std::move(postResult));
+    return true;
+}
+
+void PlaybackController::onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload> payload) {
+    if (!payload || payload->key != state_.currentKey ||
+        payload->requestGeneration != state_.requestGeneration_ ||
+        state_.aiTrackMatch_.requestGeneration != payload->requestGeneration ||
+        !state_.aiTrackMatch_.pending)
+        return;
+    state_.aiTrackMatch_.pending = false;
+    const SmtcSnapshot snap = snapshot_();
+    if (!matchesCurrentTrack(snap))
+        return;
+    if (state_.aiTrackMatch_.identifyFirst) {
+        // 前置识别：识别成功时带检索词请求（检索词未命中会再按原始元数据查找），失败直接回退。
+        LyricQueryHint hint;
+        if (payload->result.found)
+            hint = {payload->result.title, payload->result.artist};
+        else
+            runtime_log::writef(L"[lyric][ai-match] identify-first fallback: %s",
+                                state_.currentKey.c_str());
+        dispatchLyricRequest(snap, state_.aiTrackMatch_.forceOnline,
+                             state_.aiTrackMatch_.forceLocal, state_.aiTrackMatch_.persistOrder,
+                             hint);
+        return;
+    }
+    if (!payload->result.found) {
+        finishAiTrackMatchMiss();
+        return;
+    }
+    // 重试沿用本次请求代次和曲目键，结果经 onLyricReady 统一接收；再次失败即显示无歌词。
+    const int64_t durationMs = snap.timelineStale ? 0 : snap.durationMs;
+    provider.requestOnlineQueryAsync(snap.player, snap.title, snap.artist, snap.album, durationMs,
+                                     snap.neteaseSongId, payload->result.title,
+                                     payload->result.artist, lyricResultPoster());
+}
+
+void PlaybackController::discardAiTrackMatch() {
+    if (!state_.aiTrackMatch_.pending ||
+        state_.aiTrackMatch_.requestGeneration != state_.requestGeneration_)
+        return;
+    state_.aiTrackMatch_.pending = false;
+    runtime_log::writef(L"[lyric][ai-match] discarded: %s", state_.currentKey.c_str());
+    if (state_.aiTrackMatch_.identifyFirst) {
+        const SmtcSnapshot snap = snapshot_();
+        if (matchesCurrentTrack(snap))
+            dispatchLyricRequest(snap, state_.aiTrackMatch_.forceOnline,
+                                 state_.aiTrackMatch_.forceLocal,
+                                 state_.aiTrackMatch_.persistOrder, {});
+        return;
+    }
+    finishAiTrackMatchMiss();
+}
+
+void PlaybackController::finishAiTrackMatchMiss() {
+    LyricResult result;
+    result.elapsedMs = state_.currentLyricLoadMs_;
+    result.diagnostics = state_.lyricDiagnostics_;
+    onLyricReady(std::make_unique<LyricPayload>(
+        LyricPayload{state_.currentKey, state_.requestGeneration_, std::move(result)}));
 }
 
 void PlaybackController::onQqCoverInfoReady(std::unique_ptr<QqCoverInfoPayload> payload) {

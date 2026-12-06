@@ -654,9 +654,13 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
         painter.drawText(text, actionFormat, rect, enabled ? p.text : p.disabled);
     };
 
-    if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers) {
-        const bool isCustomLocal = row.id == kIdCustomLocalLyricsPlayers;
-        const auto rules = isCustomLocal ? ctx.customLocalLyricsPlayers : ctx.genericSmtcRules;
+    if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
+        row.id == kIdAiTrackMatchFirstPlayers) {
+        const bool isAiTrackMatch = row.id == kIdAiTrackMatchFirstPlayers;
+        const bool isPlayerList = isAiTrackMatch || row.id == kIdCustomLocalLyricsPlayers;
+        const auto rules = isAiTrackMatch                            ? ctx.aiTrackMatchFirstPlayers
+                           : row.id == kIdCustomLocalLyricsPlayers ? ctx.customLocalLyricsPlayers
+                                                                   : ctx.genericSmtcRules;
         const size_t count = rules.size();
         for (size_t i = 0; i < count && i < row.appItemRects.size() && i < row.appDeleteRects.size();
              ++i) {
@@ -729,7 +733,11 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
 
         if (count == 0) {
             const wchar_t* emptyText =
-                isCustomLocal
+                isAiTrackMatch
+                    ? (row.enabled
+                           ? L"暂未添加播放器，可从内置播放器、已检测到的 SMTC 应用或本地 EXE 添加"
+                           : L"开启 AI 辅助识别歌曲后可管理播放器")
+                : isPlayerList
                     ? (row.enabled
                            ? L"暂未添加播放器，可从内置播放器、已检测到的 SMTC 应用或本地 EXE 添加"
                            : L"开启自定义本地歌词并选择“仅指定播放器”后可管理播放器")
@@ -750,7 +758,7 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
                    : p.listHover,
             row.addAppRect, 7.0f);
         painter.strokeRoundRect(canAdd ? p.accent : p.disabled, row.addAppRect, 1.0f, 7.0f);
-        painter.drawText(isCustomLocal ? L"添加播放器…" : L"添加应用…",
+        painter.drawText(isPlayerList ? L"添加播放器…" : L"添加应用…",
                          painter.textFormat(fluent::font_sizes::label, 600, true, true),
                          row.addAppRect, canAdd ? p.textOnAccent : p.disabled);
         return;

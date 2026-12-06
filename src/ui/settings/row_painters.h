@@ -21,6 +21,7 @@ struct RowPaintContext {
     std::span<const IdleAppInfo> idleApps;
     std::span<const GenericSmtcAppRule> genericSmtcRules;
     std::span<const GenericSmtcAppRule> customLocalLyricsPlayers;
+    std::span<const GenericSmtcAppRule> aiTrackMatchFirstPlayers;
     UINT dpi = 96;
     bool idleAppDragging = false;
     int idleAppDragIndex = -1;

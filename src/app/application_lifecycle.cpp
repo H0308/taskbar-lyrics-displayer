@@ -136,6 +136,9 @@ void App::dispatchThreadMessage(const MSG& msg) {
         playback_.onLyricReady(
             std::unique_ptr<LyricPayload>(reinterpret_cast<LyricPayload*>(msg.lParam)));
         autoRequestAiSecondary();
+    } else if (msg.message == kMsgAiTrackMatchReady) {
+        playback_.onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload>(
+            reinterpret_cast<AiTrackMatchPayload*>(msg.lParam)));
     } else if (msg.message == kMsgAiSecondaryReady) {
         playback_.onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload>(
             reinterpret_cast<AiSecondaryPayload*>(msg.lParam)));
@@ -163,12 +166,12 @@ void App::dispatchThreadMessage(const MSG& msg) {
         customLocalLyricsPickerOpen_ = false;
         if (payload)
             applyCustomLocalLyricsPath(payload->path);
-    } else if (msg.message == kMsgCustomLocalPlayerExeReady) {
+    } else if (msg.message == kMsgPlayerRuleExeReady) {
         auto payload =
             std::unique_ptr<IdleAppPayload>(reinterpret_cast<IdleAppPayload*>(msg.lParam));
-        customLocalPlayerExePickerOpen_ = false;
+        playerRuleExePickerOpen_ = false;
         if (payload && !payload->path.empty())
-            addCustomLocalPlayerFromExe(payload->path);
+            addPlayerRuleFromExe(playerRuleExePickerList_, payload->path);
     } else if (msg.message == kMsgIdleAppReady) {
         auto payload =
             std::unique_ptr<IdleAppPayload>(reinterpret_cast<IdleAppPayload*>(msg.lParam));
@@ -334,6 +337,9 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     });
     playback_.lyricProvider().setSourceTargetResolver([](const std::wstring& sourceId) {
         return platform_icon::resolveSourceAudioTarget(SmtcPlayerType::Generic, sourceId);
+    });
+    playback_.setAiTrackMatchSource([this](const SmtcSnapshot& snap, bool identifyFirst) {
+        return aiTrackMatchOptions(snap, identifyFirst);
     });
     syncGenericSmtcFilterToMonitor();
     monitor.start([this] { PostThreadMessageW(mainThread, kMsgSmtcChanged, 0, 0); });

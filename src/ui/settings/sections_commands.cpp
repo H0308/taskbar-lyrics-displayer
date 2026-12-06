@@ -1,6 +1,7 @@
 #include "ui/settings/sections.h"
 #include "ui/settings/section_labels.h"
 #include "ui/settings/section_metrics.h"
+#include "ui/settings/ai_section.h"
 #include "ui/settings/lyric_section.h"
 #include "ui/settings/spectrum_section.h"
 #include <algorithm>
@@ -294,6 +295,8 @@ void SettingsSections::onCommand(int id, int option) {
     if (settings_ui::handleLyricCommand(id, *row, rows[kLyricsPage], state, actions, option)) {
         return;
     }
+    if (settings_ui::handleAiCommand(id, *row, rows[kAiPage], state, actions, option))
+        return;
     if (onIdleCommand(id, row, option) || onSpectrumCommand(id, row) ||
         onFloatingCardCommand(id, row) || onSongToastCommand(id, row)) {
         return;

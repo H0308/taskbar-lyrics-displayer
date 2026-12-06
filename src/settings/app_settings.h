@@ -146,6 +146,8 @@ struct AppSettings {
     bool aiSecondaryEnabled_ = false;
     bool aiSecondaryAutoRequest_ = false;
     bool aiAlwaysTranslate_ = false;
+    bool aiTrackMatchEnabled_ = false; // 常规匹配失败后由 AI 识别歌名再检索
+    std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers_; // 每首歌先由 AI 识别歌名的播放器
     AiTargetLanguage aiTargetLanguage_ = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle aiTranslationStyle_ = AiTranslationStyle::Standard;
     std::wstring aiBaseUrl_;

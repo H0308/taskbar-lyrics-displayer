@@ -1,6 +1,7 @@
 #include "lyric/ai_secondary_lyric.h"
 
 #include "logging/runtime_logger.h"
+#include "lyric/ai_chat_client.h"
 #include "lyric/lyric_http.h"
 #include "util/credential_store.h"
 
@@ -15,18 +16,19 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <string_view>
 #include <thread>
 #include <utility>
 
 namespace {
 
 using json = nlohmann::json;
+using ai_chat::HttpResponse;
+using ai_chat::postChatCompletion;
+using ai_chat::responseContent;
+using ai_chat::transportError;
+using ai_chat::trimmed;
 
 constexpr wchar_t kApiKeyTarget[] = L"QQMusicLyric.AiSecondary.ApiKey";
-constexpr char kUserAgent[] = "QQMusicLyric-AiSecondary";
-constexpr long kConnectTimeoutMs = 10000;
-constexpr long kRequestTimeoutMs = 120000;
 constexpr int kCacheVersion = 1;
 
 enum class LyricScript { None, Chinese, Japanese, Korean, Latin, Other };
@@ -78,14 +80,6 @@ uint64_t fnv1a(uint64_t hash, const std::wstring& text) {
 }
 
 constexpr uint64_t kFnvOffset = 14695981039346656037ull;
-
-std::wstring trimmed(const std::wstring& value) {
-    const size_t begin = value.find_first_not_of(L" \t\r\n\u3000");
-    if (begin == std::wstring::npos)
-        return {};
-    const size_t end = value.find_last_not_of(L" \t\r\n\u3000");
-    return value.substr(begin, end - begin + 1);
-}
 
 const char* languageCode(AiTargetLanguage language) {
     switch (language) {
@@ -213,130 +207,6 @@ void saveCache(const std::wstring& path, const AiSecondaryRequest& request,
     }
 }
 
-size_t curlWrite(char* data, size_t size, size_t count, void* userdata) {
-    auto* output = static_cast<std::string*>(userdata);
-    const size_t total = size * count;
-    output->append(data, total);
-    return total;
-}
-
-int curlAbort(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    const auto* shutdown = static_cast<const std::atomic<bool>*>(userdata);
-    return shutdown && shutdown->load() ? 1 : 0;
-}
-
-struct HttpResponse {
-    CURLcode curlResult = CURLE_FAILED_INIT;
-    long statusCode = 0;
-    std::string body;
-};
-
-// body 为空时发送 GET，否则以 JSON 发送 POST。
-HttpResponse performRequest(const AiServiceConfig& service, const std::string& url,
-                            const json* body, std::atomic<bool>& shutdown) {
-    HttpResponse response;
-    CURL* curl = curl_easy_init();
-    if (!curl)
-        return response;
-    const std::string payload =
-        body ? body->dump(-1, ' ', false, json::error_handler_t::replace) : std::string();
-    const std::string authorization = "Authorization: Bearer " + lyric_detail::toUtf8(service.apiKey);
-    curl_slist* headers = nullptr;
-    if (body)
-        headers = curl_slist_append(headers, "Content-Type: application/json");
-    headers = curl_slist_append(headers, "Accept: application/json");
-    headers = curl_slist_append(headers, authorization.c_str());
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    if (body) {
-        curl_easy_setopt(curl, CURLOPT_POST, 1L);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
-                         static_cast<curl_off_t>(payload.size()));
-    }
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWrite);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, kUserAgent);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, kConnectTimeoutMs);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, kRequestTimeoutMs);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlAbort);
-    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &shutdown);
-    response.curlResult = curl_easy_perform(curl);
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    return response;
-}
-
-HttpResponse postChatCompletion(const AiServiceConfig& service, const json& body,
-                                std::atomic<bool>& shutdown) {
-    return performRequest(service, ai_secondary::chatCompletionsUrl(service.baseUrl), &body,
-                          shutdown);
-}
-
-std::wstring serverMessage(const std::string& body) {
-    const json value = json::parse(body, nullptr, false);
-    if (value.is_discarded() || !value.is_object() || !value.contains("error"))
-        return {};
-    const json& error = value["error"];
-    std::string message;
-    if (error.is_object() && error.contains("message") && error["message"].is_string())
-        message = error["message"].get<std::string>();
-    else if (error.is_string())
-        message = error.get<std::string>();
-    std::wstring text = lyric_detail::toWide(message);
-    if (text.size() > 120)
-        text = text.substr(0, 120) + L"…";
-    return text;
-}
-
-// 连接或 HTTP 状态失败时返回面向用户的说明，成功时返回空字符串。
-std::wstring transportError(const HttpResponse& response) {
-    if (response.curlResult != CURLE_OK)
-        return L"无法连接 AI 服务";
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-        std::wstring reason;
-        switch (response.statusCode) {
-        case 401:
-        case 403:
-            reason = L"API Key 无效或没有权限";
-            break;
-        case 404:
-            reason = L"接口地址或模型不存在";
-            break;
-        case 429:
-            reason = L"请求过于频繁或额度不足";
-            break;
-        default:
-            reason = L"AI 服务返回 HTTP " + std::to_wstring(response.statusCode);
-            break;
-        }
-        const std::wstring detail = serverMessage(response.body);
-        return detail.empty() ? reason : reason + L"：" + detail;
-    }
-    return {};
-}
-
-// 失败时返回面向用户的说明；成功时返回空字符串并输出回复正文。
-std::wstring responseContent(const HttpResponse& response, std::string& content) {
-    if (std::wstring error = transportError(response); !error.empty())
-        return error;
-    const json value = json::parse(response.body, nullptr, false);
-    if (value.is_discarded() || !value.is_object() || !value.contains("choices") ||
-        !value["choices"].is_array() || value["choices"].empty())
-        return L"AI 服务返回内容无法识别";
-    const json& choice = value["choices"][0];
-    if (!choice.is_object() || !choice.contains("message") || !choice["message"].is_object())
-        return L"AI 服务返回内容无法识别";
-    const json& message = choice["message"];
-    if (!message.contains("content") || !message["content"].is_string())
-        return L"AI 服务没有返回内容";
-    content = message["content"].get<std::string>();
-    return {};
-}
-
 std::string systemPrompt(const AiSecondaryRequest& request) {
     const std::string format =
         "只输出 JSON 对象，格式为 {\"lines\":[{\"i\":行号,\"text\":\"结果\"}]}，"
@@ -447,24 +317,6 @@ uint64_t contentHash(const std::vector<std::wstring>& lines) {
     for (const auto& line : lines)
         hash = fnv1a(hash, line);
     return hash;
-}
-
-std::string apiBaseUrl(const std::wstring& baseUrl) {
-    std::string url = lyric_detail::toUtf8(trimmed(baseUrl));
-    while (!url.empty() && url.back() == '/')
-        url.pop_back();
-    constexpr std::string_view suffix = "/chat/completions";
-    if (url.ends_with(suffix))
-        url.resize(url.size() - suffix.size());
-    return url;
-}
-
-std::string chatCompletionsUrl(const std::wstring& baseUrl) {
-    return apiBaseUrl(baseUrl) + "/chat/completions";
-}
-
-std::string modelsUrl(const std::wstring& baseUrl) {
-    return apiBaseUrl(baseUrl) + "/models";
 }
 
 bool parseModelList(const std::string& body, std::vector<AiModelInfo>& out) {
@@ -667,8 +519,8 @@ void AiSecondaryLyricProvider::listModelsAsync(AiServiceConfig service, ModelLis
         DoneFlag doneFlag{done};
         AiModelListResult result;
         try {
-            const HttpResponse response = performRequest(
-                service, ai_secondary::modelsUrl(service.baseUrl), nullptr, impl->shutdown);
+            const HttpResponse response = ai_chat::performRequest(
+                service, ai_chat::modelsUrl(service.baseUrl), nullptr, impl->shutdown);
             result.error = transportError(response);
             if (result.error.empty()) {
                 if (!ai_secondary::parseModelList(response.body, result.models))

@@ -57,8 +57,6 @@ bool eligible(const std::vector<LyricLine>& lines, AiSecondaryKind kind,
               AiTargetLanguage language, AiTranslationStyle style);
 uint64_t contentHash(const std::vector<LyricLine>& lines);
 uint64_t contentHash(const std::vector<std::wstring>& lines);
-std::string chatCompletionsUrl(const std::wstring& baseUrl);
-std::string modelsUrl(const std::wstring& baseUrl);
 // 解析 GET /models 的返回体（OpenAI 格式 data[].id）。
 bool parseModelList(const std::string& body, std::vector<AiModelInfo>& out);
 // content 为模型回复正文；requested 中的每个行号都必须出现，否则整首作废。
