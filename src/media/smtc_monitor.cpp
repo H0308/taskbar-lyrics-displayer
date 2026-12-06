@@ -1309,13 +1309,16 @@ struct SmtcMonitor::Impl {
             if (!managerOp)
                 return;
             while (!isStopping()) {
-                const auto status = managerOp.wait_for(std::chrono::milliseconds(100));
+                const auto status = managerOp.Status();
                 if (status == winrt::Windows::Foundation::AsyncStatus::Completed) {
                     manager = managerOp.GetResults();
                     break;
                 }
                 if (status != winrt::Windows::Foundation::AsyncStatus::Started)
                     return;
+                std::unique_lock<std::mutex> lk(refreshSignal->mtx);
+                refreshSignal->cv.wait_for(lk, std::chrono::milliseconds(100),
+                                           [this] { return refreshSignal->stopping; });
             }
             if (isStopping()) {
                 if (managerOp.Status() == winrt::Windows::Foundation::AsyncStatus::Started)
