@@ -15,8 +15,9 @@
 
 // 手动搜索 AI 入口的当前可用性与翻译设置，不含 API Key。
 struct ManualSearchAiSettings {
-    bool secondaryEnabled = false;  // AI 翻译 / AI 罗马音
-    bool trackMatchEnabled = false; // AI 填充歌名和歌手
+    bool serviceConfigured = false; // 接口地址、模型和 API Key 均已配置
+    bool secondaryEnabled = false;  // AI 翻译 / AI 罗马音：开关开启且服务已配置
+    bool trackMatchEnabled = false; // 「AI 辅助识别歌曲」开关，控制「AI 填充」是否显示
     AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
 };

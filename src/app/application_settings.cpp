@@ -1125,8 +1125,9 @@ bool App::aiServiceConfigured() const {
 
 ManualSearchAiSettings App::manualSearchAiSettings() const {
     ManualSearchAiSettings value;
-    value.trackMatchEnabled = aiServiceConfigured();
-    value.secondaryEnabled = settings_.aiSecondaryEnabled_ && value.trackMatchEnabled;
+    value.serviceConfigured = aiServiceConfigured();
+    value.secondaryEnabled = settings_.aiSecondaryEnabled_ && value.serviceConfigured;
+    value.trackMatchEnabled = settings_.aiTrackMatchEnabled_;
     value.language = settings_.aiTargetLanguage_;
     value.style = settings_.aiTranslationStyle_;
     return value;

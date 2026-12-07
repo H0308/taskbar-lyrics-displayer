@@ -355,12 +355,12 @@ struct ManualSearchDialog::Impl {
     }
 
     bool aiFillVisible() const {
-        return ai.trackMatchProvider != nullptr;
+        return ai.trackMatchProvider != nullptr && aiSettings.trackMatchEnabled;
     }
 
-    // 「AI 填充」始终显示；服务未就绪时点击只提示到设置中处理。
+    // 「AI 填充」随「AI 辅助识别歌曲」开关显示；服务未就绪时点击只提示到设置中处理。
     bool reportAiUnavailable() {
-        if (aiSettings.trackMatchEnabled)
+        if (aiSettings.serviceConfigured)
             return false;
         aiMessage = L"请先在设置中配置 AI 服务（接口地址、API Key 和模型）";
         surface.invalidate();
@@ -477,6 +477,11 @@ struct ManualSearchDialog::Impl {
         const bool translation = kind == AiSecondaryKind::Translation;
         if (translation ? !translationToggleVisible() : !romanizationToggleVisible())
             return;
+        // AI 辅助歌词不可用时不提供菜单，按钮直接切换接口提供的辅助歌词。
+        if (!aiSecondaryAvailable()) {
+            toggleSourceSecondary(kind);
+            return;
+        }
         const D2D1_RECT_F& anchor = translation ? previewTranslationRect : previewRomanizationRect;
         const float scale = surface.dipScale();
         POINT point{static_cast<LONG>(std::lround(anchor.left * scale)),
@@ -489,6 +494,26 @@ struct ManualSearchDialog::Impl {
                 if (IsWindow(owner))
                     PostMessageW(owner, kMsgAiMenuCommand, static_cast<WPARAM>(command), 0);
             });
+    }
+
+    void toggleSourceSecondary(AiSecondaryKind kind) {
+        // 关闭 AI 前已生成的结果先恢复为接口内容，避免切换的是 AI 版本。
+        if (preview.hasAiSecondary(kind)) {
+            restoreAiSecondary(kind);
+            return;
+        }
+        aiSecondaryRequest(kind) = 0;
+        const bool translation = kind == AiSecondaryKind::Translation;
+        if (translation)
+            preview.toggleTranslation();
+        else
+            preview.toggleRomanization();
+        runtime_log::writef(L"[action][manual-search] preview-%ls=%ls",
+                            translation ? L"translation" : L"romanization",
+                            (translation ? preview.showTranslation() : preview.showRomanization())
+                                ? L"on"
+                                : L"off");
+        surface.invalidate();
     }
 
     // AI 结果异步返回后，原地刷新仍打开的「译」「音」菜单。

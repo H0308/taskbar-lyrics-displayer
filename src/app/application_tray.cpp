@@ -6,6 +6,7 @@ namespace lyrics_app {
 
 // 辅助歌词菜单：翻译、罗马音各自分为「接口提供」与「AI 生成」两组，勾选项为正在生成或当前显示的版本；
 // 选择任一版本即显示该类辅助歌词。接口未提供且正文没有外文时不显示该类入口。
+// AI 辅助歌词未开启或服务未配置时，翻译、罗马音为直接切换的单项，只列出接口提供的类别。
 std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
     const auto& state = playback_.state();
     auto anyText = [](const std::vector<std::wstring>& texts) {
@@ -27,11 +28,24 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
     fluent::FluentMenuItem secondary;
     secondary.text = L"辅助歌词";
     secondary.icon = settings_icon::Kind::Lyrics;
+    const bool aiAvailable = aiSecondaryAvailable();
 
     auto addKind = [&](AiSecondaryKind kind) {
         const bool translation = kind == AiSecondaryKind::Translation;
         const bool sourceAvailable =
             anyText(translation ? state.sourceTranslations_ : state.sourceRomanizations_);
+        if (!aiAvailable) {
+            if (!sourceAvailable)
+                return;
+            fluent::FluentMenuItem entry;
+            entry.id = translation ? kCmdSecondaryTranslation : kCmdSecondaryRomanization;
+            entry.text = translation ? L"翻译" : L"罗马音";
+            entry.icon = settings_icon::Kind::Language;
+            entry.checked = settings_.secondaryLyricEnabled_ &&
+                            settings_.preferRomanization_ == !translation;
+            secondary.submenu.push_back(std::move(entry));
+            return;
+        }
         const SecondaryVersion& shown = playback_.shownSecondary(kind);
         const bool offered = aiSecondaryOffered(kind);
         if (!sourceAvailable && !offered && !shown.ai)
@@ -92,7 +106,8 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
 
     if (secondary.submenu.empty())
         return std::nullopt;
-    secondary.submenu.push_back(separator());
+    if (aiAvailable)
+        secondary.submenu.push_back(separator());
     fluent::FluentMenuItem secondaryOff;
     secondaryOff.id = kCmdSecondaryOff;
     secondaryOff.text = L"关闭显示辅助歌词";
