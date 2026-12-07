@@ -111,6 +111,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/settings/search_model.cpp
     src/ui/settings/sections_commands.cpp
     src/ui/settings/sections_create.cpp
+    src/ui/settings/sections_disabled.cpp
     src/ui/settings/sections_state.cpp
     src/ui/settings/spectrum_section.cpp
     src/ui/taskbar/interaction.cpp

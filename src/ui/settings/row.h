@@ -52,6 +52,7 @@ struct Row {
     bool choiceInline = false;
     bool checked = false;
     bool enabled = true;
+    int requiresId = 0; // 开启后还需此开关开启才会生效，用于操作后的提示
     int selected = -1;
     int value = 0;
     int minValue = 0;

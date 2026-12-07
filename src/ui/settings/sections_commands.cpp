@@ -268,7 +268,40 @@ bool SettingsSections::onSongToastCommand(int id, Row* row) {
     return true;
 }
 
+// 操作前后比较全部开关，连带改变既包括本地互斥规则，也包括应用层同步回来的约束结果。
 void SettingsSections::onCommand(int id, int option) {
+    const Row* source = findRow(id);
+    if (!source || source->kind != ControlKind::Toggle || !source->enabled) {
+        handleCommand(id, option);
+        return;
+    }
+    std::vector<std::pair<int, bool>> before;
+    for (const auto& page : rows) {
+        for (const auto& row : page) {
+            if (row.kind == ControlKind::Toggle && row.id != id)
+                before.emplace_back(row.id, row.checked);
+        }
+    }
+    handleCommand(id, option);
+    const Row* after = findRow(id);
+    if (!after)
+        return;
+    SettingsNotice notice;
+    notice.sourceId = id;
+    notice.sourceChecked = after->checked;
+    for (const auto& [rowId, checked] : before) {
+        if (const Row* row = findRow(rowId); row && row->checked != checked)
+            notice.linked.emplace_back(rowId, row->checked);
+    }
+    if (after->checked && after->requiresId != 0) {
+        if (const Row* required = findRow(after->requiresId); required && !required->checked)
+            notice.requiredId = after->requiresId;
+    }
+    if (!notice.empty())
+        notice_ = std::move(notice);
+}
+
+void SettingsSections::handleCommand(int id, int option) {
     if (id >= kIdOpenDocs && id <= kIdOpenAbout) {
         const auto& action = id == kIdOpenDocs       ? actions.onOpenDocs
                              : id == kIdOpenFeedback ? actions.onOpenFeedback

@@ -3,8 +3,26 @@
 #include "ui/settings/ids.h"
 #include "ui/settings_dialog.h"
 #include <array>
+#include <utility>
+#include <vector>
 
 namespace settings_ui {
+// 提示文案片段：rowId 非 0 时由窗口替换为该设置的名称（必要时带页面名）。
+struct NoticePart {
+    std::wstring text;
+    int rowId = 0;
+};
+using NoticeParts = std::vector<NoticePart>;
+
+// 一次开关操作的连带结果：被连带改变的其他开关，以及开启后仍未满足的前提开关。
+struct SettingsNotice {
+    int sourceId = 0;
+    bool sourceChecked = false;
+    std::vector<std::pair<int, bool>> linked;
+    int requiredId = 0;
+    bool empty() const { return linked.empty() && requiredId == 0; }
+};
+
 // 设置页的行数据和绑定逻辑。窗口仅处理布局、焦点、编辑器及系统弹窗。
 class SettingsSections {
 public:
@@ -21,6 +39,10 @@ public:
     void create();
     void update(const SettingsState& s);
     void onCommand(int id, int option = -1);
+    // 取出最近一次开关操作产生的提示并清空。
+    SettingsNotice takeNotice() { return std::exchange(notice_, {}); }
+    // 设置项（option >= 0 时为其中的选项）当前不可用的原因；无已知原因时返回空。
+    NoticeParts disabledReason(int id, int option = -1) const;
     void updateFloatingCardRowsEnabled();
     void updateProgressBackgroundRowsEnabled();
     void updateBackgroundAdjustmentPresentation();
@@ -34,6 +56,9 @@ public:
     void updateCacheCleanupRow();
 
 private:
+    bool rowOnPage(int page, int id) const;
+    void handleCommand(int id, int option);
+    SettingsNotice notice_;
     Row& addRow(int page, int id, ControlKind kind, const wchar_t* text, const wchar_t* hint,
                 float controlW, float height);
     Row& addToggle(int page, int id, const wchar_t* text, bool checked);

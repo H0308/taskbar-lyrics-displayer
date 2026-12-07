@@ -1,6 +1,7 @@
 #include "test_support.h"
 
 #include "ui/media_popup/page_layout.h"
+#include "ui/lyric_effects.h"
 #include "ui/settings/search_model.h"
 #include "ui/settings/sections.h"
 #include "ui/taskbar/layout.h"
@@ -256,6 +257,72 @@ TEST_CASE("settings_sections.search_and_interdependent_row_states") {
     EXPECT_TRUE(fsMonitor->enabled);
     EXPECT_TRUE(fsTarget->enabled);
     EXPECT_EQ(fsTarget->selected, 2);
+}
+
+TEST_CASE("settings_sections.toggle_notice_linked_changes_and_requirement") {
+    SettingsSections sections;
+    sections.state.lyricEffects = lyricEffectBit(LyricEffect::WordWave);
+    sections.state.secondaryEnabled = true;
+    sections.create();
+    // 模拟应用层：开启星尘跟唱后关闭辅助歌词并同步回设置页。
+    sections.actions.onLyricEffect = [&](int, bool) {
+        auto synced = sections.state;
+        synced.secondaryEnabled = false;
+        sections.update(synced);
+    };
+    sections.onCommand(settings_ui::kIdLyricEffectFirst);
+    const auto linked = sections.takeNotice();
+    EXPECT_EQ(linked.sourceId, settings_ui::kIdLyricEffectFirst);
+    EXPECT_TRUE(linked.sourceChecked);
+    EXPECT_EQ(linked.linked.size(), 2u);
+    EXPECT_EQ(linked.requiredId, 0);
+    for (const auto& [id, checked] : linked.linked) {
+        EXPECT_TRUE(id == settings_ui::kIdSecondaryOn ||
+                    id == settings_ui::kIdLyricEffectFirst + static_cast<int>(LyricEffect::WordWave));
+        EXPECT_FALSE(checked);
+    }
+    EXPECT_TRUE(sections.takeNotice().empty());
+
+    sections.onCommand(settings_ui::kIdLyricEffectFirst + 1);
+    EXPECT_TRUE(sections.takeNotice().empty());
+
+    sections.state.aiBaseUrl = L"https://example.com/v1";
+    sections.state.aiModel = L"model";
+    sections.state.aiApiKeyConfigured = true;
+    sections.state.simulateWordByWordLyrics = false;
+    sections.create();
+    sections.onCommand(settings_ui::kIdAiSyllableTimingEnabled);
+    const auto required = sections.takeNotice();
+    EXPECT_EQ(required.requiredId, settings_ui::kIdSimulateWordByWord);
+    EXPECT_TRUE(required.linked.empty());
+    sections.onCommand(settings_ui::kIdAiSyllableTimingEnabled);
+    EXPECT_TRUE(sections.takeNotice().empty());
+}
+
+TEST_CASE("settings_sections.disabled_row_reasons") {
+    SettingsSections reasons;
+    reasons.state.spectrumOn = false;
+    reasons.state.idleTextEnabled = false;
+    reasons.state.quickStartEnabled = false;
+    reasons.state.tickTickEnabled = false;
+    reasons.state.hoverControls = false;
+    reasons.create();
+    const auto spectrumStyle = reasons.disabledReason(settings_ui::kIdSpectrumStyle);
+    EXPECT_EQ(spectrumStyle.size(), 2u);
+    EXPECT_EQ(spectrumStyle[1].rowId, settings_ui::kIdSpectrum);
+    const auto cardTrigger = reasons.disabledReason(settings_ui::kIdFloatingCardTrigger);
+    EXPECT_TRUE(cardTrigger.size() > 2u);
+    EXPECT_EQ(cardTrigger[1].rowId, settings_ui::kIdHoverControlStyle);
+    EXPECT_TRUE(reasons.disabledReason(settings_ui::kIdSongInfo).empty());
+
+    auto minimalState = reasons.state;
+    minimalState.renderMode = settings_ui::kRenderModeMinimal;
+    reasons.update(minimalState);
+    const auto simulate = reasons.disabledReason(settings_ui::kIdSimulateWordByWord);
+    EXPECT_EQ(simulate.size(), 3u);
+    EXPECT_EQ(simulate[1].rowId, settings_ui::kIdRenderMode);
+    EXPECT_EQ(reasons.disabledReason(settings_ui::kIdFloatingCardTrigger)[1].rowId,
+              settings_ui::kIdRenderMode);
 }
 
 TEST_CASE("settings_sections.per_monitor_mode_constraints_and_single_display_guard") {

@@ -22,7 +22,8 @@ TEST_CASE("display_rules.constraints_and_lyric_conflict_resolution") {
     EXPECT_FALSE(normalHorizontal.vertical);
     EXPECT_FALSE(normalHorizontal.minimal);
     EXPECT_TRUE(normalHorizontal.spectrumAllowed);
-    EXPECT_TRUE(display_rules::spectrumRequested(settings, RenderMode::Normal, false));
+    EXPECT_TRUE(display_rules::spectrumRequested(settings, RenderMode::Normal, false,
+                                                 settings.taskbarViewMode_));
 
     const auto normalVertical =
         display_rules::resolveConstraints(settings, RenderMode::Normal, true);
@@ -36,7 +37,8 @@ TEST_CASE("display_rules.constraints_and_lyric_conflict_resolution") {
     EXPECT_EQ(display_rules::effectiveTaskbarViewMode(TaskbarViewMode::AppBar, true),
               TaskbarViewMode::AppBar);
     EXPECT_FALSE(normalVertical.spectrumAllowed);
-    EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Normal, true));
+    EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Normal, true,
+                                                  settings.taskbarViewMode_));
 
     // AppBar 模式固定水平，不受原任务栏竖向影响
     settings.taskbarViewMode_ = TaskbarViewMode::AppBar;
@@ -49,7 +51,8 @@ TEST_CASE("display_rules.constraints_and_lyric_conflict_resolution") {
         display_rules::resolveConstraints(settings, RenderMode::Minimal, false);
     EXPECT_TRUE(minimalMode.minimal);
     EXPECT_FALSE(minimalMode.spectrumAllowed);
-    EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Minimal, false));
+    EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Minimal, false,
+                                                  settings.taskbarViewMode_));
 
     // 星尘与逐字浮波互斥
     uint32_t effects = withLyricEffect(0u, LyricEffect::Stardust, true);

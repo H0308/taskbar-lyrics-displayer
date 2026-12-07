@@ -51,6 +51,8 @@ constexpr UINT kNavIndicatorFrameMs = USER_TIMER_MINIMUM;
 constexpr UINT_PTR kContentScrollTimer = 2;
 constexpr UINT_PTR kSearchLocateTimer = 3;
 constexpr ULONGLONG kSearchLocateFadeMs = 800;
+constexpr UINT_PTR kNoticeTimer = 6;
+constexpr UINT kNoticeDurationMs = 5000;
 constexpr float kContentScrollFrequency = 28.0f;
 // 应用列表卡片内嵌开关的键盘焦点 ID，不对应独立设置行。
 
@@ -222,6 +224,8 @@ struct SettingsDialog::Impl {
             return;
         }
         sections_.onCommand(id, option);
+        if (const SettingsNotice notice = sections_.takeNotice(); !notice.empty())
+            showNotice(formatNotice(notice));
         if (hwnd)
             surface.invalidate();
     }
@@ -239,6 +243,8 @@ struct SettingsDialog::Impl {
     fluent::FluentDialogSurface surface;
 
     int searchLocatedId = 0;
+    std::wstring noticeText;
+    D2D1_RECT_F noticeRect{};
     ULONGLONG searchLocatedStartMs = 0;
     bool searchLocateFading = false;
     POINT searchLocateInitialCursorPt{LONG_MIN, LONG_MIN};
@@ -284,6 +290,8 @@ struct SettingsDialog::Impl {
     int hoverOption = -1;
     int pressedId = 0;
     int pressedOption = -1;
+    int pressedDisabledId = 0;
+    int pressedDisabledOption = -1;
     int focusedId = kIdNav;
     bool focusVisible = false;
 
@@ -713,6 +721,174 @@ struct SettingsDialog::Impl {
         searchLocateInitialCursorPt = {LONG_MIN, LONG_MIN};
         if (hwnd)
             KillTimer(hwnd, kSearchLocateTimer);
+    }
+
+    // 提示中的设置名：去掉开头的「开启」「启用」；不在当前页且与上一处引用不同页时带上页面名。
+    std::wstring noticeRowName(int id, int& lastPage) const {
+        for (int page = 0; page < kSettingsPageCount; ++page) {
+            for (const auto& row : sections_.rows[page]) {
+                if (row.id != id)
+                    continue;
+                std::wstring name = row.text;
+                for (const wchar_t* prefix : {L"开启", L"启用"}) {
+                    if (name.size() > 2 && name.starts_with(prefix)) {
+                        name.erase(0, 2);
+                        name.erase(0, name.find_first_not_of(L' '));
+                    }
+                }
+                name = L"「" + name + L"」";
+                const bool showPage = page != activePage && page != lastPage;
+                lastPage = page;
+                return showPage ? pageTitles[page] + L"页的" + name : name;
+            }
+        }
+        return {};
+    }
+
+    std::wstring formatNotice(const SettingsNotice& notice) const {
+        int lastPage = activePage;
+        std::wstring turnedOn;
+        std::wstring turnedOff;
+        const std::wstring source = noticeRowName(notice.sourceId, lastPage);
+        for (const auto& [id, checked] : notice.linked)
+            (checked ? turnedOn : turnedOff) += noticeRowName(id, lastPage);
+        std::wstring text;
+        if (!notice.linked.empty()) {
+            text = (notice.sourceChecked ? L"开启" : L"关闭") + source + L"后，已同时";
+            if (!turnedOff.empty())
+                text += L"关闭" + turnedOff;
+            if (!turnedOn.empty())
+                text += (turnedOff.empty() ? L"开启" : L"，并开启") + turnedOn;
+        }
+        if (notice.requiredId != 0) {
+            if (!text.empty())
+                text += L"；";
+            text += source + L"需要开启" + noticeRowName(notice.requiredId, lastPage) +
+                    L"后才会生效";
+        }
+        return text;
+    }
+
+    std::wstring formatNoticeParts(const NoticeParts& parts) const {
+        int lastPage = activePage;
+        std::wstring text;
+        for (const auto& part : parts)
+            text += part.rowId != 0 ? noticeRowName(part.rowId, lastPage) : part.text;
+        return text;
+    }
+
+    // 点击不可用的设置项或选项时说明原因；没有已知原因时退回该项自身的说明文字。
+    void explainDisabled(int id, int option) {
+        const Row* row = findRow(id);
+        if (!row)
+            return;
+        int lastPage = activePage;
+        const bool optionTarget = option >= 0 && option < static_cast<int>(row->options.size());
+        const std::wstring subject =
+            optionTarget ? L"「" + row->options[static_cast<size_t>(option)] + L"」"
+                         : noticeRowName(id, lastPage);
+        std::wstring reason = formatNoticeParts(sections_.disabledReason(id, option));
+        if (reason.empty() && !optionTarget && row->showHint) {
+            reason = row->hint;
+            while (!reason.empty() && reason.back() == L'。')
+                reason.pop_back();
+        }
+        showNotice(reason.empty() ? subject + L"当前不可用" : reason);
+    }
+
+    // 命中不可用的设置卡片，或可用单选项中被禁用的选项。
+    int disabledTargetAt(float x, float y, int& option) const {
+        option = -1;
+        if (!contains(contentViewportRect, x, y))
+            return 0;
+        for (const auto& row : sections_.rows[activePage]) {
+            if (row.kind == ControlKind::Header || row.kind == ControlKind::Info ||
+                !contains(row.cardRect, x, y))
+                continue;
+            if (!row.enabled)
+                return row.id;
+            if (row.kind != ControlKind::Radio && row.kind != ControlKind::ModeGrid)
+                return 0;
+            for (size_t i = 0; i < row.optionRects.size(); ++i) {
+                if (contains(row.optionRects[i], x, y) && !isOptionEnabled(row, i)) {
+                    option = static_cast<int>(i);
+                    return row.id;
+                }
+            }
+            return 0;
+        }
+        return 0;
+    }
+
+    void showNotice(std::wstring text) {
+        if (!hwnd || text.empty())
+            return;
+        noticeText = std::move(text);
+        SetTimer(hwnd, kNoticeTimer, kNoticeDurationMs, nullptr);
+        surface.invalidate();
+    }
+
+    void hideNotice() {
+        if (hwnd)
+            KillTimer(hwnd, kNoticeTimer);
+        if (noticeText.empty())
+            return;
+        noticeText.clear();
+        // 描边骑在矩形边缘并带抗锯齿，重绘区域需向外扩展，否则会残留边框像素。
+        constexpr float kNoticeDirtyMargin = 2.0f;
+        const float scale = surface.dipScale();
+        const RECT dirty{
+            static_cast<LONG>(std::floor((noticeRect.left - kNoticeDirtyMargin) * scale)),
+            static_cast<LONG>(std::floor((noticeRect.top - kNoticeDirtyMargin) * scale)),
+            static_cast<LONG>(std::ceil((noticeRect.right + kNoticeDirtyMargin) * scale)),
+            static_cast<LONG>(std::ceil((noticeRect.bottom + kNoticeDirtyMargin) * scale))};
+        noticeRect = {};
+        surface.invalidate(&dirty);
+    }
+
+    // 提示放在页面标题行右侧，不遮挡设置内容；放不下一行时最多换成两行。
+    void drawNotice(fluent::FluentDialogSurface::Painter& painter) {
+        noticeRect = {};
+        if (noticeText.empty())
+            return;
+        const auto& p = painter.colors();
+        const D2D1_RECT_F& title = pageTitleRects[activePage];
+        auto* format = painter.textFormat(fluent::font_sizes::caption, 400);
+        const float titleW = painter.measureTextWidth(
+            pageTitles[activePage], painter.textFormat(fluent::font_sizes::title, 600));
+        const float available = title.right - (title.left + titleW + 24.0f) - 24.0f;
+        if (!format || available < 80.0f)
+            return;
+        constexpr float kPadX = 12.0f;
+        constexpr float kPadY = 6.0f;
+        const float maxTop = 6.0f;
+        const float maxBottom = contentViewportRect.top - 4.0f;
+        const float textW =
+            std::min(std::ceil(painter.measureTextWidth(noticeText, format)) + 1.0f, available);
+        auto* layout = painter.textLayout(noticeText, format, textW,
+                                          std::max(1.0f, maxBottom - maxTop - kPadY * 2.0f));
+        if (!layout)
+            return;
+        DWRITE_TEXT_METRICS metrics{};
+        layout->GetMetrics(&metrics);
+        const float centerY = (title.top + title.bottom) * 0.5f;
+        const float boxH = std::min(std::max(30.0f, metrics.height + kPadY * 2.0f),
+                                    maxBottom - maxTop);
+        const float top = std::clamp(centerY - boxH * 0.5f, maxTop, maxBottom - boxH);
+        noticeRect = D2D1::RectF(title.right - textW - kPadX * 2.0f, top, title.right, top + boxH);
+        layout->SetMaxHeight(boxH - kPadY * 2.0f);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        const bool dark = fluent::isDarkMode();
+        painter.fillRoundRect(
+            D2D1::ColorF(p.accent.r, p.accent.g, p.accent.b, dark ? 0.18f : 0.10f), noticeRect,
+            6.0f);
+        painter.strokeRoundRect(
+            D2D1::ColorF(p.accent.r, p.accent.g, p.accent.b, dark ? 0.36f : 0.26f), noticeRect,
+            1.0f, 6.0f);
+        painter.drawTextLayout(layout, D2D1::Point2F(noticeRect.left + kPadX, top + kPadY), p.text,
+                               static_cast<D2D1_DRAW_TEXT_OPTIONS>(
+                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT |
+                                   D2D1_DRAW_TEXT_OPTIONS_CLIP));
     }
 
     void startSearchLocateHighlight(int rowId) {
@@ -1376,6 +1552,7 @@ struct SettingsDialog::Impl {
         stopSearchLocateHighlight();
         if (page < 0 || page >= kSettingsPageCount || page == activePage)
             return;
+        hideNotice();
         stopContentScroll();
         if (slider_.state().open)
             commitSliderEditor();
@@ -1617,6 +1794,7 @@ struct SettingsDialog::Impl {
             }
             painter.drawText(pageTitles[activePage], painter.textFormat(fluent::font_sizes::title, 600),
                              pageTitleRects[activePage], p.text);
+            drawNotice(painter);
         }
 
         renderContentLayer();
@@ -1982,6 +2160,10 @@ struct SettingsDialog::Impl {
                 advanceSearchPaletteAnimation();
                 return 0;
             }
+            if (wp == kNoticeTimer) {
+                hideNotice();
+                return 0;
+            }
             if (wp == kNavIndicatorTimer) {
                 const float scale = surface.dipScale();
                 const RECT dirty{
@@ -1996,6 +2178,7 @@ struct SettingsDialog::Impl {
             break;
         case WM_CREATE:
             search_.resetResults();
+            noticeText.clear();
             searchLocatedId = 0;
             searchLocatedStartMs = 0;
             searchLocateFading = false;
@@ -2179,6 +2362,8 @@ struct SettingsDialog::Impl {
                 beginSearchLocateFade();
             pressedId = hitTest(pointerX, pointerY, &option);
             pressedOption = option;
+            pressedDisabledId =
+                pressedId == 0 ? disabledTargetAt(pointerX, pointerY, pressedDisabledOption) : 0;
             if (pressedId == kIdSettingsSearch && suppressSearchTrigger) {
                 pressedId = 0;
                 pressedOption = -1;
@@ -2259,6 +2444,8 @@ struct SettingsDialog::Impl {
             const int hit = hitTest(GET_X_LPARAM(lp) / s, GET_Y_LPARAM(lp) / s, &option);
             const int pressed = pressedId;
             const int pressedOptionValue = pressedOption;
+            const int pressedDisabled = std::exchange(pressedDisabledId, 0);
+            const int pressedDisabledOptionValue = std::exchange(pressedDisabledOption, -1);
             pressedId = 0;
             pressedOption = -1;
             const bool wasScroll = scrollDragging || pressed == kIdContentScrollBar;
@@ -2267,6 +2454,14 @@ struct SettingsDialog::Impl {
                 ReleaseCapture();
             if (wasScroll) {
                 surface.invalidate();
+                return 0;
+            }
+            if (pressed == 0 && pressedDisabled != 0) {
+                int disabledOption = -1;
+                if (disabledTargetAt(GET_X_LPARAM(lp) / s, GET_Y_LPARAM(lp) / s,
+                                     disabledOption) == pressedDisabled &&
+                    disabledOption == pressedDisabledOptionValue)
+                    explainDisabled(pressedDisabled, disabledOption);
                 return 0;
             }
             if (pressed == kIdNav && hit == kIdNav && option >= 0)

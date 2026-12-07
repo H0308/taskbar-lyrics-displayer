@@ -41,10 +41,11 @@ std::vector<Row> createAiRows(const SettingsState& state) {
                       L"AI 翻译使用简体中文：标准、诗意为普通话译文，方言版本输出对应方言。以中文为主的歌词不提供 AI 翻译。",
                       L"标准", kRowTallH);
     builder.addHeader(L"逐字模拟");
-    builder.addRow(
+    Row& syllableTiming = builder.addRow(
         kIdAiSyllableTimingEnabled, ControlKind::Toggle, L"AI 估算逐字节奏",
         L"开启「逐行歌词模拟逐字效果」后，含英文、日文等外文的逐行歌词由 AI 估算每个词的音节数来分配逐字时长；会发送歌词原文。",
         40.0f, kRowTallH);
+    syllableTiming.requiresId = kIdSimulateWordByWord;
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
