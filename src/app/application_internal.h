@@ -634,7 +634,7 @@ private:
     // userInitiated 为 true 时重试本首歌已失败的 AI 请求。
     void applySecondaryChoice(bool romanization, bool userInitiated = false);
     void applyAiSecondaryEnabled(bool on);
-    void applyAiTargetLanguage(int language);
+    void applyAiServiceEnabled(bool on);
     void applyAiTranslationStyle(int style);
     void applyAiAlwaysTranslate(bool on);
     void applyAiTrackMatchEnabled(bool on);
@@ -652,16 +652,17 @@ private:
     void onCacheUsageReady(std::unique_ptr<CacheUsagePayload> payload);
     void confirmCacheCleanup();
     void onCacheCleanupReady(std::unique_ptr<CacheCleanupPayload> payload);
-    void showAiTargetLanguageMenu();
     void showAiTranslationStyleMenu();
     std::vector<fluent::FluentMenuItem> aiTranslationStyleMenuItems(int idBase) const;
     bool aiServiceConfigured() const;
+    // 总开关开启且服务已配置；所有运行期 AI 请求以此为准。
+    bool aiServiceActive() const;
     ManualSearchAiSettings manualSearchAiSettings() const;
     // 返回含 API Key 的服务配置；未配置或读取凭据失败时返回空。
     std::optional<ManualSearchAiService> manualSearchAiService();
     // AI 辅助歌词已开启且服务已配置。
     bool aiSecondaryAvailable() const;
-    // 罗马音忽略 style；翻译使用当前目标语言。
+    // 罗马音忽略 style。
     SecondaryVersion aiSecondaryVersion(AiSecondaryKind kind,
                                         AiTranslationStyle style = AiTranslationStyle::Standard) const;
     // AI 可用且当前歌词正文含外文，菜单可提供该类的「AI 生成」版本。

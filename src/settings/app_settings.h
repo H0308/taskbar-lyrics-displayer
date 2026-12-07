@@ -143,11 +143,12 @@ struct AppSettings {
     bool lyricFollowAlbum_ = false;
     bool secondaryLyricEnabled_ = true;
     bool preferRomanization_ = false;
+    // AI 辅助服务总开关：关闭时停用全部 AI 功能，保留服务配置和各功能开关。
+    bool aiServiceEnabled_ = true;
     bool aiSecondaryEnabled_ = false;
     bool aiAlwaysTranslate_ = false; // 自动获取的歌词默认使用 AI 翻译（设置版本）
     bool aiTrackMatchEnabled_ = false; // 常规匹配失败后由 AI 识别歌名再检索
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers_; // 每首歌先由 AI 识别歌名的播放器
-    AiTargetLanguage aiTargetLanguage_ = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle aiTranslationStyle_ = AiTranslationStyle::Standard;
     std::wstring aiBaseUrl_;
     std::wstring aiModel_;

@@ -74,7 +74,6 @@ struct AiSecondaryPayload {
     uint64_t aiGeneration = 0;
     uint64_t contentHash = 0;
     AiSecondaryKind kind = AiSecondaryKind::Translation;
-    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
     AiSecondaryResult result;
 };
@@ -188,7 +187,6 @@ struct ManualSearchDialog::Impl {
     uint64_t aiRomanizationRequest = 0;
     AiTranslationStyle aiTranslationRequestStyle = AiTranslationStyle::Standard;
     AiTranslationStyle aiTranslationStyle = AiTranslationStyle::Standard; // 预览中 AI 翻译的版本
-    AiTargetLanguage aiTranslationLanguage = AiTargetLanguage::SimplifiedChinese;
     uint64_t aiFillRequest = 0;
     uint64_t secondaryMenuSerial = 0; // 「译」「音」菜单序号，用于异步结果返回后刷新
     AiSecondaryKind secondaryMenuKind = AiSecondaryKind::Translation;
@@ -306,29 +304,19 @@ struct ManualSearchDialog::Impl {
         surface.invalidate();
     }
 
-    // 预览当前显示的是当前目标语言下该版本的 AI 翻译。
+    // 预览当前显示的是该版本的 AI 翻译。
     bool previewHasAiTranslation(AiTranslationStyle style) const {
         return preview.hasAiSecondary(AiSecondaryKind::Translation) &&
-               aiTranslationStyle == style && aiTranslationLanguage == aiSettings.language;
+               aiTranslationStyle == style;
     }
 
     bool aiSecondaryAvailable() const {
         return ai.secondaryProvider && aiSettings.secondaryEnabled && !preview.lines().empty();
     }
 
-    // 服务可用且至少有一个版本适用时，菜单提供「AI 生成」分组。
+    // 服务可用且预览歌词适用时，菜单提供「AI 生成」分组。
     bool aiAvailableOnToggle(AiSecondaryKind kind) const {
-        if (!aiSecondaryAvailable())
-            return false;
-        const auto& lines = preview.lines();
-        if (kind == AiSecondaryKind::Romanization)
-            return ai_secondary::eligible(lines, kind, aiSettings.language, aiSettings.style);
-        for (int i = 0; i < kAiTranslationStyleCount; ++i) {
-            if (ai_secondary::eligible(lines, kind, aiSettings.language,
-                                       static_cast<AiTranslationStyle>(i)))
-                return true;
-        }
-        return false;
+        return aiSecondaryAvailable() && ai_secondary::eligible(preview.lines(), kind);
     }
 
     bool translationToggleVisible() const {
@@ -404,7 +392,6 @@ struct ManualSearchDialog::Impl {
     // 勾选项保持可用以统一选中样式，再次选择当前项不会重复请求。
     std::vector<fluent::FluentMenuItem> secondaryMenuItems(AiSecondaryKind kind) const {
         const bool translation = kind == AiSecondaryKind::Translation;
-        const auto& lines = preview.lines();
         std::vector<fluent::FluentMenuItem> items;
         auto groupHeader = [](const wchar_t* text) {
             fluent::FluentMenuItem item;
@@ -452,8 +439,6 @@ struct ManualSearchDialog::Impl {
                     option.text = aiTranslationStyleLabel(style);
                     option.checked = pending ? pendingStyle
                                              : shown && previewHasAiTranslation(style);
-                    option.enabled = ai_secondary::eligible(lines, AiSecondaryKind::Translation,
-                                                            aiSettings.language, style);
                     if (pendingStyle)
                         option.rightText = L"生成中…";
                     items.push_back(std::move(option));
@@ -534,7 +519,7 @@ struct ManualSearchDialog::Impl {
                                  (!translation || aiTranslationRequestStyle == style);
         if (!aiSecondaryAvailable() || generated || samePending ||
             selectedIdx < 0 || selectedIdx >= static_cast<int>(candidates.size()) ||
-            !ai_secondary::eligible(lines, kind, aiSettings.language, style))
+            !ai_secondary::eligible(lines, kind))
             return;
         const std::optional<ManualSearchAiService> service = loadAiService();
         if (!service)
@@ -544,7 +529,6 @@ struct ManualSearchDialog::Impl {
         AiSecondaryRequest request;
         request.service = service->service;
         request.kind = kind;
-        request.language = aiSettings.language;
         request.style = style;
         request.title = candidate.name;
         request.artist = candidate.singer;
@@ -566,12 +550,11 @@ struct ManualSearchDialog::Impl {
         ai.secondaryProvider->requestAsync(
             std::move(request),
             [hwndCopy = hwnd, previewGen = previewGeneration, generation,
-             hash = ai_secondary::contentHash(lines), kind, language = request.language,
-             style](AiSecondaryResult result) {
+             hash = ai_secondary::contentHash(lines), kind, style](AiSecondaryResult result) {
                 if (!IsWindow(hwndCopy))
                     return;
-                auto* payload = new AiSecondaryPayload{previewGen, generation, hash,    kind,
-                                                       language,   style,      std::move(result)};
+                auto* payload = new AiSecondaryPayload{previewGen, generation, hash,
+                                                       kind,       style,      std::move(result)};
                 if (!PostMessageW(hwndCopy, kMsgAiSecondaryReady, 0,
                                   reinterpret_cast<LPARAM>(payload)))
                     delete payload;
@@ -616,6 +599,7 @@ struct ManualSearchDialog::Impl {
     }
 
     void handleAiSecondaryReady(AiSecondaryPayload& payload) {
+        layout(); // 重新读取 AI 设置；已停用时下方条件会丢弃结果
         uint64_t& request = aiSecondaryRequest(payload.kind);
         if (payload.previewGeneration != previewGeneration || request == 0 ||
             request != payload.aiGeneration)
@@ -645,10 +629,8 @@ struct ManualSearchDialog::Impl {
             return;
         }
         preview.applyAiSecondary(payload.kind, std::move(payload.result.lines));
-        if (translation) {
+        if (translation)
             aiTranslationStyle = payload.style;
-            aiTranslationLanguage = payload.language;
-        }
         aiMessage.clear();
         runtime_log::writef(L"[action][manual-search] ai-secondary applied kind=%ls lines=%zu "
                             L"source=%ls",
@@ -696,8 +678,11 @@ struct ManualSearchDialog::Impl {
     }
 
     void handleAiTrackMatchReady(const AiTrackMatchPayload& payload) {
-        if (aiFillRequest == 0 || payload.aiGeneration != aiFillRequest)
+        layout();
+        if (aiFillRequest == 0 || payload.aiGeneration != aiFillRequest) {
+            surface.invalidate();
             return;
+        }
         aiFillRequest = 0;
         const auto& result = payload.result;
         if (!result.ok) {
@@ -738,6 +723,16 @@ struct ManualSearchDialog::Impl {
 
     void layout() {
         aiSettings = ai.settings ? ai.settings() : ManualSearchAiSettings{};
+        // AI 已停用时撤下预览中的 AI 结果并作废在途请求，预览回到接口内容。
+        if (!aiSettings.secondaryEnabled) {
+            cancelAiSecondary();
+            for (const auto kind : {AiSecondaryKind::Translation, AiSecondaryKind::Romanization}) {
+                if (preview.hasAiSecondary(kind))
+                    preview.restoreSourceSecondary(kind);
+            }
+        }
+        if (!aiFillVisible())
+            aiFillRequest = 0;
         aiTranslationOnToggle = aiAvailableOnToggle(AiSecondaryKind::Translation);
         aiRomanizationOnToggle = aiAvailableOnToggle(AiSecondaryKind::Romanization);
         RECT rc{};
@@ -1496,7 +1491,6 @@ struct ManualSearchDialog::Impl {
         if (!targetNeteaseSongId.empty())
             info.neteaseSongId = targetNeteaseSongId;
         ManualSearchDialog::AiSecondaryLines aiLines;
-        aiLines.translationLanguage = aiTranslationLanguage;
         aiLines.translationStyle = aiTranslationStyle;
         if (useAi) {
             const bool aiTranslation = preview.hasAiSecondary(AiSecondaryKind::Translation);

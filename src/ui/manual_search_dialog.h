@@ -18,7 +18,6 @@ struct ManualSearchAiSettings {
     bool serviceConfigured = false; // 接口地址、模型和 API Key 均已配置
     bool secondaryEnabled = false;  // AI 翻译 / AI 罗马音：开关开启且服务已配置
     bool trackMatchEnabled = false; // 「AI 辅助识别歌曲」开关，控制「AI 填充」是否显示
-    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
 };
 
@@ -45,7 +44,6 @@ public:
     struct AiSecondaryLines {
         std::vector<std::wstring> translation;
         std::vector<std::wstring> romanization;
-        AiTargetLanguage translationLanguage = AiTargetLanguage::SimplifiedChinese;
         AiTranslationStyle translationStyle = AiTranslationStyle::Standard;
     };
     // result 为候选原始歌词（含时间调整），AI 内容单独传递以便保留来源辅助歌词。

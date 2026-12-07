@@ -21,6 +21,9 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     std::vector<Row> rows;
     RowBuilder builder(rows);
     builder.addHeader(L"AI 服务");
+    builder.addRow(kIdAiServiceEnabled, ControlKind::Toggle, L"启用 AI 辅助服务",
+                   L"关闭后停用全部 AI 功能，接口配置和各项开关会保留，再次开启即可直接使用。",
+                   40.0f, kRowTallH);
     builder.addButton(kIdAiBaseUrl, L"接口地址", L"未配置", L"编辑…", kRowTallH);
     builder.addButton(kIdAiApiKey, L"API Key", L"保存在 Windows 凭据管理器，不写入设置文件。",
                       L"编辑…", kRowTallH);
@@ -34,9 +37,8 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addRow(kIdAiAlwaysTranslate, ControlKind::Toggle, L"始终使用 AI 翻译",
                    L"自动获取的歌词默认使用所选版本的 AI 翻译，接口自带翻译时也替换；关闭时默认使用接口翻译。手动搜索的歌词和罗马音不受影响。",
                    40.0f, kRowTallH);
-    builder.addButton(kIdAiTargetLanguage, L"翻译目标语言", nullptr, L"简体中文");
     builder.addButton(kIdAiTranslationStyle, L"翻译版本",
-                      L"标准、诗意按目标语言输出；方言版本输出对应方言，选择繁体中文时用繁体书写。中文原唱不翻译成方言。",
+                      L"AI 翻译使用简体中文：标准、诗意为普通话译文，方言版本输出对应方言。以中文为主的歌词不提供 AI 翻译。",
                       L"标准", kRowTallH);
     builder.addHeader(L"歌词匹配");
     builder.addRow(
@@ -59,24 +61,32 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row.minHeight = row.showHint ? kRowTallH : kRowH;
         row.height = row.minHeight;
     };
-    if (auto* row = findRow(kIdAiSecondaryEnabled))
+    // 总开关关闭时其余行全部置灰，勾选状态和配置内容保持不变。
+    const bool on = s.aiServiceEnabled;
+    if (auto* row = findRow(kIdAiServiceEnabled)) {
+        row->checked = on;
+        setHint(*row, !on ? std::wstring(L"已停用全部 AI 功能；接口配置和各项开关已保留，开启后直接恢复。")
+                      : aiServiceConfigured(s)
+                          ? std::wstring(L"关闭后停用全部 AI 功能，接口配置和各项开关会保留。")
+                          : std::wstring(L"请先配置接口地址、API Key 和模型，配置完成后各项 AI 功能才会生效。"));
+    }
+    if (auto* row = findRow(kIdAiSecondaryEnabled)) {
         row->checked = s.aiSecondaryEnabled;
+        row->enabled = on;
+    }
     if (auto* row = findRow(kIdAiAlwaysTranslate)) {
         row->checked = s.aiAlwaysTranslate;
-        row->enabled = s.aiSecondaryEnabled;
-    }
-    if (auto* row = findRow(kIdAiTargetLanguage)) {
-        row->controlText = aiTargetLanguageLabel(static_cast<AiTargetLanguage>(
-            std::clamp(s.aiTargetLanguage, 0, kAiTargetLanguageCount - 1)));
-        row->enabled = s.aiSecondaryEnabled;
+        row->enabled = on && s.aiSecondaryEnabled;
     }
     if (auto* row = findRow(kIdAiTranslationStyle)) {
         row->controlText = aiTranslationStyleLabel(static_cast<AiTranslationStyle>(
             std::clamp(s.aiTranslationStyle, 0, kAiTranslationStyleCount - 1)));
-        row->enabled = s.aiSecondaryEnabled;
+        row->enabled = on && s.aiSecondaryEnabled;
     }
-    if (auto* row = findRow(kIdAiBaseUrl))
+    if (auto* row = findRow(kIdAiBaseUrl)) {
         setHint(*row, s.aiBaseUrl.empty() ? std::wstring(L"未配置") : s.aiBaseUrl);
+        row->enabled = on;
+    }
     if (auto* row = findRow(kIdAiModel)) {
         const bool canFetch = !s.aiBaseUrl.empty() && s.aiApiKeyConfigured;
         setHint(*row, !s.aiModelStatus.empty() ? s.aiModelStatus
@@ -84,18 +94,20 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
                       : canFetch ? std::wstring(L"未选择，点击从接口获取可用模型")
                                  : std::wstring(L"请先配置接口地址和 API Key"));
         row->controlText = s.aiModelsLoading ? L"获取中…" : L"选择…";
-        row->enabled = canFetch && !s.aiModelsLoading;
+        row->enabled = on && canFetch && !s.aiModelsLoading;
     }
-    if (auto* row = findRow(kIdAiApiKey))
+    if (auto* row = findRow(kIdAiApiKey)) {
         row->controlText = s.aiApiKeyConfigured ? L"已配置" : L"编辑…";
+        row->enabled = on;
+    }
     if (auto* row = findRow(kIdAiTrackMatchEnabled)) {
         row->checked = s.aiTrackMatchEnabled;
-        row->enabled = s.aiTrackMatchEnabled || aiServiceConfigured(s);
+        row->enabled = on && (s.aiTrackMatchEnabled || aiServiceConfigured(s));
     }
     if (auto* row = findRow(kIdAiTrackMatchFirstPlayers)) {
         row->minHeight = playerListHeight(s.aiTrackMatchFirstPlayers.size());
         row->height = row->minHeight;
-        row->enabled = s.aiTrackMatchEnabled;
+        row->enabled = on && s.aiTrackMatchEnabled;
     }
     if (auto* row = findRow(kIdAiTestConnection)) {
         const bool configured = aiServiceConfigured(s);
@@ -103,7 +115,7 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
                       : configured ? std::wstring(L"发送一条简短请求，确认接口地址、模型和 API Key 可用。")
                                    : std::wstring(L"请先配置接口地址、模型和 API Key。"));
         row->controlText = s.aiConnectionTesting ? L"测试中…" : L"测试";
-        row->enabled = configured && !s.aiConnectionTesting;
+        row->enabled = on && configured && !s.aiConnectionTesting;
     }
 }
 
@@ -111,16 +123,19 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
                      const SettingsActions& actions, int option) {
     Row* row = &value;
     switch (id) {
+    case kIdAiServiceEnabled:
+        row->checked = !row->checked;
+        state.aiServiceEnabled = row->checked;
+        updateAiRows(rows, state);
+        if (actions.onAiServiceEnabled)
+            actions.onAiServiceEnabled(row->checked);
+        break;
     case kIdAiSecondaryEnabled:
         row->checked = !row->checked;
         state.aiSecondaryEnabled = row->checked;
         updateAiRows(rows, state);
         if (actions.onAiSecondaryEnabled)
             actions.onAiSecondaryEnabled(row->checked);
-        break;
-    case kIdAiTargetLanguage:
-        if (actions.onPickAiTargetLanguage)
-            actions.onPickAiTargetLanguage();
         break;
     case kIdAiTranslationStyle:
         if (actions.onPickAiTranslationStyle)

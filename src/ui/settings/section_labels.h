@@ -205,9 +205,10 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdSecondaryType:
         return settings_icon::Kind::Language;
     case kIdAiSecondaryEnabled:
-    case kIdAiTargetLanguage:
     case kIdAiTranslationStyle:
         return settings_icon::Kind::Language;
+    case kIdAiServiceEnabled:
+        return settings_icon::Kind::Ai;
     case kIdAiAlwaysTranslate:
         return settings_icon::Kind::Trigger;
     case kIdAiTrackMatchEnabled:

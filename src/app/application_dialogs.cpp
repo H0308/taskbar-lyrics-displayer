@@ -813,7 +813,7 @@ void App::showManualSearch(HINSTANCE inst) {
         // 手动搜索的歌词默认使用接口辅助歌词，不受「始终使用 AI 翻译」影响；选用的 AI 版本记为本首歌的选择。
         playback_.applyManualLyrics(
             std::move(result), snap, std::move(ai.translation), std::move(ai.romanization),
-            SecondaryVersion{true, ai.translationLanguage, ai.translationStyle});
+            SecondaryVersion{true, ai.translationStyle});
         syncAiSecondary();
     });
     manualSearchDialog->show();

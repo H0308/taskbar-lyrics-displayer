@@ -1012,15 +1012,16 @@ void App::applyAiSecondaryEnabled(bool on) {
     refreshSettingsDialog(true);
 }
 
-void App::applyAiTargetLanguage(int language) {
-    const auto value =
-        static_cast<AiTargetLanguage>(std::clamp(language, 0, kAiTargetLanguageCount - 1));
-    if (value == settings_.aiTargetLanguage_)
-        return;
-    settings_.aiTargetLanguage_ = value;
-    logSettingInt(L"ai-target-language", static_cast<int>(value));
+void App::applyAiServiceEnabled(bool on) {
+    settings_.aiServiceEnabled_ = on;
+    logSettingBool(L"ai-service", on);
     saveSettings();
+    // 关闭时撤下 AI 辅助歌词并作废在途识别；开启时按保留的各项开关恢复。
     syncAiSecondary();
+    if (on)
+        playback_.startAiTrackMatch();
+    else
+        playback_.discardAiTrackMatch();
     refreshSettingsDialog(true);
 }
 
@@ -1058,7 +1059,7 @@ void App::applyAiTrackMatchEnabled(bool on) {
 
 std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                             bool identifyFirst) {
-    if (!settings_.aiTrackMatchEnabled_ || !aiServiceConfigured() ||
+    if (!settings_.aiTrackMatchEnabled_ || !aiServiceActive() ||
         (identifyFirst && !aiTrackMatchIdentifiesFirst(snap)))
         return std::nullopt;
     AiTrackMatchOptions options;
@@ -1079,23 +1080,6 @@ std::wstring App::aiSecondaryCacheDir() const {
 std::wstring App::aiTrackMatchCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_track_match";
-}
-
-void App::showAiTargetLanguageMenu() {
-    if (!settingsDialog || !settingsDialog->isOpen())
-        return;
-    std::vector<fluent::FluentMenuItem> items;
-    for (int i = 0; i < kAiTargetLanguageCount; ++i) {
-        fluent::FluentMenuItem item;
-        item.id = i + 1;
-        item.text = aiTargetLanguageLabel(static_cast<AiTargetLanguage>(i));
-        item.checked = static_cast<int>(settings_.aiTargetLanguage_) == i;
-        items.push_back(std::move(item));
-    }
-    POINT pt{};
-    GetCursorPos(&pt);
-    fluent::FluentMenu::show(settingsDialog->hwnd(), pt, std::move(items),
-                             [this](int cmd) { applyAiTargetLanguage(cmd - 1); });
 }
 
 std::vector<fluent::FluentMenuItem> App::aiTranslationStyleMenuItems(int idBase) const {
@@ -1123,18 +1107,21 @@ bool App::aiServiceConfigured() const {
     return !settings_.aiBaseUrl_.empty() && !settings_.aiModel_.empty() && aiApiKeyConfigured_;
 }
 
+bool App::aiServiceActive() const {
+    return settings_.aiServiceEnabled_ && aiServiceConfigured();
+}
+
 ManualSearchAiSettings App::manualSearchAiSettings() const {
     ManualSearchAiSettings value;
-    value.serviceConfigured = aiServiceConfigured();
+    value.serviceConfigured = aiServiceActive();
     value.secondaryEnabled = settings_.aiSecondaryEnabled_ && value.serviceConfigured;
-    value.trackMatchEnabled = settings_.aiTrackMatchEnabled_;
-    value.language = settings_.aiTargetLanguage_;
+    value.trackMatchEnabled = settings_.aiServiceEnabled_ && settings_.aiTrackMatchEnabled_;
     value.style = settings_.aiTranslationStyle_;
     return value;
 }
 
 std::optional<ManualSearchAiService> App::manualSearchAiService() {
-    if (!aiServiceConfigured())
+    if (!aiServiceActive())
         return std::nullopt;
     ManualSearchAiService value;
     value.service = {settings_.aiBaseUrl_, settings_.aiModel_, {}};
@@ -1149,26 +1136,17 @@ std::optional<ManualSearchAiService> App::manualSearchAiService() {
 }
 
 bool App::aiSecondaryAvailable() const {
-    return settings_.aiSecondaryEnabled_ && aiServiceConfigured();
+    return settings_.aiSecondaryEnabled_ && aiServiceActive();
 }
 
 SecondaryVersion App::aiSecondaryVersion(AiSecondaryKind kind, AiTranslationStyle style) const {
     if (kind == AiSecondaryKind::Romanization)
         return {.ai = true};
-    return {true, settings_.aiTargetLanguage_, style};
+    return {true, style};
 }
 
 bool App::aiSecondaryOffered(AiSecondaryKind kind) const {
-    if (!aiSecondaryAvailable())
-        return false;
-    if (kind == AiSecondaryKind::Romanization)
-        return playback_.aiSecondaryApplicable(kind, aiSecondaryVersion(kind));
-    for (int i = 0; i < kAiTranslationStyleCount; ++i) {
-        if (playback_.aiSecondaryApplicable(
-                kind, aiSecondaryVersion(kind, static_cast<AiTranslationStyle>(i))))
-            return true;
-    }
-    return false;
+    return aiSecondaryAvailable() && playback_.aiSecondaryApplicable(kind);
 }
 
 bool App::alwaysAiTranslationApplies() const {
@@ -1177,7 +1155,7 @@ bool App::alwaysAiTranslationApplies() const {
 }
 
 SecondaryVersion App::effectiveSecondaryVersion(AiSecondaryKind kind) const {
-    if (!settings_.aiSecondaryEnabled_)
+    if (!settings_.aiServiceEnabled_ || !settings_.aiSecondaryEnabled_)
         return {};
     if (const auto& choice = playback_.secondaryChoice(kind))
         return *choice;
@@ -1191,7 +1169,7 @@ void App::syncAiSecondary(bool userInitiated) {
     std::optional<AiServiceConfig> service;
     for (const auto kind : {AiSecondaryKind::Translation, AiSecondaryKind::Romanization}) {
         const SecondaryVersion target = effectiveSecondaryVersion(kind);
-        if (!target.ai || !playback_.aiSecondaryApplicable(kind, target)) {
+        if (!target.ai || !playback_.aiSecondaryApplicable(kind)) {
             playback_.showSourceSecondary(kind);
             continue;
         }
@@ -1203,7 +1181,7 @@ void App::syncAiSecondary(bool userInitiated) {
         const bool displayed = settings_.secondaryLyricEnabled_ &&
                                settings_.preferRomanization_ ==
                                    (kind == AiSecondaryKind::Romanization);
-        if (!displayed || !aiServiceConfigured())
+        if (!displayed || !aiServiceActive())
             continue;
         if (!service) {
             service = AiServiceConfig{settings_.aiBaseUrl_, settings_.aiModel_, {}};
@@ -1244,7 +1222,7 @@ void App::chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& v
 }
 
 std::wstring App::aiSecondaryStatusText() const {
-    if (!settings_.aiSecondaryEnabled_)
+    if (!settings_.aiServiceEnabled_ || !settings_.aiSecondaryEnabled_)
         return {};
     const auto& translation = playback_.aiSecondaryTask(AiSecondaryKind::Translation);
     const auto& romanization = playback_.aiSecondaryTask(AiSecondaryKind::Romanization);
@@ -1312,7 +1290,8 @@ void App::resetAiServiceStatus() {
 }
 
 void App::fetchAiModels() {
-    if (aiModelsLoading_ || settings_.aiBaseUrl_.empty() || !aiApiKeyConfigured_)
+    if (!settings_.aiServiceEnabled_ || aiModelsLoading_ || settings_.aiBaseUrl_.empty() ||
+        !aiApiKeyConfigured_)
         return;
     AiServiceConfig service{settings_.aiBaseUrl_, {}, {}};
     if (!ai_secondary::loadApiKey(service.apiKey)) {
@@ -1431,7 +1410,7 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
 }
 
 void App::testAiConnection() {
-    if (aiConnectionTesting_ || !aiServiceConfigured())
+    if (aiConnectionTesting_ || !aiServiceActive())
         return;
     AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
     if (!ai_secondary::loadApiKey(service.apiKey)) {
@@ -2064,8 +2043,8 @@ SettingsState App::currentSettingsState() const {
             ? SecondaryLyricAvailability::Unavailable
             : SecondaryLyricAvailability::Available;
     st.secondaryAiStatus = aiSecondaryStatusText();
+    st.aiServiceEnabled = settings_.aiServiceEnabled_;
     st.aiSecondaryEnabled = settings_.aiSecondaryEnabled_;
-    st.aiTargetLanguage = static_cast<int>(settings_.aiTargetLanguage_);
     st.aiTranslationStyle = static_cast<int>(settings_.aiTranslationStyle_);
     st.aiAlwaysTranslate = settings_.aiAlwaysTranslate_;
     st.aiTrackMatchEnabled = settings_.aiTrackMatchEnabled_;
@@ -2238,8 +2217,8 @@ SettingsActions App::buildSettingsActions() {
     act.onIdleQuoteAlignment = [this](int a) { applyIdleQuoteAlignment(a); };
     act.onSecondaryEnabled = [this](bool on) { applySecondaryEnabled(on); };
     act.onPreferRomanization = [this](bool on) { applyPreferRomanization(on); };
+    act.onAiServiceEnabled = [this](bool on) { applyAiServiceEnabled(on); };
     act.onAiSecondaryEnabled = [this](bool on) { applyAiSecondaryEnabled(on); };
-    act.onPickAiTargetLanguage = [this] { showAiTargetLanguageMenu(); };
     act.onPickAiTranslationStyle = [this] { showAiTranslationStyleMenu(); };
     act.onAiAlwaysTranslate = [this](bool on) { applyAiAlwaysTranslate(on); };
     act.onAiTrackMatchEnabled = [this](bool on) { applyAiTrackMatchEnabled(on); };

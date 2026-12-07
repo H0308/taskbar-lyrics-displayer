@@ -279,7 +279,7 @@ void PlaybackController::applyManualLyrics(LyricResult result, const SmtcSnapsho
         overlayAiSecondary(kind, *texts);
         SecondaryVersion version{.ai = true};
         if (kind == AiSecondaryKind::Translation)
-            version = {true, aiTranslationVersion.language, aiTranslationVersion.style};
+            version.style = aiTranslationVersion.style;
         (kind == AiSecondaryKind::Translation ? state_.shownTranslation_
                                               : state_.shownRomanization_) = version;
         setSecondaryChoice(kind, version);
@@ -844,17 +844,15 @@ void PlaybackController::setSecondaryChoice(AiSecondaryKind kind,
                                           : state_.romanizationChoice_) = version;
 }
 
-bool PlaybackController::aiSecondaryApplicable(AiSecondaryKind kind,
-                                               const SecondaryVersion& version) const {
+bool PlaybackController::aiSecondaryApplicable(AiSecondaryKind kind) const {
     return !state_.lyricLoading_ && !state_.currentKey.empty() &&
-           !state_.currentLyrics_.empty() &&
-           ai_secondary::eligible(state_.currentLyrics_, kind, version.language, version.style);
+           !state_.currentLyrics_.empty() && ai_secondary::eligible(state_.currentLyrics_, kind);
 }
 
 bool PlaybackController::requestAiSecondary(AiSecondaryKind kind, const AiServiceConfig& service,
                                             const SecondaryVersion& version,
                                             const std::wstring& cacheDir, bool retryFailed) {
-    if (!version.ai || !aiSecondaryApplicable(kind, version) || shownSecondary(kind) == version)
+    if (!version.ai || !aiSecondaryApplicable(kind) || shownSecondary(kind) == version)
         return false;
     AiSecondaryTaskState& task = aiSecondaryTaskMutable(kind);
     if (task.version == version && (task.pending || (task.failed && !retryFailed)))
@@ -868,7 +866,6 @@ bool PlaybackController::requestAiSecondary(AiSecondaryKind kind, const AiServic
     AiSecondaryRequest request;
     request.service = service;
     request.kind = kind;
-    request.language = version.language;
     request.style = version.style;
     request.title = state_.currentTitle;
     request.artist = state_.currentArtist;

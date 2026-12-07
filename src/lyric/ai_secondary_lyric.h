@@ -12,7 +12,6 @@
 struct AiSecondaryRequest {
     AiServiceConfig service;
     AiSecondaryKind kind = AiSecondaryKind::Translation;
-    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
     std::wstring title;
     std::wstring artist;
@@ -51,9 +50,8 @@ struct AiModelListResult {
 namespace ai_secondary {
 
 // 按歌词正文（不含歌名、歌手、署名等信息行）的主要语言判断是否值得请求：
-// 外文占比不高、以中文为主的歌词不翻译成中文，罗马音只针对以日语或韩语为主的歌词。
-bool eligible(const std::vector<LyricLine>& lines, AiSecondaryKind kind,
-              AiTargetLanguage language, AiTranslationStyle style);
+// 翻译（固定输出简体中文）只针对以外文为主的歌词，罗马音只针对以日语或韩语为主的歌词。
+bool eligible(const std::vector<LyricLine>& lines, AiSecondaryKind kind);
 uint64_t contentHash(const std::vector<LyricLine>& lines);
 uint64_t contentHash(const std::vector<std::wstring>& lines);
 // 解析 GET /models 的返回体（OpenAI 格式 data[].id）。

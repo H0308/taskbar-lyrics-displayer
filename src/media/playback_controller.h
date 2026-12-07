@@ -61,11 +61,9 @@ struct AiTrackMatchOptions {
     std::wstring cacheDir;
 };
 
-// 辅助歌词的一个版本：接口内容，或指定目标语言与翻译版本的 AI 结果。
-// 罗马音的 AI 版本不区分语言和版本，统一使用默认值以便比较。
+// 辅助歌词的一个版本：接口内容，或指定翻译版本的 AI 结果。罗马音的 AI 版本不区分版本，统一使用默认值。
 struct SecondaryVersion {
     bool ai = false;
-    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
     bool operator==(const SecondaryVersion&) const = default;
 };
@@ -182,8 +180,8 @@ public:
     const SecondaryVersion& shownSecondary(AiSecondaryKind kind) const;
     const std::optional<SecondaryVersion>& secondaryChoice(AiSecondaryKind kind) const;
     void setSecondaryChoice(AiSecondaryKind kind, std::optional<SecondaryVersion> version);
-    // 歌词已加载且正文含外文时，可为该类辅助歌词请求 version 对应的 AI 结果。
-    bool aiSecondaryApplicable(AiSecondaryKind kind, const SecondaryVersion& version) const;
+    // 歌词已加载且正文以外文为主（罗马音为日语或韩语）时，可为该类辅助歌词请求 AI 结果。
+    bool aiSecondaryApplicable(AiSecondaryKind kind) const;
     // 请求 version 的 AI 结果（读缓存或联网），替换在途的其他版本请求；结果整首覆盖接口内容。
     // 已显示该版本、该版本正在请求或已失败（retryFailed 为 false）时不发起。返回是否已发起请求。
     bool requestAiSecondary(AiSecondaryKind kind, const AiServiceConfig& service,

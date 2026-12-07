@@ -617,13 +617,11 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         secondaryLyricEnabled_ = oldTranslation || oldRomanization;
         preferRomanization_ = oldRomanization && !oldTranslation;
     }
+    // 旧版本没有总开关，缺省为开启，保持已配置用户的 AI 功能不变。
+    aiServiceEnabled_ = j.value("aiServiceEnabled", true);
     aiSecondaryEnabled_ = j.value("aiSecondaryEnabled", false);
     aiAlwaysTranslate_ = j.value("aiAlwaysTranslate", false);
     aiTrackMatchEnabled_ = j.value("aiTrackMatchEnabled", false);
-    const std::string aiTargetLanguage = j.value("aiTargetLanguage", std::string("zh-Hans"));
-    aiTargetLanguage_ = aiTargetLanguage == "zh-Hant" ? AiTargetLanguage::TraditionalChinese
-                        : aiTargetLanguage == "en"    ? AiTargetLanguage::English
-                                                      : AiTargetLanguage::SimplifiedChinese;
     {
         const std::string style = j.value("aiTranslationStyle", std::string("standard"));
         aiTranslationStyle_ = AiTranslationStyle::Standard;
@@ -953,12 +951,10 @@ nlohmann::json AppSettings::toJson() const {
     j["lyricFollowAlbum"] = lyricFollowAlbum_;
     j["secondaryLyricEnabled"] = secondaryLyricEnabled_;
     j["secondaryLyricType"] = preferRomanization_ ? "romanization" : "translation";
+    j["aiServiceEnabled"] = aiServiceEnabled_;
     j["aiSecondaryEnabled"] = aiSecondaryEnabled_;
     j["aiAlwaysTranslate"] = aiAlwaysTranslate_;
     j["aiTrackMatchEnabled"] = aiTrackMatchEnabled_;
-    j["aiTargetLanguage"] = aiTargetLanguage_ == AiTargetLanguage::TraditionalChinese ? "zh-Hant"
-                            : aiTargetLanguage_ == AiTargetLanguage::English          ? "en"
-                                                                                      : "zh-Hans";
     j["aiTranslationStyle"] = aiTranslationStyleCode(aiTranslationStyle_);
     j["aiBaseUrl"] = utf8Of(aiBaseUrl_);
     j["aiModel"] = utf8Of(aiModel_);

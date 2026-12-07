@@ -4,10 +4,7 @@
 
 enum class AiSecondaryKind { Translation, Romanization };
 
-enum class AiTargetLanguage { SimplifiedChinese, TraditionalChinese, English };
-inline constexpr int kAiTargetLanguageCount = 3;
-
-// 翻译版本：标准与诗意按目标语言输出；方言版本输出该方言，字形跟随目标语言（繁体中文用繁体，其余用简体）。
+// 翻译版本：AI 翻译固定输出简体中文，标准与诗意为普通话译文，方言版本输出对应方言。
 enum class AiTranslationStyle {
     Standard,
     Poetic,
@@ -26,17 +23,6 @@ inline constexpr int kAiTranslationStyleCount = 12;
 
 inline bool isDialectTranslationStyle(AiTranslationStyle style) {
     return style != AiTranslationStyle::Standard && style != AiTranslationStyle::Poetic;
-}
-
-inline const wchar_t* aiTargetLanguageLabel(AiTargetLanguage language) {
-    switch (language) {
-    case AiTargetLanguage::TraditionalChinese:
-        return L"繁体中文";
-    case AiTargetLanguage::English:
-        return L"English";
-    default:
-        return L"简体中文";
-    }
 }
 
 inline const wchar_t* aiTranslationStyleLabel(AiTranslationStyle style) {

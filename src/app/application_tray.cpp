@@ -83,7 +83,7 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
                 item.text = text;
                 item.checked = selected == version;
                 // 勾选项保持可用以统一选中样式；再次选择生成中的版本不会重复请求。
-                item.enabled = offered && playback_.aiSecondaryApplicable(kind, version);
+                item.enabled = offered;
                 if (pendingVersion)
                     item.rightText = L"生成中…";
                 entry.submenu.push_back(std::move(item));

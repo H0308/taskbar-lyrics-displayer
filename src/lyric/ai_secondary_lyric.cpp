@@ -127,33 +127,8 @@ uint64_t fnv1a(uint64_t hash, const std::wstring& text) {
 }
 
 constexpr uint64_t kFnvOffset = 14695981039346656037ull;
-
-const char* languageCode(AiTargetLanguage language) {
-    switch (language) {
-    case AiTargetLanguage::TraditionalChinese:
-        return "zh-Hant";
-    case AiTargetLanguage::English:
-        return "en";
-    default:
-        return "zh-Hans";
-    }
-}
-
-const char* languageName(AiTargetLanguage language) {
-    switch (language) {
-    case AiTargetLanguage::TraditionalChinese:
-        return "繁體中文";
-    case AiTargetLanguage::English:
-        return "English";
-    default:
-        return "简体中文";
-    }
-}
-
-// 方言版本输出该方言的汉字书面表达；英文目标下方言按简体书写。
-bool outputsChinese(AiTargetLanguage language, AiTranslationStyle style) {
-    return language != AiTargetLanguage::English || isDialectTranslationStyle(style);
-}
+// AI 翻译固定输出简体中文；缓存文件名沿用原「zh-Hans」目标语言标识，保持已有缓存可用。
+constexpr char kTranslationLanguageCode[] = "zh-Hans";
 
 std::string dialectInstruction(AiTranslationStyle style) {
     switch (style) {
@@ -199,7 +174,7 @@ std::wstring cachePath(const AiSecondaryRequest& request, uint64_t hash) {
     swprintf_s(hex, L"%016llx", static_cast<unsigned long long>(hash));
     std::wstring name = hex;
     if (request.kind == AiSecondaryKind::Translation)
-        name += L"-translation-" + lyric_detail::toWide(languageCode(request.language)) + L"-" +
+        name += L"-translation-" + lyric_detail::toWide(kTranslationLanguageCode) + L"-" +
                 lyric_detail::toWide(aiTranslationStyleCode(request.style));
     else
         name += L"-romanization";
@@ -238,7 +213,7 @@ void saveCache(const std::wstring& path, const AiSecondaryRequest& request,
         value["version"] = kCacheVersion;
         value["kind"] = request.kind == AiSecondaryKind::Translation ? "translation" : "romanization";
         if (request.kind == AiSecondaryKind::Translation) {
-            value["language"] = languageCode(request.language);
+            value["language"] = kTranslationLanguageCode;
             value["style"] = aiTranslationStyleCode(request.style);
         }
         value["model"] = lyric_detail::toUtf8(request.service.model);
@@ -262,21 +237,17 @@ std::string systemPrompt(const AiSecondaryRequest& request) {
         const std::string rules =
             "每行独立对应，不合并、不拆分、不添加解释。作词、作曲、编曲、制作人等署名信息行，";
         if (isDialectTranslationStyle(request.style)) {
-            const std::string script = request.language == AiTargetLanguage::TraditionalChinese
-                                           ? "繁体字"
-                                           : "简体字";
             return "你是熟悉中国各地方言的歌词译者。把用户提供的每行歌词翻译成" +
-                   dialectInstruction(request.style) + "，使用" + script +
-                   "书写，译文贴合歌词语境和情绪，意思与原文一致。" + rules +
+                   dialectInstruction(request.style) +
+                   "，使用简体字书写，译文贴合歌词语境和情绪，意思与原文一致。" + rules +
                    "以及原本就是中文的行，text 返回空字符串。" + format;
         }
-        const std::string language = languageName(request.language);
         const std::string style =
             request.style == AiTranslationStyle::Poetic
                 ? "富有诗意的译文：讲究意境、凝练和节奏感，可适度押韵，但不得偏离原意或增删内容"
                 : "自然、准确的标准译文，贴合歌词语境";
-        return "你是专业的歌词翻译。把用户提供的每行歌词翻译成" + language + "，给出" + style +
-               "。" + rules + "以及原本就是" + language + "的行，text 返回空字符串。" + format;
+        return "你是专业的歌词翻译。把用户提供的每行歌词翻译成简体中文，给出" + style + "。" +
+               rules + "以及原本就是中文的行，text 返回空字符串。" + format;
     }
     return "你为歌词逐行标注罗马音：日语使用平文式罗马字（Hepburn），韩语使用国语罗马字表记法"
            "（Revised Romanization），音节或单词之间用空格分隔，只转写读音，不翻译含义，"
@@ -334,22 +305,11 @@ struct DoneFlag {
 
 namespace ai_secondary {
 
-bool eligible(const std::vector<LyricLine>& lines, AiSecondaryKind kind,
-              AiTargetLanguage language, AiTranslationStyle style) {
+bool eligible(const std::vector<LyricLine>& lines, AiSecondaryKind kind) {
     const LyricScript script = detectScript(lines);
     if (kind == AiSecondaryKind::Romanization)
         return script == LyricScript::Japanese || script == LyricScript::Korean;
-    const bool chineseOutput = outputsChinese(language, style);
-    switch (script) {
-    case LyricScript::None:
-        return false;
-    case LyricScript::Chinese:
-        return !chineseOutput;
-    case LyricScript::Latin:
-        return chineseOutput;
-    default:
-        return true;
-    }
+    return script != LyricScript::None && script != LyricScript::Chinese;
 }
 
 uint64_t contentHash(const std::vector<LyricLine>& lines) {
