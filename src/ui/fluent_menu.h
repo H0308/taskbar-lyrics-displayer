@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -34,8 +35,13 @@ public:
     using Callback = std::function<void(int)>;
 
     // 在屏幕坐标 pt 处弹出菜单；选中有效项时回调其 id，取消不回调。
-    // 菜单为非阻塞式，由主消息循环驱动。
-    static void show(HWND owner, POINT screenPt, std::vector<FluentMenuItem> items, Callback cb);
+    // 菜单为非阻塞式，由主消息循环驱动。返回本次菜单的序号，供 refresh 识别；创建失败返回 0。
+    static uint64_t show(HWND owner, POINT screenPt, std::vector<FluentMenuItem> items, Callback cb);
+
+    // 菜单 serial 仍打开时，用结构相同的新菜单项原地更新文字、勾选和可用状态（含已展开的子菜单）。
+    // 结构不同（行数、分隔线或子菜单有无变化）的层级保持不变。
+    static void refresh(uint64_t serial, const std::vector<FluentMenuItem>& items);
+    static bool isOpen(uint64_t serial);
 
     // 关闭当前打开的菜单（如果有）
     static void dismiss();

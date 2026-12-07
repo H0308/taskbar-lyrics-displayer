@@ -618,7 +618,6 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         preferRomanization_ = oldRomanization && !oldTranslation;
     }
     aiSecondaryEnabled_ = j.value("aiSecondaryEnabled", false);
-    aiSecondaryAutoRequest_ = j.value("aiSecondaryAutoRequest", false);
     aiAlwaysTranslate_ = j.value("aiAlwaysTranslate", false);
     aiTrackMatchEnabled_ = j.value("aiTrackMatchEnabled", false);
     const std::string aiTargetLanguage = j.value("aiTargetLanguage", std::string("zh-Hans"));
@@ -955,7 +954,6 @@ nlohmann::json AppSettings::toJson() const {
     j["secondaryLyricEnabled"] = secondaryLyricEnabled_;
     j["secondaryLyricType"] = preferRomanization_ ? "romanization" : "translation";
     j["aiSecondaryEnabled"] = aiSecondaryEnabled_;
-    j["aiSecondaryAutoRequest"] = aiSecondaryAutoRequest_;
     j["aiAlwaysTranslate"] = aiAlwaysTranslate_;
     j["aiTrackMatchEnabled"] = aiTrackMatchEnabled_;
     j["aiTargetLanguage"] = aiTargetLanguage_ == AiTargetLanguage::TraditionalChinese ? "zh-Hant"

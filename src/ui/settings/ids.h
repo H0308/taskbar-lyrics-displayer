@@ -75,7 +75,6 @@ inline constexpr int kIdCustomLocalLyricsScope = 527;
 inline constexpr int kIdCustomLocalLyricsPlayers = 528;
 inline constexpr int kIdLyricSourceOrderPreview = 532;
 inline constexpr int kIdAiSecondaryEnabled = 533;
-inline constexpr int kIdAiSecondaryAutoRequest = 534;
 inline constexpr int kIdAiTargetLanguage = 535;
 inline constexpr int kIdAiBaseUrl = 536;
 inline constexpr int kIdAiModel = 537;

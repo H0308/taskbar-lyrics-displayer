@@ -206,7 +206,6 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdAiTargetLanguage:
     case kIdAiTranslationStyle:
         return settings_icon::Kind::Language;
-    case kIdAiSecondaryAutoRequest:
     case kIdAiAlwaysTranslate:
         return settings_icon::Kind::Trigger;
     case kIdAiTrackMatchEnabled:

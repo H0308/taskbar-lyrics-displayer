@@ -72,6 +72,7 @@ struct Impl {
     HWND hwnd = nullptr;
     bool focusPrimary = true;
     bool hasSecondary = false;
+    bool closeAsSecondary = true;
     Result result = Result::Closed;
     int initialX = 0;
     int initialY = 0;
@@ -249,6 +250,10 @@ struct Impl {
             DestroyWindow(hwnd);
     }
 
+    Result closeResult() const {
+        return hasSecondary && closeAsSecondary ? Result::Secondary : Result::Closed;
+    }
+
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE:
@@ -298,7 +303,7 @@ struct Impl {
                 finish(Result::Secondary);
             return 0;
         case WM_CLOSE:
-            finish(hasSecondary ? Result::Secondary : Result::Closed);
+            finish(closeResult());
             return 0;
         case WM_DESTROY:
             hwnd = nullptr;
@@ -312,7 +317,7 @@ struct Impl {
 
 Result showModal(HINSTANCE inst, HWND owner, const std::wstring& title,
                  const std::wstring& message, const wchar_t* primaryLabel,
-                 const wchar_t* secondaryLabel, bool focusPrimary) {
+                 const wchar_t* secondaryLabel, bool focusPrimary, bool closeAsSecondary) {
     Impl dialog;
     dialog.inst = inst ? inst : GetModuleHandleW(nullptr);
     dialog.owner = owner;
@@ -321,6 +326,7 @@ Result showModal(HINSTANCE inst, HWND owner, const std::wstring& title,
     dialog.primaryLabel = primaryLabel ? primaryLabel : L"确定";
     dialog.secondaryLabel = secondaryLabel ? secondaryLabel : L"";
     dialog.hasSecondary = !dialog.secondaryLabel.empty();
+    dialog.closeAsSecondary = closeAsSecondary;
     dialog.focusPrimary = focusPrimary;
     dialog.messageHeightDip = measureMessageHeightDip(
         dialog.message, kClientWidthDip - kPagePaddingDip * 2.0f);
@@ -347,7 +353,7 @@ Result showModal(HINSTANCE inst, HWND owner, const std::wstring& title,
     while (dialog.hwnd && (getMessageResult = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE &&
             (msg.hwnd == dialog.hwnd || IsChild(dialog.hwnd, msg.hwnd))) {
-            dialog.finish(dialog.hasSecondary ? Result::Secondary : Result::Closed);
+            dialog.finish(dialog.closeResult());
             continue;
         }
         if (!IsDialogMessageW(dialog.hwnd, &msg)) {

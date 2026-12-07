@@ -29,13 +29,10 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addHeader(L"翻译与罗马音");
     builder.addRow(
         kIdAiSecondaryEnabled, ControlKind::Toggle, L"AI 生成翻译/罗马音",
-        L"通过 OpenAI 兼容接口生成辅助歌词，并在行首显示 AI 标识；会发送歌名、歌手和歌词原文。",
+        L"歌词正文以外文为主时，可在右键菜单「辅助歌词」或手动搜索中选择 AI 生成的版本，行首显示 AI 标识；会发送歌名、歌手和歌词原文。",
         40.0f, kRowTallH);
-    builder.addRow(kIdAiSecondaryAutoRequest, ControlKind::Toggle, L"加载歌词后自动请求",
-                   L"关闭后只使用已缓存的结果，可在右键菜单「辅助歌词」中手动生成；结果按歌词内容和翻译版本缓存。",
-                   40.0f, kRowTallH);
     builder.addRow(kIdAiAlwaysTranslate, ControlKind::Toggle, L"始终使用 AI 翻译",
-                   L"开启后即使歌词来源自带翻译，也改用 AI 按所选版本翻译；罗马音仍只在来源缺失时补全。",
+                   L"自动获取的歌词默认使用所选版本的 AI 翻译，接口自带翻译时也替换；关闭时默认使用接口翻译。手动搜索的歌词和罗马音不受影响。",
                    40.0f, kRowTallH);
     builder.addButton(kIdAiTargetLanguage, L"翻译目标语言", nullptr, L"简体中文");
     builder.addButton(kIdAiTranslationStyle, L"翻译版本",
@@ -64,10 +61,6 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
     };
     if (auto* row = findRow(kIdAiSecondaryEnabled))
         row->checked = s.aiSecondaryEnabled;
-    if (auto* row = findRow(kIdAiSecondaryAutoRequest)) {
-        row->checked = s.aiSecondaryAutoRequest;
-        row->enabled = s.aiSecondaryEnabled;
-    }
     if (auto* row = findRow(kIdAiAlwaysTranslate)) {
         row->checked = s.aiAlwaysTranslate;
         row->enabled = s.aiSecondaryEnabled;
@@ -124,12 +117,6 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
         updateAiRows(rows, state);
         if (actions.onAiSecondaryEnabled)
             actions.onAiSecondaryEnabled(row->checked);
-        break;
-    case kIdAiSecondaryAutoRequest:
-        row->checked = !row->checked;
-        state.aiSecondaryAutoRequest = row->checked;
-        if (actions.onAiSecondaryAutoRequest)
-            actions.onAiSecondaryAutoRequest(row->checked);
         break;
     case kIdAiTargetLanguage:
         if (actions.onPickAiTargetLanguage)

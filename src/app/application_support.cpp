@@ -15,8 +15,6 @@ const wchar_t* trayCommandName(int command) {
         return L"secondary-translation";
     case kCmdSecondaryRomanization:
         return L"secondary-romanization";
-    case kCmdAiSecondaryTranslation:
-        return L"ai-secondary-translation";
     case kCmdAiSecondaryRomanization:
         return L"ai-secondary-romanization";
     case kCmdSongInfo:

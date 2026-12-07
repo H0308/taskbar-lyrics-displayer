@@ -144,8 +144,7 @@ struct AppSettings {
     bool secondaryLyricEnabled_ = true;
     bool preferRomanization_ = false;
     bool aiSecondaryEnabled_ = false;
-    bool aiSecondaryAutoRequest_ = false;
-    bool aiAlwaysTranslate_ = false;
+    bool aiAlwaysTranslate_ = false; // 自动获取的歌词默认使用 AI 翻译（设置版本）
     bool aiTrackMatchEnabled_ = false; // 常规匹配失败后由 AI 识别歌名再检索
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers_; // 每首歌先由 AI 识别歌名的播放器
     AiTargetLanguage aiTargetLanguage_ = AiTargetLanguage::SimplifiedChinese;

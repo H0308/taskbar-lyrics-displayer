@@ -3,6 +3,104 @@
 #include "settings/display_rules.h"
 #include "ui/taskbar/placement.h"
 namespace lyrics_app {
+
+// 辅助歌词菜单：翻译、罗马音各自分为「接口提供」与「AI 生成」两组，勾选项为正在生成或当前显示的版本；
+// 选择任一版本即显示该类辅助歌词。接口未提供且正文没有外文时不显示该类入口。
+std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
+    const auto& state = playback_.state();
+    auto anyText = [](const std::vector<std::wstring>& texts) {
+        return std::any_of(texts.begin(), texts.end(),
+                           [](const std::wstring& text) { return !text.empty(); });
+    };
+    auto groupHeader = [](const wchar_t* text) {
+        fluent::FluentMenuItem item;
+        item.text = text;
+        item.enabled = false;
+        return item;
+    };
+    auto separator = [] {
+        fluent::FluentMenuItem item;
+        item.separator = true;
+        return item;
+    };
+
+    fluent::FluentMenuItem secondary;
+    secondary.text = L"辅助歌词";
+    secondary.icon = settings_icon::Kind::Lyrics;
+
+    auto addKind = [&](AiSecondaryKind kind) {
+        const bool translation = kind == AiSecondaryKind::Translation;
+        const bool sourceAvailable =
+            anyText(translation ? state.sourceTranslations_ : state.sourceRomanizations_);
+        const SecondaryVersion& shown = playback_.shownSecondary(kind);
+        const bool offered = aiSecondaryOffered(kind);
+        if (!sourceAvailable && !offered && !shown.ai)
+            return;
+        const auto& task = playback_.aiSecondaryTask(kind);
+        const SecondaryVersion& selected = task.pending ? task.version : shown;
+
+        fluent::FluentMenuItem entry;
+        entry.text = translation ? L"翻译" : L"罗马音";
+        entry.icon = settings_icon::Kind::Language;
+        entry.checked = settings_.secondaryLyricEnabled_ &&
+                        settings_.preferRomanization_ == !translation;
+        entry.rightText = task.pending ? L"生成中…"
+            : shown.ai      ? (translation ? aiTranslationStyleLabel(shown.style) : L"AI 生成")
+            : sourceAvailable ? (translation ? L"原翻译" : L"原罗马音")
+                              : L"";
+
+        entry.submenu.push_back(groupHeader(L"接口提供"));
+        fluent::FluentMenuItem source;
+        source.id = translation ? kCmdSecondaryTranslation : kCmdSecondaryRomanization;
+        source.text = translation ? L"原翻译" : L"原罗马音";
+        source.enabled = sourceAvailable;
+        source.checked = sourceAvailable && !selected.ai;
+        if (!sourceAvailable)
+            source.rightText = L"未提供";
+        entry.submenu.push_back(std::move(source));
+
+        if (offered || shown.ai) {
+            entry.submenu.push_back(separator());
+            entry.submenu.push_back(groupHeader(L"AI 生成"));
+            auto addAiItem = [&](int id, const wchar_t* text, const SecondaryVersion& version) {
+                const bool pendingVersion = task.pending && task.version == version;
+                fluent::FluentMenuItem item;
+                item.id = id;
+                item.text = text;
+                item.checked = selected == version;
+                // 勾选项保持可用以统一选中样式；再次选择生成中的版本不会重复请求。
+                item.enabled = offered && playback_.aiSecondaryApplicable(kind, version);
+                if (pendingVersion)
+                    item.rightText = L"生成中…";
+                entry.submenu.push_back(std::move(item));
+            };
+            if (translation) {
+                for (int i = 0; i < kAiTranslationStyleCount; ++i) {
+                    const auto style = static_cast<AiTranslationStyle>(i);
+                    addAiItem(kCmdAiTranslationStyleBase + i, aiTranslationStyleLabel(style),
+                              aiSecondaryVersion(kind, style));
+                }
+            } else {
+                addAiItem(static_cast<int>(kCmdAiSecondaryRomanization), L"AI 罗马音",
+                          aiSecondaryVersion(kind));
+            }
+        }
+        secondary.submenu.push_back(std::move(entry));
+    };
+    addKind(AiSecondaryKind::Translation);
+    addKind(AiSecondaryKind::Romanization);
+
+    if (secondary.submenu.empty())
+        return std::nullopt;
+    secondary.submenu.push_back(separator());
+    fluent::FluentMenuItem secondaryOff;
+    secondaryOff.id = kCmdSecondaryOff;
+    secondaryOff.text = L"关闭显示辅助歌词";
+    secondaryOff.icon = settings_icon::Kind::Disconnect;
+    secondaryOff.checked = !settings_.secondaryLyricEnabled_;
+    secondary.submenu.push_back(std::move(secondaryOff));
+    return secondary;
+}
 bool App::createTrayWindow(HINSTANCE inst) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -304,69 +402,8 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                                                           : L"切换到本地版歌词",
                 settings_icon::Kind::LocalLyrics);
     }
-    const bool aiTranslationItem = aiSecondaryMenuAvailable(AiSecondaryKind::Translation);
-    const bool aiRomanizationItem = aiSecondaryMenuAvailable(AiSecondaryKind::Romanization);
-    if (playback_.state().currentHasTranslation_ || playback_.state().currentHasRomanization_ ||
-        aiTranslationItem || aiRomanizationItem) {
-        fluent::FluentMenuItem secondary;
-        secondary.text = L"辅助歌词";
-        secondary.icon = settings_icon::Kind::Lyrics;
-        fluent::FluentMenuItem translation;
-        translation.id = kCmdSecondaryTranslation;
-        translation.text = L"翻译";
-        translation.icon = settings_icon::Kind::Language;
-        translation.checked = settings_.secondaryLyricEnabled_ && !settings_.preferRomanization_;
-        secondary.submenu.push_back(std::move(translation));
-
-        fluent::FluentMenuItem romanization;
-        romanization.id = kCmdSecondaryRomanization;
-        romanization.text = L"罗马音";
-        romanization.icon = settings_icon::Kind::Language;
-        romanization.checked = settings_.secondaryLyricEnabled_ && settings_.preferRomanization_;
-        secondary.submenu.push_back(std::move(romanization));
-
-        fluent::FluentMenuItem secondaryOff;
-        secondaryOff.id = kCmdSecondaryOff;
-        secondaryOff.text = L"关闭显示辅助歌词";
-        secondaryOff.icon = settings_icon::Kind::Disconnect;
-        secondaryOff.checked = !settings_.secondaryLyricEnabled_;
-        secondary.submenu.push_back(std::move(secondaryOff));
-        auto addAiItem = [&](AiSecondaryKind kind, UINT id, const wchar_t* text,
-                             const wchar_t* pendingText) {
-            fluent::FluentMenuItem item;
-            item.id = static_cast<int>(id);
-            const bool pending = playback_.aiSecondaryTask(kind).pending;
-            item.text = pending ? pendingText : text;
-            item.icon = settings_icon::Kind::Language;
-            item.enabled = !pending;
-            secondary.submenu.push_back(std::move(item));
-        };
-        if (aiTranslationItem || aiRomanizationItem) {
-            fluent::FluentMenuItem separator;
-            separator.separator = true;
-            secondary.submenu.push_back(std::move(separator));
-        }
-        if (aiTranslationItem)
-            addAiItem(AiSecondaryKind::Translation, kCmdAiSecondaryTranslation, L"AI 生成翻译",
-                      L"正在生成 AI 翻译…");
-        if (aiRomanizationItem)
-            addAiItem(AiSecondaryKind::Romanization, kCmdAiSecondaryRomanization,
-                      L"AI 生成罗马音", L"正在生成 AI 罗马音…");
-        if (settings_.aiSecondaryEnabled_) {
-            if (!aiTranslationItem && !aiRomanizationItem) {
-                fluent::FluentMenuItem separator;
-                separator.separator = true;
-                secondary.submenu.push_back(std::move(separator));
-            }
-            fluent::FluentMenuItem style;
-            style.text = L"翻译版本";
-            style.icon = settings_icon::Kind::Language;
-            style.rightText = aiTranslationStyleLabel(settings_.aiTranslationStyle_);
-            style.submenu = aiTranslationStyleMenuItems(kCmdAiTranslationStyleBase);
-            secondary.submenu.push_back(std::move(style));
-        }
-        items.push_back(std::move(secondary));
-    }
+    if (std::optional<fluent::FluentMenuItem> secondary = secondaryLyricMenuItem())
+        items.push_back(std::move(*secondary));
     addSeparator();
     if (fullTrayMenu)
         addItem(kCmdRuntimeLog, L"运行日志", settings_icon::Kind::Log);
@@ -401,9 +438,11 @@ void App::showTrayMenu() {
 void App::showTrayMenu(POINT screenPt, bool includePlaybackSources) {
     if (activeMenuMonitorId_.empty() && taskbarHost)
         activeMenuMonitorId_ = taskbarHost->monitorDeviceName();
-    fluent::FluentMenu::show(trayHwnd, screenPt,
-                             buildMenuItems(true, nullptr, includePlaybackSources),
-                             [this](int cmd) { onMenuCommand(cmd, L"tray"); });
+    mainMenuRebuild_ = [this, includePlaybackSources] {
+        return buildMenuItems(true, nullptr, includePlaybackSources);
+    };
+    mainMenuSerial_ = fluent::FluentMenu::show(trayHwnd, screenPt, mainMenuRebuild_(),
+                                               [this](int cmd) { onMenuCommand(cmd, L"tray"); });
 }
 
 void App::showTaskbarMenu(POINT screenPt, const TaskbarHost* menuHost) {
@@ -413,9 +452,21 @@ void App::showTaskbarMenu(POINT screenPt, const TaskbarHost* menuHost) {
     const bool vertical = configuredMode == TaskbarViewMode::Immersive &&
                           (menuHost ? menuHost->isVerticalTaskbar() : taskbarVertical_);
     const auto effectiveMode = display_rules::effectiveTaskbarViewMode(configuredMode, vertical);
-    auto items = buildMenuItems(false, menuHost, effectiveMode == TaskbarViewMode::Embedded);
-    fluent::FluentMenu::show(trayHwnd, screenPt, std::move(items),
-                             [this](int cmd) { onMenuCommand(cmd, L"taskbar-menu"); });
+    const bool embedded = effectiveMode == TaskbarViewMode::Embedded;
+    // 刷新时按显示器重新查找宿主，不保存可能随后销毁的宿主指针。
+    const std::wstring hostMonitor = menuHost ? menuHost->monitorDeviceName() : std::wstring{};
+    mainMenuRebuild_ = [this, hostMonitor, embedded] {
+        const TaskbarHost* host = hostMonitor.empty() ? nullptr : findHostForMonitor(hostMonitor);
+        return buildMenuItems(false, host, embedded);
+    };
+    mainMenuSerial_ = fluent::FluentMenu::show(
+        trayHwnd, screenPt, mainMenuRebuild_(),
+        [this](int cmd) { onMenuCommand(cmd, L"taskbar-menu"); });
+}
+
+void App::refreshMainMenu() {
+    if (mainMenuRebuild_ && fluent::FluentMenu::isOpen(mainMenuSerial_))
+        fluent::FluentMenu::refresh(mainMenuSerial_, mainMenuRebuild_());
 }
 
 std::vector<fluent::FluentMenuItem> App::buildDockQuickAppItems() {
@@ -513,7 +564,10 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
     }
     if (cmd >= kCmdAiTranslationStyleBase &&
         cmd < kCmdAiTranslationStyleBase + kAiTranslationStyleCount) {
-        applyAiTranslationStyle(cmd - kCmdAiTranslationStyleBase);
+        chooseSecondaryVersion(
+            AiSecondaryKind::Translation,
+            aiSecondaryVersion(AiSecondaryKind::Translation,
+                               static_cast<AiTranslationStyle>(cmd - kCmdAiTranslationStyleBase)));
         return;
     }
     switch (cmd) {
@@ -580,7 +634,7 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         showRuntimeLog();
         break;
     case kCmdSecondaryTranslation:
-        applySecondaryChoice(false);
+        chooseSecondaryVersion(AiSecondaryKind::Translation, {});
         break;
     case kCmdSecondaryOff:
         applySecondaryEnabled(false);
@@ -607,17 +661,12 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         applyCoverEffect(cmd == kCmdAlbumCoverEffectVinyl);
         break;
     case kCmdSecondaryRomanization:
-        applySecondaryChoice(true);
+        chooseSecondaryVersion(AiSecondaryKind::Romanization, {});
         break;
-    case kCmdAiSecondaryTranslation:
-    case kCmdAiSecondaryRomanization: {
-        const bool romanization = cmd == kCmdAiSecondaryRomanization;
-        requestAiSecondary(romanization ? AiSecondaryKind::Romanization
-                                        : AiSecondaryKind::Translation,
-                           true);
-        applySecondaryChoice(romanization);
+    case kCmdAiSecondaryRomanization:
+        chooseSecondaryVersion(AiSecondaryKind::Romanization,
+                               aiSecondaryVersion(AiSecondaryKind::Romanization));
         break;
-    }
     case kCmdSettings:
         showSettings();
         break;

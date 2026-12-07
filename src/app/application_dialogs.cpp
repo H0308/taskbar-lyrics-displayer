@@ -785,6 +785,12 @@ void App::showManualSearch(HINSTANCE inst) {
         manualTarget.player == SmtcPlayerType::NetEase ? manualTarget.neteaseSongId : L"";
     manualSearchTrackKey = playback_.state().currentKey;
     manualSearchDialog = std::make_unique<ManualSearchDialog>();
+    manualSearchDialog->setAiServices({
+        .secondaryProvider = &playback_.aiSecondaryProvider(),
+        .trackMatchProvider = &playback_.aiTrackMatchProvider(),
+        .settings = [this] { return manualSearchAiSettings(); },
+        .loadService = [this] { return manualSearchAiService(); },
+    });
     if (!manualSearchDialog->create(
             inst, trayHwnd, &playback_.lyricProvider(), playback_.state().currentTitle,
             playback_.state().currentArtist, playback_.state().currentDurationMs,
@@ -793,7 +799,8 @@ void App::showManualSearch(HINSTANCE inst) {
         manualSearchDialog.reset();
         return;
     }
-    manualSearchDialog->setApplyCallback([this](LyricResult result) {
+    manualSearchDialog->setApplyCallback([this](LyricResult result,
+                                                ManualSearchDialog::AiSecondaryLines ai) {
         SmtcSnapshot snap = monitor.snapshot();
         if (manualSearchTrackKey.empty() || !snap.sessionAlive || snap.title.empty() ||
             playback_.state().currentKey != manualSearchTrackKey ||
@@ -803,8 +810,11 @@ void App::showManualSearch(HINSTANCE inst) {
         playback_.lyricProvider().setManualOverride(
             snap.title, snap.artist, snap.timelineStale ? 0 : snap.durationMs,
             result.lines, result.info, snap.player, snap.album);
-        playback_.applyManualLyrics(std::move(result), snap);
-        autoRequestAiSecondary();
+        // 手动搜索的歌词默认使用接口辅助歌词，不受「始终使用 AI 翻译」影响；选用的 AI 版本记为本首歌的选择。
+        playback_.applyManualLyrics(
+            std::move(result), snap, std::move(ai.translation), std::move(ai.romanization),
+            SecondaryVersion{true, ai.translationLanguage, ai.translationStyle});
+        syncAiSecondary();
     });
     manualSearchDialog->show();
 }

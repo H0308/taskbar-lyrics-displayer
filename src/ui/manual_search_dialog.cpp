@@ -5,8 +5,10 @@
 #include "ui/app_icon.h"
 #include "ui/dialog_notify.h"
 #include "ui/fluent_dialog_surface.h"
+#include "ui/fluent_menu.h"
 #include "ui/fluent_theme.h"
 #include "ui/manual_search_preview.h"
+#include "ui/message_dialog.h"
 #include "ui/text_edit_buffer.h"
 #include "logging/runtime_logger.h"
 
@@ -32,6 +34,14 @@ constexpr int kIdPreviewRomanization = 108;
 constexpr int kIdPreviewTranslation = 109;
 constexpr int kIdAdvanceButton = 110;
 constexpr int kIdDelayButton = 111;
+constexpr int kIdAiFillButton = 112;
+
+constexpr int kAiMenuRomanization = 1;
+constexpr int kAiMenuRestoreTranslation = 2;
+constexpr int kAiMenuRestoreRomanization = 3;
+constexpr int kAiMenuHideTranslation = 4;
+constexpr int kAiMenuHideRomanization = 5;
+constexpr int kAiMenuTranslationStyleBase = 100; // + AiTranslationStyle 下标
 
 constexpr DWORD kDialogStyle = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
 constexpr DWORD kDialogExStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
@@ -55,6 +65,24 @@ constexpr fluent::TextEditOptions kSearchFieldEditOptions{
 
 constexpr UINT kMsgCandidatesReady = WM_APP + 10;
 constexpr UINT kMsgPreviewLyricReady = WM_APP + 11;
+constexpr UINT kMsgAiSecondaryReady = WM_APP + 12;
+constexpr UINT kMsgAiTrackMatchReady = WM_APP + 13;
+constexpr UINT kMsgAiMenuCommand = WM_APP + 14;
+
+struct AiSecondaryPayload {
+    UINT_PTR previewGeneration = 0;
+    uint64_t aiGeneration = 0;
+    uint64_t contentHash = 0;
+    AiSecondaryKind kind = AiSecondaryKind::Translation;
+    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
+    AiTranslationStyle style = AiTranslationStyle::Standard;
+    AiSecondaryResult result;
+};
+
+struct AiTrackMatchPayload {
+    uint64_t aiGeneration = 0;
+    AiTrackMatchResult result;
+};
 
 void releaseResultPayload(const MSG& msg) {
     if (msg.message == kMsgCandidatesReady) {
@@ -62,6 +90,10 @@ void releaseResultPayload(const MSG& msg) {
     } else if (msg.message == kMsgPreviewLyricReady) {
         delete reinterpret_cast<std::tuple<int, bool, std::vector<LyricLine>, SongInfo>*>(
             msg.lParam);
+    } else if (msg.message == kMsgAiSecondaryReady) {
+        delete reinterpret_cast<AiSecondaryPayload*>(msg.lParam);
+    } else if (msg.message == kMsgAiTrackMatchReady) {
+        delete reinterpret_cast<AiTrackMatchPayload*>(msg.lParam);
     }
 }
 
@@ -69,8 +101,12 @@ void discardPendingResults(HWND hwnd) {
     if (!hwnd)
         return;
     MSG msg{};
-    while (PeekMessageW(&msg, hwnd, kMsgCandidatesReady, kMsgPreviewLyricReady, PM_REMOVE))
+    while (PeekMessageW(&msg, hwnd, kMsgCandidatesReady, kMsgAiTrackMatchReady, PM_REMOVE))
         releaseResultPayload(msg);
+}
+
+bool hasVisibleText(const std::wstring& text) {
+    return text.find_first_not_of(L" \t\r\n\x3000") != std::wstring::npos;
 }
 
 struct ScrollBarGeometry {
@@ -142,6 +178,22 @@ struct ManualSearchDialog::Impl {
     ManualSearchPreview preview;
     int64_t playbackPositionMs = 0;
 
+    ManualSearchAiServices ai;
+    ManualSearchAiSettings aiSettings; // layout 时读取的快照，绘制与命中测试共用
+    // 该类辅助歌词可由 AI 生成（服务可用且至少一个版本适用）；layout 时计算。
+    bool aiTranslationOnToggle = false;
+    bool aiRomanizationOnToggle = false;
+    uint64_t aiGeneration = 0;
+    uint64_t aiTranslationRequest = 0; // 在途请求代次，0 表示空闲
+    uint64_t aiRomanizationRequest = 0;
+    AiTranslationStyle aiTranslationRequestStyle = AiTranslationStyle::Standard;
+    AiTranslationStyle aiTranslationStyle = AiTranslationStyle::Standard; // 预览中 AI 翻译的版本
+    AiTargetLanguage aiTranslationLanguage = AiTargetLanguage::SimplifiedChinese;
+    uint64_t aiFillRequest = 0;
+    uint64_t secondaryMenuSerial = 0; // 「译」「音」菜单序号，用于异步结果返回后刷新
+    AiSecondaryKind secondaryMenuKind = AiSecondaryKind::Translation;
+    std::wstring aiMessage; // 最近一次 AI 操作的结果或失败原因
+
     float candidateScroll = 0.0f;
     int candidateWheelAccum = 0;
     bool candidateScrollDragging = false;
@@ -149,6 +201,7 @@ struct ManualSearchDialog::Impl {
 
     D2D1_RECT_F titleEditRect{};
     D2D1_RECT_F artistEditRect{};
+    D2D1_RECT_F aiFillRect{};
     D2D1_RECT_F searchRect{};
     D2D1_RECT_F workspaceRect{};
     D2D1_RECT_F candidateListRect{};
@@ -157,6 +210,7 @@ struct ManualSearchDialog::Impl {
     D2D1_RECT_F previewTranslationRect{};
     D2D1_RECT_F advanceRect{};
     D2D1_RECT_F delayRect{};
+    D2D1_RECT_F aiStatusRect{};
     D2D1_RECT_F applyRect{};
     D2D1_RECT_F cancelRect{};
 
@@ -252,6 +306,394 @@ struct ManualSearchDialog::Impl {
         surface.invalidate();
     }
 
+    // 预览当前显示的是当前目标语言下该版本的 AI 翻译。
+    bool previewHasAiTranslation(AiTranslationStyle style) const {
+        return preview.hasAiSecondary(AiSecondaryKind::Translation) &&
+               aiTranslationStyle == style && aiTranslationLanguage == aiSettings.language;
+    }
+
+    bool aiSecondaryAvailable() const {
+        return ai.secondaryProvider && aiSettings.secondaryEnabled && !preview.lines().empty();
+    }
+
+    // 服务可用且至少有一个版本适用时，菜单提供「AI 生成」分组。
+    bool aiAvailableOnToggle(AiSecondaryKind kind) const {
+        if (!aiSecondaryAvailable())
+            return false;
+        const auto& lines = preview.lines();
+        if (kind == AiSecondaryKind::Romanization)
+            return ai_secondary::eligible(lines, kind, aiSettings.language, aiSettings.style);
+        for (int i = 0; i < kAiTranslationStyleCount; ++i) {
+            if (ai_secondary::eligible(lines, kind, aiSettings.language,
+                                       static_cast<AiTranslationStyle>(i)))
+                return true;
+        }
+        return false;
+    }
+
+    bool translationToggleVisible() const {
+        return preview.hasTranslation() || aiTranslationOnToggle;
+    }
+
+    bool romanizationToggleVisible() const {
+        return preview.hasRomanization() || aiRomanizationOnToggle;
+    }
+
+    // 「不显示」：隐藏该类辅助歌词并取消在途的 AI 生成。
+    void hideSecondary(AiSecondaryKind kind) {
+        aiSecondaryRequest(kind) = 0;
+        if (kind == AiSecondaryKind::Translation) {
+            if (preview.showTranslation())
+                preview.toggleTranslation();
+        } else if (preview.showRomanization()) {
+            preview.toggleRomanization();
+        }
+        runtime_log::writef(L"[action][manual-search] preview-%ls=off",
+                            kind == AiSecondaryKind::Translation ? L"translation"
+                                                                 : L"romanization");
+        surface.invalidate();
+    }
+
+    bool aiFillVisible() const {
+        return ai.trackMatchProvider != nullptr;
+    }
+
+    // 「AI 填充」始终显示；服务未就绪时点击只提示到设置中处理。
+    bool reportAiUnavailable() {
+        if (aiSettings.trackMatchEnabled)
+            return false;
+        aiMessage = L"请先在设置中配置 AI 服务（接口地址、API Key 和模型）";
+        surface.invalidate();
+        return true;
+    }
+
+    uint64_t& aiSecondaryRequest(AiSecondaryKind kind) {
+        return kind == AiSecondaryKind::Translation ? aiTranslationRequest
+                                                    : aiRomanizationRequest;
+    }
+
+    // 候选或搜索目标变化后，在途的 AI 补全结果不再对应当前预览。
+    void cancelAiSecondary() {
+        aiTranslationRequest = 0;
+        aiRomanizationRequest = 0;
+    }
+
+    std::wstring aiStatusText() const {
+        if (aiFillRequest != 0)
+            return L"正在识别歌名和歌手…";
+        if (aiTranslationRequest != 0)
+            return std::wstring(L"正在生成 AI 翻译（") +
+                   aiTranslationStyleLabel(aiTranslationRequestStyle) + L"）…";
+        if (aiRomanizationRequest != 0)
+            return L"正在生成 AI 罗马音…";
+        return aiMessage;
+    }
+
+    std::optional<ManualSearchAiService> loadAiService() {
+        std::optional<ManualSearchAiService> service =
+            ai.loadService ? ai.loadService() : std::nullopt;
+        if (!service) {
+            aiMessage = L"AI 服务未配置完成，请在设置中检查";
+            layout();
+            surface.invalidate();
+        }
+        return service;
+    }
+
+    // 「译」「音」菜单：与辅助歌词菜单一致，分「接口提供」和「AI 生成」两组，勾选表示预览当前使用的内容。
+    // 勾选项保持可用以统一选中样式，再次选择当前项不会重复请求。
+    std::vector<fluent::FluentMenuItem> secondaryMenuItems(AiSecondaryKind kind) const {
+        const bool translation = kind == AiSecondaryKind::Translation;
+        const auto& lines = preview.lines();
+        std::vector<fluent::FluentMenuItem> items;
+        auto groupHeader = [](const wchar_t* text) {
+            fluent::FluentMenuItem item;
+            item.text = text;
+            item.enabled = false;
+            return item;
+        };
+        auto separator = [] {
+            fluent::FluentMenuItem item;
+            item.separator = true;
+            return item;
+        };
+        const bool shown = translation ? preview.showTranslation() : preview.showRomanization();
+        const bool pending =
+            (translation ? aiTranslationRequest : aiRomanizationRequest) != 0;
+        const bool generated = preview.hasAiSecondary(kind);
+
+        fluent::FluentMenuItem hide;
+        hide.id = translation ? kAiMenuHideTranslation : kAiMenuHideRomanization;
+        hide.text = translation ? L"不显示翻译" : L"不显示罗马音";
+        hide.checked = !shown && !pending;
+        items.push_back(std::move(hide));
+        items.push_back(separator());
+
+        const bool sourceAvailable = preview.hasSourceSecondary(kind);
+        items.push_back(groupHeader(L"接口提供"));
+        fluent::FluentMenuItem source;
+        source.id = translation ? kAiMenuRestoreTranslation : kAiMenuRestoreRomanization;
+        source.text = translation ? L"原翻译" : L"原罗马音";
+        source.enabled = sourceAvailable;
+        source.checked = sourceAvailable && shown && !generated && !pending;
+        if (!sourceAvailable)
+            source.rightText = L"未提供";
+        items.push_back(std::move(source));
+
+        if (translation ? aiTranslationOnToggle : aiRomanizationOnToggle) {
+            items.push_back(separator());
+            items.push_back(groupHeader(L"AI 生成"));
+            if (translation) {
+                for (int i = 0; i < kAiTranslationStyleCount; ++i) {
+                    const auto style = static_cast<AiTranslationStyle>(i);
+                    const bool pendingStyle = pending && aiTranslationRequestStyle == style;
+                    fluent::FluentMenuItem option;
+                    option.id = kAiMenuTranslationStyleBase + i;
+                    option.text = aiTranslationStyleLabel(style);
+                    option.checked = pending ? pendingStyle
+                                             : shown && previewHasAiTranslation(style);
+                    option.enabled = ai_secondary::eligible(lines, AiSecondaryKind::Translation,
+                                                            aiSettings.language, style);
+                    if (pendingStyle)
+                        option.rightText = L"生成中…";
+                    items.push_back(std::move(option));
+                }
+            } else {
+                fluent::FluentMenuItem option;
+                option.id = kAiMenuRomanization;
+                option.text = L"AI 罗马音";
+                option.checked = pending || (shown && generated);
+                if (pending)
+                    option.rightText = L"生成中…";
+                items.push_back(std::move(option));
+            }
+        }
+        return items;
+    }
+
+    void showSecondaryMenu(AiSecondaryKind kind) {
+        layout();
+        surface.invalidate();
+        const bool translation = kind == AiSecondaryKind::Translation;
+        if (translation ? !translationToggleVisible() : !romanizationToggleVisible())
+            return;
+        const D2D1_RECT_F& anchor = translation ? previewTranslationRect : previewRomanizationRect;
+        const float scale = surface.dipScale();
+        POINT point{static_cast<LONG>(std::lround(anchor.left * scale)),
+                    static_cast<LONG>(std::lround(anchor.bottom * scale))};
+        ClientToScreen(hwnd, &point);
+        HWND owner = hwnd;
+        secondaryMenuKind = kind;
+        secondaryMenuSerial = fluent::FluentMenu::show(
+            owner, point, secondaryMenuItems(kind), [owner](int command) {
+                if (IsWindow(owner))
+                    PostMessageW(owner, kMsgAiMenuCommand, static_cast<WPARAM>(command), 0);
+            });
+    }
+
+    // AI 结果异步返回后，原地刷新仍打开的「译」「音」菜单。
+    void refreshSecondaryMenu() {
+        if (fluent::FluentMenu::isOpen(secondaryMenuSerial))
+            fluent::FluentMenu::refresh(secondaryMenuSerial, secondaryMenuItems(secondaryMenuKind));
+    }
+
+    void requestAiSecondary(AiSecondaryKind kind,
+                            AiTranslationStyle style = AiTranslationStyle::Standard) {
+        layout();
+        surface.invalidate();
+        const auto& lines = preview.lines();
+        const bool translation = kind == AiSecondaryKind::Translation;
+        const bool generated = translation ? previewHasAiTranslation(style)
+                                           : preview.hasAiSecondary(kind);
+        const bool samePending = aiSecondaryRequest(kind) != 0 &&
+                                 (!translation || aiTranslationRequestStyle == style);
+        if (!aiSecondaryAvailable() || generated || samePending ||
+            selectedIdx < 0 || selectedIdx >= static_cast<int>(candidates.size()) ||
+            !ai_secondary::eligible(lines, kind, aiSettings.language, style))
+            return;
+        const std::optional<ManualSearchAiService> service = loadAiService();
+        if (!service)
+            return;
+
+        const auto& candidate = candidates[selectedIdx];
+        AiSecondaryRequest request;
+        request.service = service->service;
+        request.kind = kind;
+        request.language = aiSettings.language;
+        request.style = style;
+        request.title = candidate.name;
+        request.artist = candidate.singer;
+        request.cacheDir = service->secondaryCacheDir;
+        request.lines.reserve(lines.size());
+        for (const auto& line : lines)
+            request.lines.push_back(line.text);
+
+        const uint64_t generation = ++aiGeneration;
+        aiSecondaryRequest(kind) = generation;
+        if (translation)
+            aiTranslationRequestStyle = style;
+        aiMessage.clear();
+        runtime_log::writef(L"[action][manual-search] ai-secondary request kind=%ls style=%S "
+                            L"lines=%zu name=\"%ls\"",
+                            translation ? L"translation" : L"romanization",
+                            aiTranslationStyleCode(style), request.lines.size(),
+                            candidate.name.c_str());
+        ai.secondaryProvider->requestAsync(
+            std::move(request),
+            [hwndCopy = hwnd, previewGen = previewGeneration, generation,
+             hash = ai_secondary::contentHash(lines), kind, language = request.language,
+             style](AiSecondaryResult result) {
+                if (!IsWindow(hwndCopy))
+                    return;
+                auto* payload = new AiSecondaryPayload{previewGen, generation, hash,    kind,
+                                                       language,   style,      std::move(result)};
+                if (!PostMessageW(hwndCopy, kMsgAiSecondaryReady, 0,
+                                  reinterpret_cast<LPARAM>(payload)))
+                    delete payload;
+            });
+        surface.invalidate();
+    }
+
+    void restoreAiSecondary(AiSecondaryKind kind) {
+        aiSecondaryRequest(kind) = 0; // 在途的其他版本结果不再覆盖用户的恢复选择
+        if (preview.hasAiSecondary(kind))
+            preview.restoreSourceSecondary(kind);
+        showSecondary(kind);
+        aiMessage.clear();
+        runtime_log::writef(L"[action][manual-search] ai-secondary restore kind=%ls",
+                            kind == AiSecondaryKind::Translation ? L"translation"
+                                                                 : L"romanization");
+        layout();
+        surface.invalidate();
+    }
+
+    // 菜单中选择某个来源时同时显示该类辅助歌词。
+    void showSecondary(AiSecondaryKind kind) {
+        if (kind == AiSecondaryKind::Translation) {
+            if (preview.hasTranslation() && !preview.showTranslation())
+                preview.toggleTranslation();
+        } else if (preview.hasRomanization() && !preview.showRomanization()) {
+            preview.toggleRomanization();
+        }
+        surface.invalidate();
+    }
+
+    void selectAiSecondary(AiSecondaryKind kind, AiTranslationStyle style) {
+        const bool generated = kind == AiSecondaryKind::Translation
+                                   ? previewHasAiTranslation(style)
+                                   : preview.hasAiSecondary(kind);
+        if (generated) {
+            aiSecondaryRequest(kind) = 0; // 改回已生成的版本时，作废在途的其他版本请求
+            showSecondary(kind);
+        } else {
+            requestAiSecondary(kind, style);
+        }
+    }
+
+    void handleAiSecondaryReady(AiSecondaryPayload& payload) {
+        uint64_t& request = aiSecondaryRequest(payload.kind);
+        if (payload.previewGeneration != previewGeneration || request == 0 ||
+            request != payload.aiGeneration)
+            return;
+        request = 0;
+        if (payload.contentHash != ai_secondary::contentHash(preview.lines())) {
+            surface.invalidate();
+            refreshSecondaryMenu();
+            return;
+        }
+        size_t filled = 0;
+        if (payload.result.ok) {
+            for (const auto& text : payload.result.lines)
+                filled += text.empty() ? 0 : 1;
+        }
+        const bool translation = payload.kind == AiSecondaryKind::Translation;
+        if (filled == 0) {
+            const std::wstring reason = payload.result.ok || payload.result.error.empty()
+                                            ? std::wstring(L"AI 没有返回可用内容")
+                                            : payload.result.error;
+            aiMessage = L"AI 补全失败：" + reason;
+            runtime_log::writef(L"[action][manual-search] ai-secondary failed kind=%ls "
+                                L"error=\"%ls\"",
+                                translation ? L"translation" : L"romanization", reason.c_str());
+            surface.invalidate();
+            refreshSecondaryMenu();
+            return;
+        }
+        preview.applyAiSecondary(payload.kind, std::move(payload.result.lines));
+        if (translation) {
+            aiTranslationStyle = payload.style;
+            aiTranslationLanguage = payload.language;
+        }
+        aiMessage.clear();
+        runtime_log::writef(L"[action][manual-search] ai-secondary applied kind=%ls lines=%zu "
+                            L"source=%ls",
+                            translation ? L"translation" : L"romanization", filled,
+                            payload.result.fromCache ? L"cache" : L"service");
+        layout();
+        surface.invalidate();
+        refreshSecondaryMenu();
+    }
+
+    void requestAiFill() {
+        layout();
+        surface.invalidate();
+        if (!isEnabled(kIdAiFillButton) || reportAiUnavailable())
+            return;
+        const std::optional<ManualSearchAiService> service = loadAiService();
+        if (!service)
+            return;
+
+        AiTrackMatchRequest request;
+        request.service = service->service;
+        request.title = titleEdit.buffer.text;
+        request.artist = artistEdit.buffer.text;
+        request.album = targetAlbum;
+        request.sourceApp = targetSourceAppId;
+        request.durationMs = targetDurationMs;
+        request.cacheDir = service->trackMatchCacheDir;
+
+        const uint64_t generation = ++aiGeneration;
+        aiFillRequest = generation;
+        aiMessage.clear();
+        runtime_log::writef(L"[action][manual-search] ai-fill request title=\"%ls\" "
+                            L"artist=\"%ls\"",
+                            request.title.c_str(), request.artist.c_str());
+        ai.trackMatchProvider->requestAsync(
+            std::move(request), [hwndCopy = hwnd, generation](AiTrackMatchResult result) {
+                if (!IsWindow(hwndCopy))
+                    return;
+                auto* payload = new AiTrackMatchPayload{generation, std::move(result)};
+                if (!PostMessageW(hwndCopy, kMsgAiTrackMatchReady, 0,
+                                  reinterpret_cast<LPARAM>(payload)))
+                    delete payload;
+            });
+        surface.invalidate();
+    }
+
+    void handleAiTrackMatchReady(const AiTrackMatchPayload& payload) {
+        if (aiFillRequest == 0 || payload.aiGeneration != aiFillRequest)
+            return;
+        aiFillRequest = 0;
+        const auto& result = payload.result;
+        if (!result.ok) {
+            aiMessage = L"AI 识别失败：" +
+                        (result.error.empty() ? std::wstring(L"未知错误") : result.error);
+        } else if (!result.found) {
+            aiMessage = L"AI 未识别出其他歌名";
+        } else {
+            titleEdit.buffer.reset(result.title, false);
+            titleEdit.scrollX = 0.0f;
+            artistEdit.buffer.reset(result.artist, false);
+            artistEdit.scrollX = 0.0f;
+            aiMessage = L"已填入 AI 识别的歌名和歌手";
+        }
+        runtime_log::writef(L"[action][manual-search] ai-fill result ok=%d found=%d "
+                            L"title=\"%ls\" artist=\"%ls\"",
+                            result.ok ? 1 : 0, result.found ? 1 : 0, result.title.c_str(),
+                            result.artist.c_str());
+        surface.invalidate();
+    }
+
     void createControls() {
         titleEdit.cue = L"歌名";
         titleEdit.buffer.reset(targetTitle, false);
@@ -270,6 +712,9 @@ struct ManualSearchDialog::Impl {
     }
 
     void layout() {
+        aiSettings = ai.settings ? ai.settings() : ManualSearchAiSettings{};
+        aiTranslationOnToggle = aiAvailableOnToggle(AiSecondaryKind::Translation);
+        aiRomanizationOnToggle = aiAvailableOnToggle(AiSecondaryKind::Romanization);
         RECT rc{};
         GetClientRect(hwnd, &rc);
         const float scale = surface.dipScale();
@@ -283,12 +728,19 @@ struct ManualSearchDialog::Impl {
 
         const float inputY = pad + 22.0f;
         const float searchW = 104.0f;
-        const float fieldsW = std::max(80.0f, w - 2.0f * pad - 2.0f * gap - searchW);
+        const float aiFillW = aiFillVisible() ? 96.0f : 0.0f;
+        const float aiFillSpace = aiFillW > 0.0f ? aiFillW + gap : 0.0f;
+        const float fieldsW =
+            std::max(80.0f, w - 2.0f * pad - 2.0f * gap - searchW - aiFillSpace);
         const float titleW = fieldsW * 0.68f;
         titleEditRect = D2D1::RectF(pad, inputY, pad + titleW, inputY + controlH);
         artistEditRect = D2D1::RectF(pad + titleW + gap, inputY,
                                      pad + fieldsW + gap, inputY + controlH);
         searchRect = D2D1::RectF(w - pad - searchW, inputY, w - pad, inputY + controlH);
+        aiFillRect = aiFillW > 0.0f
+                         ? D2D1::RectF(searchRect.left - gap - aiFillW, inputY,
+                                       searchRect.left - gap, inputY + controlH)
+                         : D2D1_RECT_F{};
 
         const float contentTop = inputY + controlH + fluent::metrics::sectionGap;
         const float buttonH = controlH;
@@ -300,6 +752,7 @@ struct ManualSearchDialog::Impl {
         previewRect = {};
         advanceRect = {};
         delayRect = {};
+        aiStatusRect = {};
         if (!candidates.empty()) {
             const float listW = std::min(workspaceW, std::clamp(workspaceW * 0.36f, 168.0f, 360.0f));
             candidateListRect.right = pad + listW;
@@ -312,11 +765,17 @@ struct ManualSearchDialog::Impl {
             advanceRect = D2D1::RectF(toolsLeft, toolsY, toolsLeft + timingW, toolsY + controlH);
             delayRect = D2D1::RectF(advanceRect.right + gap, toolsY,
                                     advanceRect.right + gap + timingW, toolsY + controlH);
+            aiStatusRect = D2D1::RectF(delayRect.right + 2.0f * gap, toolsY,
+                                       std::max(delayRect.right + 2.0f * gap,
+                                                previewRect.right - 18.0f),
+                                       toolsY + controlH);
         } else {
             candidateScrollView.layout({}, 0.0f, surface.dpi());
             preview.hideScroll(surface.dpi());
         }
-        preview.layoutToggleButtons(previewRect, previewRomanizationRect, previewTranslationRect);
+        preview.layoutToggleButtons(previewRect, romanizationToggleVisible(),
+                                    translationToggleVisible(), previewRomanizationRect,
+                                    previewTranslationRect);
 
         const float cancelW = 88.0f;
         const float applyW = 120.0f;
@@ -324,9 +783,9 @@ struct ManualSearchDialog::Impl {
         applyRect = D2D1::RectF(w - pad - cancelW - gap - applyW, buttonY,
                                 w - pad - cancelW - gap, buttonY + buttonH);
         fluent::offsetDialogRects(content.offsetX, {
-            &titleEditRect, &artistEditRect, &searchRect, &workspaceRect,
+            &titleEditRect, &artistEditRect, &aiFillRect, &searchRect, &workspaceRect,
             &candidateListRect, &previewRect, &previewRomanizationRect, &previewTranslationRect,
-            &advanceRect, &delayRect, &applyRect, &cancelRect});
+            &advanceRect, &delayRect, &aiStatusRect, &applyRect, &cancelRect});
         candidateScroll = std::clamp(candidateScroll, 0.0f, candidateMaxScroll());
     }
 
@@ -516,12 +975,15 @@ struct ManualSearchDialog::Impl {
     bool isEnabled(int id) const {
         if (id == kIdSearchButton)
             return !searching;
+        if (id == kIdAiFillButton)
+            return aiFillVisible() && aiFillRequest == 0 &&
+                   hasVisibleText(titleEdit.buffer.text);
         if (id == kIdCandidateList || id == kIdPreview)
             return !candidates.empty();
         if (id == kIdPreviewRomanization)
-            return preview.hasRomanization();
+            return romanizationToggleVisible();
         if (id == kIdPreviewTranslation)
-            return preview.hasTranslation();
+            return translationToggleVisible();
         if (id == kIdApplyButton || id == kIdAdvanceButton || id == kIdDelayButton)
             return !preview.lines().empty();
         return id != 0;
@@ -667,8 +1129,12 @@ struct ManualSearchDialog::Impl {
         const auto& p = fluent::palette();
         drawTextField(painter, titleEditRect, titleEdit, kIdTitleEdit);
         drawTextField(painter, artistEditRect, artistEdit, kIdArtistEdit);
+        if (aiFillVisible())
+            drawButton(painter, aiFillRect, aiFillRequest != 0 ? L"识别中…" : L"AI 填充", false,
+                       kIdAiFillButton);
         drawButton(painter, searchRect, L"搜索", true, kIdSearchButton);
 
+        const std::wstring aiStatus = aiStatusText();
         if (!candidates.empty()) {
             painter.fillRoundRect(p.cardFill, workspaceRect, fluent::metrics::cardRadius);
             painter.strokeRoundRect(p.cardStroke, workspaceRect, 1.0f, fluent::metrics::cardRadius);
@@ -697,9 +1163,16 @@ struct ManualSearchDialog::Impl {
                 .previewId = kIdPreview,
                 .romanizationId = kIdPreviewRomanization,
                 .translationId = kIdPreviewTranslation,
+                .romanizationPending =
+                    aiRomanizationRequest != 0 && !preview.hasRomanization(),
+                .translationPending = aiTranslationRequest != 0 && !preview.hasTranslation(),
             });
             drawButton(painter, advanceRect, L"提前 0.5 秒", false, kIdAdvanceButton);
             drawButton(painter, delayRect, L"延后 0.5 秒", false, kIdDelayButton);
+            if (!aiStatus.empty())
+                painter.drawTrimmedText(
+                    aiStatus, painter.textFormat(fluent::font_sizes::caption, 400, false, true),
+                    aiStatusRect, p.textSecondary);
             drawButton(painter, applyRect, L"使用此歌词", true, kIdApplyButton);
         } else {
             const wchar_t* hint = searching ? L"正在搜索歌词候选…"
@@ -711,6 +1184,12 @@ struct ManualSearchDialog::Impl {
                              D2D1::RectF(workspaceRect.left, workspaceRect.top,
                                          workspaceRect.right, workspaceRect.top + 26.0f),
                              p.textSecondary);
+            if (!aiStatus.empty())
+                painter.drawTrimmedText(
+                    aiStatus, painter.textFormat(fluent::font_sizes::caption, 400, false, true),
+                    D2D1::RectF(workspaceRect.left, workspaceRect.top + 26.0f,
+                                workspaceRect.right, workspaceRect.top + 48.0f),
+                    p.textSecondary);
         }
         drawButton(painter, cancelRect, L"取消", false, kIdCancelButton);
     }
@@ -720,13 +1199,15 @@ struct ManualSearchDialog::Impl {
             return kIdTitleEdit;
         if (contains(artistEditRect, x, y))
             return kIdArtistEdit;
+        if (aiFillVisible() && contains(aiFillRect, x, y))
+            return kIdAiFillButton;
         if (contains(searchRect, x, y))
             return kIdSearchButton;
         if (isEnabled(kIdCandidateList) && contains(candidateListRect, x, y))
             return kIdCandidateList;
-        if (preview.hasRomanization() && contains(previewRomanizationRect, x, y))
+        if (romanizationToggleVisible() && contains(previewRomanizationRect, x, y))
             return kIdPreviewRomanization;
-        if (preview.hasTranslation() && contains(previewTranslationRect, x, y))
+        if (translationToggleVisible() && contains(previewTranslationRect, x, y))
             return kIdPreviewTranslation;
         if (contains(previewRect, x, y))
             return kIdPreview;
@@ -742,7 +1223,7 @@ struct ManualSearchDialog::Impl {
     }
 
     std::vector<int> focusOrder() const {
-        std::vector<int> order{kIdTitleEdit, kIdArtistEdit, kIdSearchButton,
+        std::vector<int> order{kIdTitleEdit, kIdArtistEdit, kIdAiFillButton, kIdSearchButton,
                                kIdCandidateList, kIdPreviewRomanization,
                                kIdPreviewTranslation, kIdAdvanceButton, kIdDelayButton,
                                kIdApplyButton, kIdCancelButton};
@@ -788,6 +1269,10 @@ struct ManualSearchDialog::Impl {
         case kIdSearchButton:
             doSearch();
             break;
+        case kIdAiFillButton:
+            runtime_log::writef(L"[action][manual-search] ai-fill-click");
+            requestAiFill();
+            break;
         case kIdAdvanceButton:
             runtime_log::writef(L"[action][manual-search] preview-offset delta=-500ms");
             shiftPreviewTimes(-500);
@@ -797,16 +1282,10 @@ struct ManualSearchDialog::Impl {
             shiftPreviewTimes(500);
             break;
         case kIdPreviewRomanization:
-            preview.toggleRomanization();
-            runtime_log::writef(L"[action][manual-search] preview-romanization=%s",
-                                preview.showRomanization() ? L"on" : L"off");
-            surface.invalidate();
+            showSecondaryMenu(AiSecondaryKind::Romanization);
             break;
         case kIdPreviewTranslation:
-            preview.toggleTranslation();
-            runtime_log::writef(L"[action][manual-search] preview-translation=%s",
-                                preview.showTranslation() ? L"on" : L"off");
-            surface.invalidate();
+            showSecondaryMenu(AiSecondaryKind::Translation);
             break;
         case kIdApplyButton:
             runtime_log::writef(L"[action][manual-search] apply-click");
@@ -827,6 +1306,9 @@ struct ManualSearchDialog::Impl {
         const UINT_PTR generation = ++searchGeneration;
         ++previewGeneration;
         searching = true;
+        aiFillRequest = 0;
+        cancelAiSecondary();
+        aiMessage.clear();
         preview.setState(ManualSearchPreviewState::Empty, hwnd);
         candidateItems.clear();
         candidates.clear();
@@ -915,6 +1397,8 @@ struct ManualSearchDialog::Impl {
     void onSelectionChanged() {
         if (selectedIdx < 0 || selectedIdx >= static_cast<int>(candidates.size()) || !provider)
             return;
+        cancelAiSecondary();
+        aiMessage.clear();
         preview.setState(ManualSearchPreviewState::Loading, hwnd);
         setPreviewLines({});
         surface.invalidate();
@@ -956,11 +1440,54 @@ struct ManualSearchDialog::Impl {
         if (selectedIdx < 0 || selectedIdx >= static_cast<int>(candidates.size()) ||
             preview.lines().empty())
             return;
+        bool useAi = false;
+        const bool hasAiTranslation = preview.hasAiSecondary(AiSecondaryKind::Translation);
+        const bool hasAiRomanization = preview.hasAiSecondary(AiSecondaryKind::Romanization);
+        if (hasAiTranslation || hasAiRomanization) {
+            const std::wstring translationLabel =
+                std::wstring(L"AI 翻译（") + aiTranslationStyleLabel(aiTranslationStyle) + L"）";
+            const std::wstring kinds = hasAiTranslation && hasAiRomanization
+                                           ? translationLabel + L"和 AI 罗马音"
+                                       : hasAiTranslation ? translationLabel
+                                                          : std::wstring(L"AI 罗马音");
+            const UINT_PTR generation = previewGeneration;
+            const HWND owner = hwnd;
+            const auto choice = message_dialog::showModal(
+                GetModuleHandleW(nullptr), owner, L"使用 AI 结果",
+                L"辅助歌词已调整为" + kinds +
+                    L"，是否随歌词一起使用？选择「仅使用歌词」时使用接口提供的翻译和罗马音，"
+                    L"之后仍可在右键菜单「辅助歌词」中选择 AI 版本。",
+                L"使用所选版本", L"仅使用歌词", true, false);
+            // 提示框期间可能切歌或更换候选，返回后重新确认预览仍是本次选择。
+            if (choice == message_dialog::Result::Closed || !hwnd || hwnd != owner ||
+                generation != previewGeneration || selectedIdx < 0 ||
+                selectedIdx >= static_cast<int>(candidates.size()) || preview.lines().empty())
+                return;
+            useAi = choice == message_dialog::Result::Primary;
+            runtime_log::writef(L"[action][manual-search] apply-ai-choice=%s",
+                                useAi ? L"use" : L"lyrics-only");
+        }
         SongInfo info = preview.songInfo();
         if (!targetNeteaseSongId.empty())
             info.neteaseSongId = targetNeteaseSongId;
+        ManualSearchDialog::AiSecondaryLines aiLines;
+        aiLines.translationLanguage = aiTranslationLanguage;
+        aiLines.translationStyle = aiTranslationStyle;
+        if (useAi) {
+            const bool aiTranslation = preview.hasAiSecondary(AiSecondaryKind::Translation);
+            const bool aiRomanization = preview.hasAiSecondary(AiSecondaryKind::Romanization);
+            for (const auto& line : preview.lines()) {
+                if (aiTranslation)
+                    aiLines.translation.push_back(line.translationAi ? line.translation
+                                                                     : std::wstring());
+                if (aiRomanization)
+                    aiLines.romanization.push_back(line.romanizationAi ? line.romanization
+                                                                       : std::wstring());
+            }
+        }
         if (onApply)
-            onApply(LyricResult{true, preview.lines(), std::move(info), false, true});
+            onApply(LyricResult{true, preview.sourceLines(), std::move(info), false, true},
+                    std::move(aiLines));
         destroy();
     }
 
@@ -1085,6 +1612,39 @@ struct ManualSearchDialog::Impl {
             }
             return 0;
         }
+        case kMsgAiSecondaryReady: {
+            auto* payload = reinterpret_cast<AiSecondaryPayload*>(lp);
+            if (payload) {
+                handleAiSecondaryReady(*payload);
+                delete payload;
+            }
+            return 0;
+        }
+        case kMsgAiTrackMatchReady: {
+            auto* payload = reinterpret_cast<AiTrackMatchPayload*>(lp);
+            if (payload) {
+                handleAiTrackMatchReady(*payload);
+                delete payload;
+            }
+            return 0;
+        }
+        case kMsgAiMenuCommand:
+            if (static_cast<int>(wp) >= kAiMenuTranslationStyleBase &&
+                static_cast<int>(wp) < kAiMenuTranslationStyleBase + kAiTranslationStyleCount)
+                selectAiSecondary(AiSecondaryKind::Translation,
+                                  static_cast<AiTranslationStyle>(
+                                      static_cast<int>(wp) - kAiMenuTranslationStyleBase));
+            else if (static_cast<int>(wp) == kAiMenuRomanization)
+                selectAiSecondary(AiSecondaryKind::Romanization, aiSettings.style);
+            else if (static_cast<int>(wp) == kAiMenuRestoreTranslation)
+                restoreAiSecondary(AiSecondaryKind::Translation);
+            else if (static_cast<int>(wp) == kAiMenuRestoreRomanization)
+                restoreAiSecondary(AiSecondaryKind::Romanization);
+            else if (static_cast<int>(wp) == kAiMenuHideTranslation)
+                hideSecondary(AiSecondaryKind::Translation);
+            else if (static_cast<int>(wp) == kAiMenuHideRomanization)
+                hideSecondary(AiSecondaryKind::Romanization);
+            return 0;
         case WM_MOUSEMOVE: {
             if (candidateScrollDragging) {
                 const float scale = surface.dipScale();
@@ -1257,6 +1817,8 @@ struct ManualSearchDialog::Impl {
                 return 0;
             break;
         case WM_SETFOCUS:
+            // 从设置窗口返回时重新读取 AI 服务状态与翻译设置。
+            layout();
             surface.invalidate();
             return 0;
         case WM_KILLFOCUS:
@@ -1384,6 +1946,10 @@ void ManualSearchDialog::setApplyCallback(ApplyCallback cb) {
     impl_->onApply = std::move(cb);
 }
 
+void ManualSearchDialog::setAiServices(ManualSearchAiServices services) {
+    impl_->ai = std::move(services);
+}
+
 void ManualSearchDialog::setPlaybackPosition(int64_t positionMs) {
     impl_->playbackPositionMs = positionMs;
     if (impl_->preview.setPosition(positionMs) && impl_->hwnd)
@@ -1412,6 +1978,9 @@ void ManualSearchDialog::setTargetSong(const std::wstring& title, const std::wst
     impl_->targetSourceAppId = sourceAppId;
     ++impl_->searchGeneration;
     ++impl_->previewGeneration;
+    impl_->aiFillRequest = 0;
+    impl_->cancelAiSecondary();
+    impl_->aiMessage.clear();
     impl_->candidateItems.clear();
     impl_->candidates.clear();
     impl_->selectedItemRow = -1;

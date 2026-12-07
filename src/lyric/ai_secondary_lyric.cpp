@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -31,29 +32,75 @@ using ai_chat::trimmed;
 constexpr wchar_t kApiKeyTarget[] = L"QQMusicLyric.AiSecondary.ApiKey";
 constexpr int kCacheVersion = 1;
 
+bool isKana(wchar_t c) {
+    return (c >= 0x3040 && c <= 0x30FF && c != 0x30FB) || (c >= 0x31F0 && c <= 0x31FF);
+}
+
+bool isHangul(wchar_t c) {
+    return (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF) ||
+           (c >= 0x3130 && c <= 0x318F);
+}
+
+bool isHan(wchar_t c) {
+    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) ||
+           (c >= 0xF900 && c <= 0xFAFF);
+}
+
+bool isLatin(wchar_t c) {
+    return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') ||
+           (c >= 0x00C0 && c <= 0x024F && c != 0x00D7 && c != 0x00F7);
+}
+
+bool isOtherScript(wchar_t c) {
+    return (c >= 0x0370 && c <= 0x052F) || (c >= 0x0590 && c <= 0x06FF) ||
+           (c >= 0x0E00 && c <= 0x0E7F);
+}
+
+// 歌名、歌手和制作署名等信息行不计入正文：开头的「歌名 - 歌手」，以及「署名项：内容」。
+bool isMetadataLine(const std::wstring& text, size_t index) {
+    if (index < 2 && text.find(L" - ") != std::wstring::npos)
+        return true;
+    const size_t colon = text.find_first_of(L":：");
+    if (colon == std::wstring::npos || colon == 0 || colon > 16)
+        return false;
+    std::wstring key = text.substr(0, colon);
+    for (auto& c : key)
+        c = static_cast<wchar_t>(std::towlower(c));
+    static constexpr const wchar_t* kKeywords[] = {
+        L"词", L"曲", L"编", L"制作", L"监制", L"演唱", L"歌手", L"原唱", L"和声", L"混音",
+        L"母带", L"录音", L"吉他", L"贝斯", L"鼓", L"键盘", L"弦", L"出品", L"发行", L"企划",
+        L"统筹", L"op", L"sp", L"lyric", L"compos", L"arrang", L"produc", L"mix", L"master",
+        L"vocal", L"record", L"guitar", L"bass", L"drum", L"keyboard", L"string", L"publish"};
+    for (const wchar_t* keyword : kKeywords) {
+        if (key.find(keyword) != std::wstring::npos)
+            return true;
+    }
+    return index < 8 && key.size() <= 8;
+}
+
 enum class LyricScript { None, Chinese, Japanese, Korean, Latin, Other };
 
+// 按正文（排除歌名、歌手和署名信息行）的文字占比判断主要语言。
 LyricScript detectScript(const std::vector<LyricLine>& lines) {
     size_t han = 0;
     size_t kana = 0;
     size_t hangul = 0;
     size_t latin = 0;
     size_t other = 0;
-    for (const auto& line : lines) {
-        for (const wchar_t c : line.text) {
-            if ((c >= 0x3040 && c <= 0x30FF && c != 0x30FB) || (c >= 0x31F0 && c <= 0x31FF))
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::wstring& text = lines[i].text;
+        if (text.empty() || isMetadataLine(text, i))
+            continue;
+        for (const wchar_t c : text) {
+            if (isKana(c))
                 ++kana;
-            else if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF) ||
-                     (c >= 0x3130 && c <= 0x318F))
+            else if (isHangul(c))
                 ++hangul;
-            else if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) ||
-                     (c >= 0xF900 && c <= 0xFAFF))
+            else if (isHan(c))
                 ++han;
-            else if ((c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') ||
-                     (c >= 0x00C0 && c <= 0x024F && c != 0x00D7 && c != 0x00F7))
+            else if (isLatin(c))
                 ++latin;
-            else if ((c >= 0x0370 && c <= 0x052F) || (c >= 0x0590 && c <= 0x06FF) ||
-                     (c >= 0x0E00 && c <= 0x0E7F))
+            else if (isOtherScript(c))
                 ++other;
         }
     }
@@ -479,8 +526,6 @@ void AiSecondaryLyricProvider::requestAsync(AiSecondaryRequest request, ResultCa
             } else if (!path.empty() && loadCache(path, request.lines.size(), result.lines)) {
                 result.ok = true;
                 result.fromCache = true;
-            } else if (request.cacheOnly) {
-                result.cacheMiss = true;
             } else {
                 fetchFromService(request, requested, impl->shutdown, result);
                 if (result.ok && !path.empty())
@@ -498,9 +543,7 @@ void AiSecondaryLyricProvider::requestAsync(AiSecondaryRequest request, ResultCa
                             request.kind == AiSecondaryKind::Translation ? L"translation"
                                                                          : L"romanization",
                             result.ok ? L"success" : L"failed",
-                            result.fromCache   ? L"cache"
-                            : result.cacheMiss ? L"cache-miss"
-                                               : L"service",
+                            result.fromCache ? L"cache" : L"service",
                             request.lines.size(),
                             static_cast<long long>(result.elapsedMs), result.httpStatus,
                             result.networkError, result.error.c_str());

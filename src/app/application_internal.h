@@ -138,7 +138,6 @@ constexpr UINT kCmdAppBarTop = 138;
 constexpr UINT kCmdAppBarBottom = 139;
 constexpr UINT kCmdRestart = 140;
 constexpr UINT kCmdGenericSmtc = 141;
-constexpr UINT kCmdAiSecondaryTranslation = 142;
 constexpr UINT kCmdAiSecondaryRomanization = 143;
 constexpr int kCmdTaskbarMonitorAll = 150;
 constexpr int kCmdTaskbarMonitorBase = 151;
@@ -238,6 +237,9 @@ private:
     std::vector<std::wstring> activeTaskbarDisplayIds_;
     std::wstring settingsEditingMonitorId_; // 设置页「展示模式」当前正在编辑的显示器设备名
     std::wstring activeMenuMonitorId_;      // 当前弹出右键菜单对应的目标显示器设备名
+    // 托盘或任务栏右键菜单的序号与重建方式，异步状态变化时原地刷新仍打开的菜单。
+    uint64_t mainMenuSerial_ = 0;
+    std::function<std::vector<fluent::FluentMenuItem>()> mainMenuRebuild_;
     std::vector<std::pair<int, std::wstring>> taskbarMonitorMenuItems_;
     std::unordered_map<const TaskbarHost*, std::vector<TaskbarAnchorOption>> taskbarAnchorOptions_;
     std::vector<TaskbarAnchorSpec> activeTaskbarAnchorMenuSpecs_;
@@ -603,9 +605,9 @@ private:
 
     void applyPreferRomanization(bool on);
 
-    void applySecondaryChoice(bool romanization);
+    // userInitiated 为 true 时重试本首歌已失败的 AI 请求。
+    void applySecondaryChoice(bool romanization, bool userInitiated = false);
     void applyAiSecondaryEnabled(bool on);
-    void applyAiSecondaryAutoRequest(bool on);
     void applyAiTargetLanguage(int language);
     void applyAiTranslationStyle(int style);
     void applyAiAlwaysTranslate(bool on);
@@ -614,16 +616,31 @@ private:
     // identifyFirst 为 true 时仅对前置识别列表中的播放器返回配置。
     std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                            bool identifyFirst);
-    void reapplyAiTranslation();
-    AiSecondaryOptions aiSecondaryOptions() const;
+    std::wstring aiSecondaryCacheDir() const;
     void showAiTargetLanguageMenu();
     void showAiTranslationStyleMenu();
     std::vector<fluent::FluentMenuItem> aiTranslationStyleMenuItems(int idBase) const;
     bool aiServiceConfigured() const;
-    bool aiSecondaryMenuAvailable(AiSecondaryKind kind) const;
+    ManualSearchAiSettings manualSearchAiSettings() const;
+    // 返回含 API Key 的服务配置；未配置或读取凭据失败时返回空。
+    std::optional<ManualSearchAiService> manualSearchAiService();
+    // AI 辅助歌词已开启且服务已配置。
+    bool aiSecondaryAvailable() const;
+    // 罗马音忽略 style；翻译使用当前目标语言。
+    SecondaryVersion aiSecondaryVersion(AiSecondaryKind kind,
+                                        AiTranslationStyle style = AiTranslationStyle::Standard) const;
+    // AI 可用且当前歌词正文含外文，菜单可提供该类的「AI 生成」版本。
+    bool aiSecondaryOffered(AiSecondaryKind kind) const;
+    // 自动获取的歌词（非手动搜索）在开启「始终使用 AI 翻译」时默认使用设置版本。
+    bool alwaysAiTranslationApplies() const;
+    // 当前歌曲该类辅助歌词应使用的版本：本首歌的选择优先，其次「始终使用 AI 翻译」，其余为接口内容。
+    SecondaryVersion effectiveSecondaryVersion(AiSecondaryKind kind) const;
+    // 让显示内容与 effectiveSecondaryVersion 一致：改回接口内容，或为正在显示的一类请求 AI 结果。
+    void syncAiSecondary(bool userInitiated = false);
+    // 菜单中选择版本：「始终」生效时 AI 翻译版本写入设置，其余记为本首歌的选择；同时显示该类。
+    void chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& version);
+    std::optional<fluent::FluentMenuItem> secondaryLyricMenuItem() const;
     std::wstring aiSecondaryStatusText() const;
-    void autoRequestAiSecondary();
-    void requestAiSecondary(AiSecondaryKind kind, bool userInitiated, bool cacheOnly = false);
     void editAiServiceField(int field);
     void fetchAiModels();
     void onAiModelListReady(std::unique_ptr<AiModelListPayload> payload);
@@ -768,6 +785,7 @@ private:
     void showTrayMenu();
     void showTrayMenu(POINT screenPt, bool includePlaybackSources = true);
     void showTaskbarMenu(POINT screenPt, const TaskbarHost* menuHost = nullptr);
+    void refreshMainMenu();
     void showDockQuickApps(POINT screenPt);
     std::vector<fluent::FluentMenuItem> buildDockQuickAppItems();
     void onDockQuickAppCommand(int command);

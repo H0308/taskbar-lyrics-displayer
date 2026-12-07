@@ -135,13 +135,14 @@ void App::dispatchThreadMessage(const MSG& msg) {
     } else if (msg.message == kMsgLyricReady) {
         playback_.onLyricReady(
             std::unique_ptr<LyricPayload>(reinterpret_cast<LyricPayload*>(msg.lParam)));
-        autoRequestAiSecondary();
+        syncAiSecondary();
     } else if (msg.message == kMsgAiTrackMatchReady) {
         playback_.onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload>(
             reinterpret_cast<AiTrackMatchPayload*>(msg.lParam)));
     } else if (msg.message == kMsgAiSecondaryReady) {
         playback_.onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload>(
             reinterpret_cast<AiSecondaryPayload*>(msg.lParam)));
+        refreshMainMenu();
     } else if (msg.message == kMsgAiConnectionTestReady) {
         onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload>(
             reinterpret_cast<AiConnectionTestPayload*>(msg.lParam)));

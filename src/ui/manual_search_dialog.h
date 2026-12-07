@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lyric/ai_secondary_lyric.h"
+#include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 
 #include <windows.h>
@@ -7,13 +9,46 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
+
+// 手动搜索 AI 入口的当前可用性与翻译设置，不含 API Key。
+struct ManualSearchAiSettings {
+    bool secondaryEnabled = false;  // AI 翻译 / AI 罗马音
+    bool trackMatchEnabled = false; // AI 填充歌名和歌手
+    AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
+    AiTranslationStyle style = AiTranslationStyle::Standard;
+};
+
+// 用户发起 AI 请求时读取的服务配置（含 API Key，只按值传递）与缓存目录。
+struct ManualSearchAiService {
+    AiServiceConfig service;
+    std::wstring secondaryCacheDir;
+    std::wstring trackMatchCacheDir;
+};
+
+// 由应用提供的 AI 能力；提供者生命周期长于对话框，回调只在主线程调用。
+struct ManualSearchAiServices {
+    AiSecondaryLyricProvider* secondaryProvider = nullptr;
+    AiTrackMatchProvider* trackMatchProvider = nullptr;
+    std::function<ManualSearchAiSettings()> settings;
+    // 服务未配置或读取凭据失败时返回空。
+    std::function<std::optional<ManualSearchAiService>()> loadService;
+};
 
 // 手动搜索/选择歌词对话框
 class ManualSearchDialog {
 public:
-    using ApplyCallback = std::function<void(LyricResult)>;
+    // 用户在预览中选用的 AI 辅助歌词，与 LyricResult::lines 按行对应；为空表示使用接口内容。
+    struct AiSecondaryLines {
+        std::vector<std::wstring> translation;
+        std::vector<std::wstring> romanization;
+        AiTargetLanguage translationLanguage = AiTargetLanguage::SimplifiedChinese;
+        AiTranslationStyle translationStyle = AiTranslationStyle::Standard;
+    };
+    // result 为候选原始歌词（含时间调整），AI 内容单独传递以便保留来源辅助歌词。
+    using ApplyCallback = std::function<void(LyricResult result, AiSecondaryLines ai)>;
 
     ManualSearchDialog();
     ~ManualSearchDialog();
@@ -46,6 +81,8 @@ public:
                        const std::wstring& album, const std::wstring& sourceAppId = {});
 
     void setApplyCallback(ApplyCallback cb);
+    // 需在 create 之前设置。
+    void setAiServices(ManualSearchAiServices services);
 
 private:
     struct Impl;

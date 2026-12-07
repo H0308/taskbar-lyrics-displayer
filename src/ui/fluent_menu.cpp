@@ -142,6 +142,8 @@ struct MenuWnd {
     void closeChildren(); // 关闭子菜单链
     void closeChain();    // 关闭整棵菜单树
     void closeChainFrom();// 关闭自身及子链（退回父菜单）
+    // 刷新后内容变宽时加宽窗口（保持在工作区内），并平移已展开的子菜单链以免重叠。
+    void widenToFit();
     void openSubmenu(bool animate = false); // 为当前悬停行打开子菜单
     void setHoverRow(int row);              // 切换悬停行并同步子菜单
     // 从 from 移到 to 是否落在指向已展开子菜单近侧边的三角区内。
@@ -416,6 +418,7 @@ struct MenuWnd {
 };
 
 MenuWnd* g_root = nullptr;
+uint64_t g_rootSerial = 0;
 constexpr wchar_t kMenuClass[] = L"QQMusicLyricFluentMenu";
 
 // 菜单链关闭期间的嵌套深度。DestroyWindow 会同步切换激活窗口，若此时按 WM_ACTIVATE
@@ -920,9 +923,13 @@ void MenuWnd::openSubmenu(bool animate) {
     }
 }
 
-void FluentMenu::show(HWND owner, POINT screenPt, std::vector<FluentMenuItem> items, Callback cb) {
+uint64_t FluentMenu::show(HWND owner, POINT screenPt, std::vector<FluentMenuItem> items,
+                          Callback cb) {
     dismiss();
     g_root = createMenuLevel(owner, nullptr, std::move(items), &cb, screenPt);
+    if (!g_root)
+        return 0;
+    const uint64_t serial = ++g_rootSerial;
     if (g_root && g_root->hwnd) {
         HWND rootHwnd = g_root->hwnd;
         SetForegroundWindow(rootHwnd);
@@ -930,6 +937,84 @@ void FluentMenu::show(HWND owner, POINT screenPt, std::vector<FluentMenuItem> it
         if (g_root && g_root->hwnd == rootHwnd)
             registerRawMouseSink(rootHwnd);
     }
+    return serial;
+}
+
+void FluentMenu::refresh(uint64_t serial, const std::vector<FluentMenuItem>& items) {
+    if (!isOpen(serial))
+        return;
+    auto sameShape = [](const std::vector<FluentMenuItem>& a,
+                        const std::vector<FluentMenuItem>& b) {
+        if (a.size() != b.size())
+            return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (a[i].separator != b[i].separator ||
+                a[i].submenu.empty() != b[i].submenu.empty())
+                return false;
+        }
+        return true;
+    };
+    const std::vector<FluentMenuItem>* next = &items;
+    for (MenuWnd* level = g_root; level && next; level = level->child) {
+        const std::vector<FluentMenuItem>* childItems = nullptr;
+        if (level->child && level->child->parentRow >= 0 &&
+            level->child->parentRow < static_cast<int>(next->size()))
+            childItems = &(*next)[level->child->parentRow].submenu;
+        if (sameShape(level->items, *next)) {
+            for (size_t i = 0; i < next->size(); ++i) {
+                auto& current = level->items[i];
+                const auto& updated = (*next)[i];
+                current.id = updated.id;
+                current.text = updated.text;
+                current.rightText = updated.rightText;
+                current.checked = updated.checked;
+                current.enabled = updated.enabled;
+                current.submenu = updated.submenu;
+            }
+            level->rowText.clear();
+            level->widenToFit();
+            level->render();
+        }
+        next = childItems;
+    }
+}
+
+void MenuWnd::widenToFit() {
+    if (!hwnd)
+        return;
+    float wDip = kMinWidth;
+    measure(renderer.dwrite(), wDip);
+    const float s = dipScale(GetDpiForWindow(hwnd));
+    RECT rc{};
+    GetWindowRect(hwnd, &rc);
+    const int needed = static_cast<int>(std::lround(wDip * s));
+    if (needed <= rc.right - rc.left)
+        return;
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    int left = rc.left;
+    if (left + needed > mi.rcWork.right)
+        left = std::max<int>(mi.rcWork.left, mi.rcWork.right - needed);
+    SetWindowPos(hwnd, nullptr, left, rc.top, needed, rc.bottom - rc.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!child || !child->hwnd)
+        return;
+    RECT childRect{};
+    GetWindowRect(child->hwnd, &childRect);
+    const bool childOnRight = childRect.left >= rc.right - 1;
+    const int dx = childOnRight ? (left + needed) - rc.right : left - rc.left;
+    if (dx == 0)
+        return;
+    for (MenuWnd* level = child; level && level->hwnd; level = level->child) {
+        RECT r{};
+        GetWindowRect(level->hwnd, &r);
+        SetWindowPos(level->hwnd, nullptr, r.left + dx, r.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+bool FluentMenu::isOpen(uint64_t serial) {
+    return g_root && !g_root->closing && serial != 0 && serial == g_rootSerial;
 }
 
 void FluentMenu::dismiss() {

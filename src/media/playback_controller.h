@@ -61,21 +61,22 @@ struct AiTrackMatchOptions {
     std::wstring cacheDir;
 };
 
-// 当前歌词的单类 AI 补全状态；歌词内容变化时整体重置。
-struct AiSecondaryTaskState {
-    bool pending = false;
-    bool cacheOnly = false;    // 在途请求只查缓存
-    bool cacheChecked = false; // 本首歌已按当前配置查过缓存且未命中
-    bool failed = false;
-    uint64_t generation = 0;
-    std::wstring error;
-};
-
-struct AiSecondaryOptions {
+// 辅助歌词的一个版本：接口内容，或指定目标语言与翻译版本的 AI 结果。
+// 罗马音的 AI 版本不区分语言和版本，统一使用默认值以便比较。
+struct SecondaryVersion {
+    bool ai = false;
     AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
-    bool alwaysTranslate = false; // 有来源翻译时也改用 AI 翻译
-    std::wstring cacheDir;
+    bool operator==(const SecondaryVersion&) const = default;
+};
+
+// 当前歌词的单类 AI 请求状态；歌词内容变化时整体重置。
+struct AiSecondaryTaskState {
+    bool pending = false;
+    bool failed = false;      // version 最近一次请求失败；自动同步不再重复请求，用户选择时重试
+    SecondaryVersion version; // 在途或最近一次请求的版本
+    uint64_t generation = 0;
+    std::wstring error;
 };
 
 struct PlaybackState {
@@ -91,6 +92,7 @@ struct PlaybackState {
     bool lyricRequestStale_ = false;      // 当前在途/最近一次歌词请求是否发于时间线不可信期间
     std::vector<LyricLine> currentLyrics_;
     std::vector<std::wstring> sourceTranslations_; // 歌词来源自带的翻译，按行对应，撤销 AI 翻译时恢复
+    std::vector<std::wstring> sourceRomanizations_; // 歌词来源自带的罗马音，按行对应，撤销 AI 罗马音时恢复
     bool currentLyricsFromLocal_ = false;
     bool currentLyricsFromManual_ = false;
     LyricOrigin currentLyricOrigin_ = LyricOrigin::Unknown;
@@ -104,6 +106,11 @@ struct PlaybackState {
     bool currentHasRomanization_ = false;
     AiSecondaryTaskState aiTranslation_;
     AiSecondaryTaskState aiRomanization_;
+    SecondaryVersion shownTranslation_;  // 当前显示的翻译版本
+    SecondaryVersion shownRomanization_; // 当前显示的罗马音版本
+    // 用户为本首歌在菜单或手动搜索中选择的版本，仅运行期有效，歌词内容变化时清除。
+    std::optional<SecondaryVersion> translationChoice_;
+    std::optional<SecondaryVersion> romanizationChoice_;
     uint64_t aiGeneration_ = 0;
     AiTrackMatchState aiTrackMatch_;
     bool hasAlbumColor_ = false; // 当前曲目是否已提取到主色调（切歌后失效）
@@ -134,6 +141,7 @@ public:
     const PlaybackState& state() const { return state_; }
     LyricProvider& lyricProvider() { return provider; }
     AiSecondaryLyricProvider& aiSecondaryProvider() { return aiProvider_; }
+    AiTrackMatchProvider& aiTrackMatchProvider() { return aiTrackMatchProvider_; }
     void setTimerWindow(HWND window) { timerWindow_ = window; }
     void setAiTrackMatchSource(AiTrackMatchSource source) {
         aiTrackMatchSource_ = std::move(source);
@@ -141,7 +149,12 @@ public:
     TrackChange updateTrack(const SmtcSnapshot& snap);
     bool matchesCurrentTrack(const SmtcSnapshot& snap) const;
     void closeSession();
-    void applyManualLyrics(LyricResult result, const SmtcSnapshot& snap);
+    // aiTranslation / aiRomanization 为手动搜索中选用的 AI 内容，与歌词行对应；为空表示使用接口内容。
+    // 选用的 AI 内容同时记为本首歌的选择。
+    void applyManualLyrics(LyricResult result, const SmtcSnapshot& snap,
+                           std::vector<std::wstring> aiTranslation = {},
+                           std::vector<std::wstring> aiRomanization = {},
+                           SecondaryVersion aiTranslationVersion = {});
     bool extractAlbumColor();
     void logLyricsCreated(const wchar_t* source);
     void releaseCurrentLyrics();
@@ -166,15 +179,21 @@ public:
     void reloadCurrentLyrics(bool forceOnline = false, bool forceLocal = false,
                              bool persistOrder = false);
     const AiSecondaryTaskState& aiSecondaryTask(AiSecondaryKind kind) const;
-    // 翻译：未应用 AI 结果，且来源没有翻译或开启了始终使用 AI 翻译；
-    // 罗马音：整首缺失。另需歌词已加载、没有在途请求且原文语言适用。
-    bool canRequestAiSecondary(AiSecondaryKind kind, const AiSecondaryOptions& options) const;
-    // cacheOnly 只读缓存；retryFailed 为 false 时不重复请求本首歌已失败的类型。返回是否已发起请求。
+    const SecondaryVersion& shownSecondary(AiSecondaryKind kind) const;
+    const std::optional<SecondaryVersion>& secondaryChoice(AiSecondaryKind kind) const;
+    void setSecondaryChoice(AiSecondaryKind kind, std::optional<SecondaryVersion> version);
+    // 歌词已加载且正文含外文时，可为该类辅助歌词请求 version 对应的 AI 结果。
+    bool aiSecondaryApplicable(AiSecondaryKind kind, const SecondaryVersion& version) const;
+    // 请求 version 的 AI 结果（读缓存或联网），替换在途的其他版本请求；结果整首覆盖接口内容。
+    // 已显示该版本、该版本正在请求或已失败（retryFailed 为 false）时不发起。返回是否已发起请求。
     bool requestAiSecondary(AiSecondaryKind kind, const AiServiceConfig& service,
-                            const AiSecondaryOptions& options, bool cacheOnly, bool retryFailed);
+                            const SecondaryVersion& version, const std::wstring& cacheDir,
+                            bool retryFailed);
     void onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload> payload);
-    // 撤销 AI 内容（翻译恢复为来源翻译）并作废在途请求；返回显示内容是否变化。
-    bool discardAiSecondary(bool translation, bool romanization);
+    // 改为显示接口内容并作废在途请求；返回显示内容是否变化。
+    bool showSourceSecondary(AiSecondaryKind kind);
+    // 作废在途请求，保留当前显示内容。
+    void cancelAiSecondary(AiSecondaryKind kind) { aiSecondaryTaskMutable(kind).pending = false; }
 
 private:
     LyricProvider::ReadyCallback lyricResultPoster() const;
@@ -190,8 +209,10 @@ private:
     void requestMusicBrainzCover(const SmtcSnapshot& snap);
     AiSecondaryTaskState& aiSecondaryTaskMutable(AiSecondaryKind kind);
     void resetAiSecondary();
-    void captureSourceSecondary();
-    bool sourceHasTranslation() const;
+    // 新歌词内容生效时记录接口辅助歌词，并清空上一份歌词的 AI 状态与选择。
+    void beginSecondaryForNewLyrics();
+    // 用 AI 结果整首覆盖该类辅助歌词；texts 按行对应，空字符串表示该行无内容。
+    void overlayAiSecondary(AiSecondaryKind kind, std::vector<std::wstring>& texts);
 
     PlaybackState state_;
     std::wstring currentSourceAppId_;

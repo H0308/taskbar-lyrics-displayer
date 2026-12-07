@@ -14,7 +14,6 @@ struct AiSecondaryRequest {
     AiSecondaryKind kind = AiSecondaryKind::Translation;
     AiTargetLanguage language = AiTargetLanguage::SimplifiedChinese;
     AiTranslationStyle style = AiTranslationStyle::Standard;
-    bool cacheOnly = false; // 只读取本地缓存，未命中时不联网
     std::wstring title;
     std::wstring artist;
     std::vector<std::wstring> lines; // 原文，按歌词行号排列
@@ -25,7 +24,6 @@ struct AiSecondaryRequest {
 struct AiSecondaryResult {
     bool ok = false;
     bool fromCache = false;
-    bool cacheMiss = false; // cacheOnly 请求未命中缓存
     std::vector<std::wstring> lines;
     std::wstring error;
     long httpStatus = 0;
@@ -52,7 +50,8 @@ struct AiModelListResult {
 
 namespace ai_secondary {
 
-// 按原文文字类型粗判是否值得请求：中文原文不翻译成中文，罗马音只针对日语和韩语。
+// 按歌词正文（不含歌名、歌手、署名等信息行）的主要语言判断是否值得请求：
+// 外文占比不高、以中文为主的歌词不翻译成中文，罗马音只针对以日语或韩语为主的歌词。
 bool eligible(const std::vector<LyricLine>& lines, AiSecondaryKind kind,
               AiTargetLanguage language, AiTranslationStyle style);
 uint64_t contentHash(const std::vector<LyricLine>& lines);
