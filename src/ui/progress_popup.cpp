@@ -620,6 +620,14 @@ bool ProgressPopup::isVisible() const {
     return impl_ && impl_->visible;
 }
 
+bool ProgressPopup::holdsPointer(POINT screenPoint) const {
+    if (!impl_ || !impl_->visible || !impl_->hwnd)
+        return false;
+    RECT bounds{};
+    return GetCapture() == impl_->hwnd ||
+           (GetWindowRect(impl_->hwnd, &bounds) && PtInRect(&bounds, screenPoint));
+}
+
 void ProgressPopup::onAnchorEnter() {
     if (!impl_)
         return;

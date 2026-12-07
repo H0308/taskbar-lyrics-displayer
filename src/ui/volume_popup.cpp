@@ -534,6 +534,14 @@ bool VolumePopup::isVisible() const {
     return impl_->visible;
 }
 
+bool VolumePopup::holdsPointer(POINT screenPoint) const {
+    if (!impl_->visible || !impl_->hwnd)
+        return false;
+    RECT bounds{};
+    return GetCapture() == impl_->hwnd ||
+           (GetWindowRect(impl_->hwnd, &bounds) && PtInRect(&bounds, screenPoint));
+}
+
 void VolumePopup::onAnchorEnter() {
     impl_->anchorHover = true;
     if (impl_->hwnd)

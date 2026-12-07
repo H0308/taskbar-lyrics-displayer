@@ -1867,6 +1867,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         if (clientAnimations_ && !isMinimalMode()) {
             islandAnimStartMs_ = monotonicNowMs();
+            // 静止场景下帧定时器停在低频档；立即切到动画帧率，避免首段等待一个低频周期。
+            refreshFrameTimer();
         } else {
             islandProgress_ = expand ? 1.0f : 0.0f;
             islandAnimStartMs_ = 0;
@@ -1971,10 +1973,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         POINT cursor{};
         RECT bounds{};
-        bool inside = GetCursorPos(&cursor) && GetWindowRect(hwnd, &bounds) &&
-                      PtInRect(&bounds, cursor);
-        if (volumePopup_.isVisible() || progressPopup_.isVisible())
-            inside = true;
+        if (!GetCursorPos(&cursor))
+            return;
+        const bool overWindow = GetWindowRect(hwnd, &bounds) && PtInRect(&bounds, cursor);
+        // 音量和进度浮窗只有在光标位于其上或正在拖动时才算停留；仅可见不能阻止收起，
+        // 否则浮窗因锚点离开消息丢失而一直显示时，胶囊会停在展开态。
+        const bool overPopup =
+            volumePopup_.holdsPointer(cursor) || progressPopup_.holdsPointer(cursor);
+        const bool inside = overWindow || overPopup;
+        // 窗口在光标下改变尺寸后 WM_MOUSELEAVE 可能丢失，悬停状态需要按轮询结果补齐。
+        if (!overWindow && mouseOver_)
+            handleMouseLeave();
         const ULONGLONG now = monotonicNowMs();
         if (inside != islandCursorInside_) {
             islandCursorInside_ = inside;
@@ -9032,6 +9041,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return true;
         if (isSceneResizeActive())
             return true;
+        // 灵动岛展开/收起由 render 推进进度并调整窗口；漏掉时动画停在中途，直到下一次鼠标事件。
+        if (floatingIslandAnimating())
+            return true;
         if (songContentTransition_ && !songContentTransition_->compositorLayer)
             return true;
         if (taskbarDynamicBackgroundAnimating() || backgroundWaveAnimating())
@@ -9156,6 +9168,28 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         tme.hwndTrack = hwnd;
         TrackMouseEvent(&tme);
         trackingLeave_ = true;
+    }
+
+    // WM_MOUSELEAVE 与悬浮胶囊光标轮询共用；按下或拖动期间保留悬停状态。
+    void handleMouseLeave() {
+        hoverTip_.hide();
+        sourceWheelRemainder_ = 0;
+        floatingToolHover_ = -1;
+        if (drag_.pressed() || drag_.dragging())
+            return;
+        cancelImmersiveYield();
+        mouseOver_ = false;
+        resourceHovered_ = false;
+        verticalResourceHovered_ = false;
+        trackingLeave_ = false;
+        volumeHover_ = false;
+        progressHover_ = false;
+        immersiveControlHover_ = -1;
+        inlineControlHover_ = -1;
+        volumePopup_.onAnchorLeave();
+        progressPopup_.onAnchorLeave();
+        mediaPopup.onAnchorLeave();
+        requestFrameAndFlush();
     }
 
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
@@ -9441,24 +9475,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return 0;
         }
         case WM_MOUSELEAVE:
-            hoverTip_.hide();
-            sourceWheelRemainder_ = 0;
-            floatingToolHover_ = -1;
-            if (drag_.pressed() || drag_.dragging())
-                return 0;
-            cancelImmersiveYield();
-            mouseOver_ = false;
-            resourceHovered_ = false;
-            verticalResourceHovered_ = false;
-            trackingLeave_ = false;
-            volumeHover_ = false;
-            progressHover_ = false;
-            immersiveControlHover_ = -1;
-            inlineControlHover_ = -1;
-            volumePopup_.onAnchorLeave();
-            progressPopup_.onAnchorLeave();
-            mediaPopup.onAnchorLeave();
-            requestFrameAndFlush();
+            handleMouseLeave();
             return 0;
         case WM_MOUSEWHEEL: {
             if (isFloatingView() && floatingLayout_.locked)
