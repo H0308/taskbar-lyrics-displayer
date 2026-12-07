@@ -55,8 +55,8 @@ constexpr ULONGLONG kRevealDurationMs = 100;
 // 子菜单只保留很短的防误触延迟；菜单内容已经在 UI 线程准备完成，
 // 过长的延迟会被感知为打开卡顿。
 constexpr UINT kSubmenuDelayMs = 150;
-// 安全三角区：指针朝已展开的子菜单移动途中经过其他行时暂缓切换，
-// 停顿超过该时长后再按指针所在行结算。
+// 安全三角区：指针朝已展开的子菜单移动途中经过其他行时，高亮立即跟随指针，
+// 子菜单的关闭或切换暂缓，停顿超过该时长后再按指针所在行结算。
 constexpr UINT kAimDelayMs = 250;
 // 三角区顶点向远离子菜单方向后移的像素，容忍手部轻微抖动。
 constexpr LONG kAimApexSlackPx = 3;
@@ -88,6 +88,7 @@ struct MenuWnd {
     bool closing = false;
     POINT lastMouse{};         // 上一次鼠标移动的屏幕坐标
     bool hasLastMouse = false; // 指针离开窗口后失效，避免用过期位置构造三角区
+    bool submenuDeferred = false; // 安全三角区内高亮已切换、子菜单同步尚未结算
 
     void prepareRowText(float widthDip) {
         if (rowText.size() == items.size() && textWidthDip == widthDip)
@@ -145,7 +146,8 @@ struct MenuWnd {
     // 刷新后内容变宽时加宽窗口（保持在工作区内），并平移已展开的子菜单链以免重叠。
     void widenToFit();
     void openSubmenu(bool animate = false); // 为当前悬停行打开子菜单
-    void setHoverRow(int row);              // 切换悬停行并同步子菜单
+    // 切换悬停行并同步子菜单；deferSubmenu 时只更新高亮，保留已展开的子菜单。
+    void setHoverRow(int row, bool deferSubmenu = false);
     // 从 from 移到 to 是否落在指向已展开子菜单近侧边的三角区内。
     bool aimingAtChild(POINT from, POINT to) const;
     LRESULT handleMsg(HWND h, UINT msg, WPARAM wp, LPARAM lp);
@@ -680,11 +682,12 @@ LRESULT MenuWnd::handleMsg(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         TrackMouseEvent(&tme); // 重复武装是幂等的
         if (hadPrevious && previous.x == screen.x && previous.y == screen.y)
             return 0; // 系统重复投递的同位置移动，不改变暂缓判定
-        if (row != hover && child && child->parentRow == hover && hadPrevious &&
+        if (child && hadPrevious &&
+            (submenuDeferred || (row != hover && child->parentRow == hover)) &&
             aimingAtChild(previous, screen)) {
-            // 保持当前展开的子菜单和高亮；每次仍在三角区内的移动都会重新计时。
-            KillTimer(hwnd, kTimerSubmenu);
+            // 高亮跟随指针，保持当前展开的子菜单；每次仍在三角区内的移动都会重新计时。
             SetTimer(hwnd, kTimerAim, kAimDelayMs, nullptr);
+            setHoverRow(row, true);
             return 0;
         }
         KillTimer(hwnd, kTimerAim);
@@ -693,6 +696,7 @@ LRESULT MenuWnd::handleMsg(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE:
         hasLastMouse = false;
+        submenuDeferred = false;
         KillTimer(hwnd, kTimerAim);
         if (hover != -1) {
             hover = -1;
@@ -864,14 +868,19 @@ void MenuWnd::closeChainFrom() {
         SetForegroundWindow(p->hwnd);
 }
 
-void MenuWnd::setHoverRow(int row) {
-    if (row == hover)
+void MenuWnd::setHoverRow(int row, bool deferSubmenu) {
+    if (row == hover && !submenuDeferred)
         return;
-    revealStarted = 0;
-    KillTimer(hwnd, kTimerReveal);
-    hover = row;
-    render();
+    if (row != hover) {
+        revealStarted = 0;
+        KillTimer(hwnd, kTimerReveal);
+        hover = row;
+        render();
+    }
     KillTimer(hwnd, kTimerSubmenu);
+    submenuDeferred = deferSubmenu && child && child->parentRow != row;
+    if (submenuDeferred)
+        return;
     if (selectable(row) && !items[row].submenu.empty() && (!child || child->parentRow != row))
         SetTimer(hwnd, kTimerSubmenu, kSubmenuDelayMs, nullptr);
     if (selectable(row) && items[row].submenu.empty())
@@ -909,6 +918,8 @@ void MenuWnd::openSubmenu(bool animate) {
     // 返回同一个父菜单项时复用现有子窗口，不重建或重复播放淡入动画。
     if (child && child->parentRow == hover)
         return;
+    submenuDeferred = false;
+    KillTimer(hwnd, kTimerAim);
     if (child)
         closeChildren();
     float s = dipScale(GetDpiForWindow(hwnd));
