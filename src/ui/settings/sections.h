@@ -54,6 +54,7 @@ public:
     void updateIdleRowsEnabled();
     void updateCompactLyricRows();
     void updateCacheCleanupRow();
+    void updateEmbeddedLengthRow();
 
 private:
     bool rowOnPage(int page, int id) const;

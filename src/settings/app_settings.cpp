@@ -531,6 +531,12 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             profile.floating.ignoreFullscreenRenderMode =
                 entry.value("floatingIgnoreFullscreen", false);
             profile.floating.locked = entry.value("floatingLocked", false);
+            profile.embeddedWidthPercent =
+                std::clamp(entry.value("embeddedWidthPercent", kEmbeddedLengthPercentDefault),
+                           kEmbeddedWidthPercentMin, kEmbeddedWidthPercentMax);
+            profile.embeddedVerticalLengthPercent = std::clamp(
+                entry.value("embeddedVerticalLengthPercent", kEmbeddedLengthPercentDefault),
+                kEmbeddedVerticalLengthPercentMin, kEmbeddedVerticalLengthPercentMax);
             profile.immersiveBackgroundBlur = std::clamp(
                 entry.value("immersiveBackgroundBlur", immersiveBackgroundBlur_), 0, 100);
             profile.dockBackgroundBlur = std::clamp(
@@ -905,6 +911,8 @@ nlohmann::json AppSettings::toJson() const {
                 {"floatingTopmost", profile.floating.topmost},
                 {"floatingIgnoreFullscreen", profile.floating.ignoreFullscreenRenderMode},
                 {"floatingLocked", profile.floating.locked},
+                {"embeddedWidthPercent", profile.embeddedWidthPercent},
+                {"embeddedVerticalLengthPercent", profile.embeddedVerticalLengthPercent},
                 {"immersiveBackgroundBlur", profile.immersiveBackgroundBlur},
                 {"dockBackgroundBlurLevel", profile.dockBackgroundBlur},
                 {"immersiveBackgroundAdjustment", profile.immersiveBackgroundAdjustment},

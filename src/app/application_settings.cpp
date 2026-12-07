@@ -296,6 +296,36 @@ void App::applyFloatingBarScale(int percent) {
         L"floating-bar-scale", value, true);
 }
 
+void App::applyEmbeddedLength(int percent) {
+    const auto displays = enumerateTaskbarDisplays();
+    const std::wstring targetId = resolveEditingMonitorDeviceName(displays);
+    const TaskbarHost* host = findHostForMonitor(targetId);
+    const auto display =
+        std::find_if(displays.begin(), displays.end(),
+                     [&](const auto& item) { return item.deviceName == targetId; });
+    // 与设置页显示的滑块一致：以该显示器系统任务栏的方向决定写入宽度还是高度。
+    const bool vertical =
+        host ? host->isVerticalSystemTaskbar()
+             : (display != displays.end() ? display->taskbarWindow && !display->horizontalTaskbar
+                                          : taskbarVertical_);
+    const int value =
+        vertical ? std::clamp(percent, kEmbeddedVerticalLengthPercentMin,
+                              kEmbeddedVerticalLengthPercentMax)
+                 : std::clamp(percent, kEmbeddedWidthPercentMin, kEmbeddedWidthPercentMax);
+    if (!updateMonitorSettings(targetId, [vertical, value](MonitorTaskbarSettings& profile) {
+            (vertical ? profile.embeddedVerticalLengthPercent : profile.embeddedWidthPercent) =
+                value;
+        }))
+        return;
+    if (TaskbarHost* target = findHostForMonitor(targetId))
+        target->applyAppearance(appearanceForHost(target));
+    embeddedLengthLogPending_ = true;
+    backgroundBlurSettingsSavePending_ = true;
+    if (!trayHwnd || SetTimer(trayHwnd, kTimerBackgroundSettingsSave,
+                              kBackgroundSettingsSaveDebounceMs, nullptr) == 0)
+        flushBackgroundBlurSettingsSave();
+}
+
 // 两种样式的默认背景不同，滑块只调整当前所选样式的值。
 void App::applyFloatingBackgroundOpacity(int percent) {
     const int value = std::clamp(percent, 0, 100);
@@ -401,6 +431,11 @@ void App::flushBackgroundBlurSettingsSave() {
         logSettingInt(L"floating-bar-scale", profile.floating.barScalePercent);
         logSettingInt(L"floating-bar-opacity", profile.floating.barBackgroundOpacity);
         logSettingInt(L"floating-capsule-opacity", profile.floating.capsuleBackgroundOpacity);
+    }
+    if (embeddedLengthLogPending_) {
+        embeddedLengthLogPending_ = false;
+        logSettingInt(L"embedded-width-percent", profile.embeddedWidthPercent);
+        logSettingInt(L"embedded-vertical-length-percent", profile.embeddedVerticalLengthPercent);
     }
     saveSettings();
 }
@@ -2189,6 +2224,8 @@ SettingsState App::currentSettingsState() const {
     st.floatingCapsuleVertical = editingProfile.floating.capsuleVertical;
     st.floatingInvertBackground = editingProfile.floating.invertBackground;
     st.floatingBarScale = editingProfile.floating.barScalePercent;
+    st.embeddedWidthPercent = editingProfile.embeddedWidthPercent;
+    st.embeddedVerticalLengthPercent = editingProfile.embeddedVerticalLengthPercent;
     st.floatingBackgroundOpacity = editingProfile.floating.style == FloatingStyle::Capsule
                                        ? editingProfile.floating.capsuleBackgroundOpacity
                                        : editingProfile.floating.barBackgroundOpacity;
@@ -2369,6 +2406,7 @@ SettingsActions App::buildSettingsActions() {
     act.onFloatingTopmost = [this](bool on) { applyFloatingTopmost({}, on); };
     act.onFloatingIgnoreFullscreen = [this](bool on) { applyFloatingIgnoreFullscreen({}, on); };
     act.onFloatingBarScale = [this](int percent) { applyFloatingBarScale(percent); };
+    act.onEmbeddedLength = [this](int percent) { applyEmbeddedLength(percent); };
     act.onFloatingBackgroundOpacity = [this](int percent) {
         applyFloatingBackgroundOpacity(percent);
     };

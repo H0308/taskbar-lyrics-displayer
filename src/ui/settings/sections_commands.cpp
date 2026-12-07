@@ -443,6 +443,12 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onFloatingBarScale)
             actions.onFloatingBarScale(row->value);
         break;
+    case kIdEmbeddedLength:
+        (state.editingMonitorVertical ? state.embeddedVerticalLengthPercent
+                                      : state.embeddedWidthPercent) = row->value;
+        if (actions.onEmbeddedLength)
+            actions.onEmbeddedLength(row->value);
+        break;
     case kIdFloatingBackgroundOpacity:
         state.floatingBackgroundOpacity = row->value;
         if (actions.onFloatingBackgroundOpacity)

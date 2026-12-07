@@ -317,6 +317,8 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     disp1.embeddedResourceMonitor = true;
     disp1.dockResourcePlacement = ResourcePlacement::Start;
     disp1.dockResourceGpuUsage = true;
+    disp1.embeddedWidthPercent = 150;
+    disp1.embeddedVerticalLengthPercent = 80;
     multi.syncLegacyTaskbarFieldsFromMonitor(disp1);
 
     auto& disp2 = multi.ensureMonitorTaskbarSettings(L"\\\\.\\DISPLAY2", false);
@@ -329,6 +331,8 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     disp2.dockResourceMemoryUsage = false;
     disp2.dockResourceDownload = false;
     disp2.dockResourceCpuFrequency = true;
+    disp2.embeddedWidthPercent = 999;
+    disp2.embeddedVerticalLengthPercent = 1;
 
     const nlohmann::json serialized = multi.toJson();
     AppSettings loaded;
@@ -345,6 +349,8 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     EXPECT_TRUE(loadedDisp1.dockResourceCpuUsage);
     EXPECT_TRUE(loadedDisp1.dockResourceMemoryUsage);
     EXPECT_TRUE(loadedDisp1.dockResourceGpuUsage);
+    EXPECT_EQ(loadedDisp1.embeddedWidthPercent, 150);
+    EXPECT_EQ(loadedDisp1.embeddedVerticalLengthPercent, 80);
 
     const auto loadedDisp2 = loaded.monitorTaskbarSettingsFor(L"\\\\.\\DISPLAY2", false);
     EXPECT_TRUE(loadedDisp2.enabled);
@@ -356,6 +362,9 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     EXPECT_FALSE(loadedDisp2.dockResourceMemoryUsage);
     EXPECT_FALSE(loadedDisp2.dockResourceDownload);
     EXPECT_TRUE(loadedDisp2.dockResourceCpuFrequency);
+    // 越界值读取时收敛到允许范围
+    EXPECT_EQ(loadedDisp2.embeddedWidthPercent, kEmbeddedWidthPercentMax);
+    EXPECT_EQ(loadedDisp2.embeddedVerticalLengthPercent, kEmbeddedVerticalLengthPercentMin);
 
     // 3. resolveTaskbarAppearance 按显示器独立覆盖背景与资源监视
     AppearanceContext ctx1;
@@ -367,6 +376,10 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     EXPECT_TRUE(app1.dockResourceVisibility.hasAnyMetric());
     EXPECT_EQ(app1.dockResourceVisibility.placement, ResourcePlacement::Start);
     EXPECT_TRUE(app1.dockResourceVisibility.gpuUsage);
+    EXPECT_EQ(app1.embeddedWidthPercent, 150);
+    EXPECT_EQ(app1.embeddedVerticalLengthPercent, 80);
+    EXPECT_EQ(resolveTaskbarAppearance(loaded, AppearanceContext{}).embeddedWidthPercent,
+              kEmbeddedLengthPercentDefault);
 
     AppearanceContext ctx2;
     ctx2.monitorSettings = &loadedDisp2;

@@ -2,6 +2,7 @@
 #include "settings/app_settings.h"
 #include "settings/display_rules.h"
 #include "ui/lyric_effects.h"
+#include <algorithm>
 
 TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                                            const AppearanceContext& context) {
@@ -91,6 +92,14 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                                  settings.dockResourceCpuFrequency_, settings.dockResourceSmallFont_,
                                  settings.dockResourceHideLabels_, settings.dockResourcePlacement_};
     result.floatingLayout = monitor ? monitor->floating : FloatingLayout{};
+    result.embeddedWidthPercent =
+        monitor ? std::clamp(monitor->embeddedWidthPercent, kEmbeddedWidthPercentMin,
+                             kEmbeddedWidthPercentMax)
+                : kEmbeddedLengthPercentDefault;
+    result.embeddedVerticalLengthPercent =
+        monitor ? std::clamp(monitor->embeddedVerticalLengthPercent,
+                             kEmbeddedVerticalLengthPercentMin, kEmbeddedVerticalLengthPercentMax)
+                : kEmbeddedLengthPercentDefault;
     result.albumCoverVisible = !floatingBar && settings.albumCoverVisible_;
     result.songTransitionEnabled = settings.songTransitionEnabled_;
     result.platformIconVisible = settings.platformIconVisible_;

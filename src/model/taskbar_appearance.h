@@ -58,6 +58,8 @@ struct TaskbarAppearance {
     int dockBackgroundBlur{};
     DockResourceVisibility dockResourceVisibility{};
     FloatingLayout floatingLayout{};
+    int embeddedWidthPercent = kEmbeddedLengthPercentDefault;
+    int embeddedVerticalLengthPercent = kEmbeddedLengthPercentDefault;
     bool albumCoverVisible{};
     bool songTransitionEnabled = true;
     bool platformIconVisible{};

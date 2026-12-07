@@ -113,6 +113,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return settings_icon::Kind::Position;
     case kIdFloatingBarScale:
         return settings_icon::Kind::Font;
+    case kIdEmbeddedLength:
+        return settings_icon::Kind::Alignment;
     case kIdFloatingBackgroundOpacity:
         return settings_icon::Kind::Opacity;
     case kIdFloatingInvertBackground:

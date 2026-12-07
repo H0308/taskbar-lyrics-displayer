@@ -318,6 +318,8 @@ void App::applyMonitorSettingsToAll() {
         profile.viewMode = source.viewMode;
         profile.appBarEdge = source.appBarEdge;
         profile.floating = source.floating;
+        profile.embeddedWidthPercent = source.embeddedWidthPercent;
+        profile.embeddedVerticalLengthPercent = source.embeddedVerticalLengthPercent;
         profile.immersiveBackgroundBlur = source.immersiveBackgroundBlur;
         profile.dockBackgroundBlur = source.dockBackgroundBlur;
         profile.immersiveBackgroundAdjustment = source.immersiveBackgroundAdjustment;

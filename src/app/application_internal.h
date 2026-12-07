@@ -345,6 +345,7 @@ private:
     bool immersiveBackgroundBlurLogPending_ = false;
     bool dockBackgroundBlurLogPending_ = false;
     bool floatingSliderLogPending_ = false;
+    bool embeddedLengthLogPending_ = false;
     // 切歌弹窗（灵动岛）：主屏幕中下方短暂弹出歌曲信息，固定鼠标穿透
     std::unique_ptr<SongToast> songToast_;
     // 渲染模式：0 正常；1 低渲染（~30fps，降低 GPU/CPU 占用）；2 完全停止；
@@ -528,6 +529,8 @@ private:
     void applyFloatingLocked(const std::wstring& deviceName, bool on);
     // 滑块只作用于设置窗口当前编辑的显示器，拖动期间合并保存。
     void applyFloatingBarScale(int percent);
+    // 按当前配置显示器的任务栏方向写入内嵌宽度或高度百分比；拖动期间合并保存。
+    void applyEmbeddedLength(int percent);
     void applyFloatingBackgroundOpacity(int percent);
     void onFloatingLayoutDragged(TaskbarHost* host, const FloatingLayout& layout);
 

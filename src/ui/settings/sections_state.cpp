@@ -127,6 +127,9 @@ void SettingsSections::updateImmersiveRowsEnabled() {
     }
     if (auto* row = findRow(kIdAppBarEdge))
         row->enabled = appBarEnabled;
+    if (auto* row = findRow(kIdEmbeddedLength))
+        row->enabled = monitorActive && hasTaskbar && selectedMode == 0;
+    updateEmbeddedLengthRow();
     if (auto* row = findRow(kIdFloatingStyle))
         row->enabled = floatingEnabled;
     {
@@ -330,6 +333,26 @@ void SettingsSections::updateCacheCleanupRow() {
         row->controlText = state.cacheCleanupRunning ? L"清除中…" : L"选择内容…";
         row->enabled = !state.cacheCleanupRunning;
     }
+}
+
+// 同一行按当前配置显示器的任务栏方向显示宽度或高度；另一方向的值保持不变。
+void SettingsSections::updateEmbeddedLengthRow() {
+    auto* row = findRow(kIdEmbeddedLength);
+    if (!row)
+        return;
+    const bool vertical = state.editingMonitorVertical;
+    row->text = vertical ? L"竖向歌词高度" : L"歌词宽度";
+    row->minValue = vertical ? kEmbeddedVerticalLengthPercentMin : kEmbeddedWidthPercentMin;
+    row->maxValue = vertical ? kEmbeddedVerticalLengthPercentMax : kEmbeddedWidthPercentMax;
+    row->value = std::clamp(vertical ? state.embeddedVerticalLengthPercent
+                                     : state.embeddedWidthPercent,
+                            row->minValue, row->maxValue);
+    row->hint = vertical
+                    ? L"调整侧边任务栏中歌词区的高度。空间不足时仍会自动压缩、换到更大的空白区或隐藏，不会遮挡应用图标。"
+                    : L"调整任务栏中歌词区的宽度，频谱与常驻播放控件另外计算。空间不足时仍会自动压缩、换到更大的空白区或隐藏，不会遮挡应用图标。";
+    row->showHint = true;
+    row->minHeight = kRowTallH;
+    row->height = row->minHeight;
 }
 
 int SettingsSections::idleTextMode() const {

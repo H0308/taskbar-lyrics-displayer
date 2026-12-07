@@ -119,6 +119,7 @@ inline constexpr int kIdFloatingTopmost = 551;
 inline constexpr int kIdFloatingIgnoreFullscreen = 552;
 inline constexpr int kIdFloatingCapsuleOrientation = 553;
 inline constexpr int kIdFloatingInvertBackground = 554;
+inline constexpr int kIdEmbeddedLength = 556;
 inline constexpr int kIdTaskbarMonitor = 470;
 inline constexpr int kIdMonitorEnabled = 523;
 inline constexpr int kIdApplyMonitorToAll = 524;

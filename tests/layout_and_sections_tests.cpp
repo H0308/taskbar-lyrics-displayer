@@ -96,6 +96,19 @@ TEST_CASE("taskbar_layout.horizontal_vertical_and_dynamic_background_merging") {
     const auto crampedVertical = verticalLayout(48.0f, 90.0f, DisplayScene::Lyrics, true, true);
     EXPECT_FALSE(crampedVertical.showControls);
 
+    // 竖向基准长度缩放后，超出基准的部分仍优先留给歌曲信息，歌词区跟随基准长度伸缩
+    const auto defaultInfo = verticalLayout(48.0f, 400.0f, DisplayScene::Lyrics, true, false);
+    const auto shortBase = verticalLayout(48.0f, 400.0f, DisplayScene::Lyrics, true, false, false,
+                                          0.0f, true, ResourcePlacement::End, false, false,
+                                          240.0f);
+    EXPECT_TRUE(shortBase.songInfo.bottom - shortBase.songInfo.top >
+                defaultInfo.songInfo.bottom - defaultInfo.songInfo.top);
+    const auto exactBase = verticalLayout(48.0f, 240.0f, DisplayScene::Lyrics, true, false, false,
+                                          0.0f, true, ResourcePlacement::End, false, false,
+                                          240.0f);
+    EXPECT_TRUE(exactBase.songInfo.bottom <= exactBase.songInfo.top);
+    EXPECT_NEAR(exactBase.lyricBottom, 240.0f - taskbar_detail::kTextPadding, 1e-4);
+
     const auto sideDock = expandedSideLayout(1920.0f, true, 160.0f);
     EXPECT_NEAR(sideDock.clockWidth, 0.0, 1e-4);
     EXPECT_NEAR(sideDock.resourceWidth, 160.0, 1e-4);
@@ -300,6 +313,36 @@ TEST_CASE("settings_sections.toggle_notice_linked_changes_and_requirement") {
 }
 
 TEST_CASE("settings_sections.disabled_row_reasons") {
+    SettingsSections lengthRows;
+    lengthRows.state.taskbarViewMode = 0;
+    lengthRows.state.embeddedWidthPercent = 150;
+    lengthRows.state.embeddedVerticalLengthPercent = 80;
+    lengthRows.create();
+    const auto* length = lengthRows.findRow(settings_ui::kIdEmbeddedLength);
+    EXPECT_TRUE(length != nullptr);
+    EXPECT_TRUE(length->enabled);
+    EXPECT_EQ(length->value, 150);
+    EXPECT_EQ(length->maxValue, kEmbeddedWidthPercentMax);
+    auto verticalState = lengthRows.state;
+    verticalState.editingMonitorVertical = true;
+    lengthRows.update(verticalState);
+    EXPECT_EQ(length->value, 80);
+    EXPECT_EQ(length->maxValue, kEmbeddedVerticalLengthPercentMax);
+    // 拖动竖向滑块只写入竖向高度，横向宽度保留
+    bool lengthReported = false;
+    lengthRows.actions.onEmbeddedLength = [&](int) { lengthReported = true; };
+    lengthRows.findRow(settings_ui::kIdEmbeddedLength)->value = 120;
+    lengthRows.onCommand(settings_ui::kIdEmbeddedLength);
+    EXPECT_TRUE(lengthReported);
+    EXPECT_EQ(lengthRows.state.embeddedVerticalLengthPercent, 120);
+    EXPECT_EQ(lengthRows.state.embeddedWidthPercent, 150);
+    auto dockState = lengthRows.state;
+    dockState.taskbarViewMode = 2;
+    lengthRows.update(dockState);
+    EXPECT_FALSE(length->enabled);
+    EXPECT_EQ(lengthRows.disabledReason(settings_ui::kIdEmbeddedLength)[1].rowId,
+              settings_ui::kIdTaskbarViewMode);
+
     SettingsSections reasons;
     reasons.state.spectrumOn = false;
     reasons.state.idleTextEnabled = false;

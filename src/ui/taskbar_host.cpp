@@ -459,6 +459,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             setDockResourceVisibility(value.dockResourceVisibility);
         if (!appearance_ || appearance_->floatingLayout != value.floatingLayout)
             setFloatingLayout(value.floatingLayout);
+        if (!appearance_ || appearance_->embeddedWidthPercent != value.embeddedWidthPercent ||
+            appearance_->embeddedVerticalLengthPercent != value.embeddedVerticalLengthPercent)
+            setEmbeddedLength(value.embeddedWidthPercent, value.embeddedVerticalLengthPercent);
     }
 
     void applyCoverAndFontAppearance(const TaskbarAppearance& value) {
@@ -746,6 +749,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     TaskbarViewMode viewMode_ = TaskbarViewMode::Embedded;
     // 悬浮模式的位置与锁定偏好由应用层通过外观下发；拖动只在松手后回报位置。
     FloatingLayout floatingLayout_;
+    // 内嵌模式歌词区长度百分比（横向宽度 / 竖向高度），由应用层按显示器下发。
+    int embeddedWidthPercent_ = kEmbeddedLengthPercentDefault;
+    int embeddedVerticalLengthPercent_ = kEmbeddedLengthPercentDefault;
     std::function<void(FloatingLayout)> onFloatingLayoutChanged_;
     std::function<void(FloatingToolAction)> onFloatingTool_;
     int floatingToolHover_ = -1;
@@ -1574,8 +1580,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         syncCompactTaskbarLayout(vertical ? 0 : crossPx);
 
         int gap = std::max(4, (int)std::lround(4.0f * scale()));
-        float minWidthDip = vertical ? kVerticalMinLengthDip : kMinWidthDip;
-        float maxWidthDip = vertical ? taskbar_detail::kVerticalBaseLengthDip : kMaxWidthDip;
+        // 用户长度只缩放基准最大长度；标准最小长度不超过它，压缩下限与避让规则保持不变。
+        float maxWidthDip = embeddedBaseLengthDip(vertical);
+        float minWidthDip =
+            std::min(vertical ? kVerticalMinLengthDip : kMinWidthDip, maxWidthDip);
         float compressedMinWidthDip = minWidthDip * kCompressedMinWidthRatio;
         if (embeddedResourceOnly()) {
             minWidthDip = 0.0f;
@@ -2476,6 +2484,33 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             hoverTip_.hide();
         }
         syncFloatingWindowStyle();
+        requestFrameAndFlush();
+    }
+
+    // 内嵌模式封面与歌词的基准长度；悬浮竖向胶囊与沉浸、Dock 模式不使用此设置。
+    float embeddedBaseLengthDip(bool vertical) const {
+        if (vertical)
+            return taskbar_detail::kVerticalBaseLengthDip *
+                   std::clamp(embeddedVerticalLengthPercent_, kEmbeddedVerticalLengthPercentMin,
+                              kEmbeddedVerticalLengthPercentMax) /
+                   100.0f;
+        return kMaxWidthDip *
+               std::clamp(embeddedWidthPercent_, kEmbeddedWidthPercentMin,
+                          kEmbeddedWidthPercentMax) /
+               100.0f;
+    }
+
+    // 只改变放置的最大长度：重新走现有定位入口，空间不足时仍按原规则压缩、迁移或隐藏。
+    void setEmbeddedLength(int widthPercent, int verticalLengthPercent) {
+        if (embeddedWidthPercent_ == widthPercent &&
+            embeddedVerticalLengthPercent_ == verticalLengthPercent)
+            return;
+        embeddedWidthPercent_ = widthPercent;
+        embeddedVerticalLengthPercent_ = verticalLengthPercent;
+        if (isFloatingView() || isExpandedView())
+            return;
+        requestInvalidation(RenderInvalidation::Text);
+        adjustPosition();
         requestFrameAndFlush();
     }
 
@@ -5636,7 +5671,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             hovered && controlsOnHover_ && hoverControlStyle_ == HoverControlStyle::Inline,
             media.canSwitchSource, resourceHeight, songInfoVisible_,
             resourcePanel_.visibility().placement, verticalResourceOnly(),
-            inlineProgressAvailable());
+            inlineProgressAvailable(),
+            isFloatingView() ? taskbar_detail::kVerticalBaseLengthDip
+                             : embeddedBaseLengthDip(true));
     }
 
     bool pinnedInlineControlsConfigured() const {

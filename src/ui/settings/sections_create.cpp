@@ -111,7 +111,7 @@ void SettingsSections::createTaskbarModeRows() {
         state.multiMonitorConnected && (!monitorActive || state.monitorDisableAllowed);
     Row& applyAll = addButton(
         kTaskbarModePage, kIdApplyMonitorToAll, L"同步到全部显示器",
-        L"将当前显示器的模式、背景、Dock 位置与资源监视配置应用到全部已连接显示器。",
+        L"将当前显示器的模式、内嵌歌词长度、背景、Dock 位置与资源监视配置应用到全部已连接显示器。",
         L"应用到全部", kRowTallH);
     applyAll.enabled = state.multiMonitorConnected;
     addHeader(kTaskbarModePage, L"展示模式");
@@ -121,6 +121,11 @@ void SettingsSections::createTaskbarModeRows() {
     addRadio(kTaskbarModePage, kIdAppBarEdge, L"Dock 位置", nullptr,
              {L"顶部", L"底部"}, std::clamp(state.appBarEdge, 0, 1),
              monitorActive && state.taskbarViewMode == 2, kRowH);
+    addHeader(kTaskbarModePage, L"内嵌模式");
+    addSlider(kTaskbarModePage, kIdEmbeddedLength, L"", 0,
+              monitorActive && state.editingMonitorHasTaskbar && state.taskbarViewMode == 0,
+              L"", kRowTallH);
+    updateEmbeddedLengthRow();
     addHeader(kTaskbarModePage, L"悬浮模式");
     const bool floatingActive = monitorActive && state.taskbarViewMode == 3;
     addRadio(kTaskbarModePage, kIdFloatingStyle, L"悬浮样式", nullptr,

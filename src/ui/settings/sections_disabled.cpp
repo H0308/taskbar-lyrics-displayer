@@ -178,6 +178,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (viewMode != 2)
             return requireOption(kIdTaskbarViewMode, L"Dock 模式");
         return say(kBlurUnsupported);
+    case kIdEmbeddedLength:
+        if (!hasTaskbar)
+            return say(kNoSystemTaskbar);
+        return requireOption(kIdTaskbarViewMode, L"内嵌");
     case kIdImmersiveBackgroundAdjustment:
     case kIdImmersiveBackgroundBlur:
         if (!hasTaskbar)

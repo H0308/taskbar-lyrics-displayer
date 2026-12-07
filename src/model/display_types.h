@@ -206,6 +206,14 @@ struct FloatingLayout {
 inline constexpr int kFloatingBarScaleMin = 50;
 inline constexpr int kFloatingBarScaleMax = 200;
 
+// 内嵌模式歌词区长度占默认值的百分比：横向调宽度，竖向调高度。只改变放置的最大长度，
+// 避让、压缩下限与迁移规则不变；下限保证缩到最小时仍不低于原有的标准最小长度。
+inline constexpr int kEmbeddedLengthPercentDefault = 100;
+inline constexpr int kEmbeddedWidthPercentMin = 60;
+inline constexpr int kEmbeddedWidthPercentMax = 200;
+inline constexpr int kEmbeddedVerticalLengthPercentMin = 70;
+inline constexpr int kEmbeddedVerticalLengthPercentMax = 150;
+
 enum class RenderMode {
     Normal = 0,
     Low = 1,

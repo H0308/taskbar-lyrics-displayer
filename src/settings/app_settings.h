@@ -18,6 +18,9 @@ struct MonitorTaskbarSettings {
     TaskbarAnchorEdge taskbarAnchorEdge = TaskbarAnchorEdge::End;
     AppBarEdge appBarEdge = AppBarEdge::Top;
     FloatingLayout floating;
+    // 横向与竖向分别保存，任务栏方向变化时互不覆盖。
+    int embeddedWidthPercent = kEmbeddedLengthPercentDefault;
+    int embeddedVerticalLengthPercent = kEmbeddedLengthPercentDefault;
     int immersiveBackgroundBlur = 88;
     int dockBackgroundBlur = 88;
     int immersiveBackgroundAdjustment = 0;
