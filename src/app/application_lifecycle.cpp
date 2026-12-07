@@ -149,6 +149,12 @@ void App::dispatchThreadMessage(const MSG& msg) {
     } else if (msg.message == kMsgAiModelListReady) {
         onAiModelListReady(
             std::unique_ptr<AiModelListPayload>(reinterpret_cast<AiModelListPayload*>(msg.lParam)));
+    } else if (msg.message == kMsgCacheUsageReady) {
+        onCacheUsageReady(
+            std::unique_ptr<CacheUsagePayload>(reinterpret_cast<CacheUsagePayload*>(msg.lParam)));
+    } else if (msg.message == kMsgCacheCleanupReady) {
+        onCacheCleanupReady(std::unique_ptr<CacheCleanupPayload>(
+            reinterpret_cast<CacheCleanupPayload*>(msg.lParam)));
     } else if (msg.message == kMsgCoverReady) {
         playback_.onCoverReady(
             std::unique_ptr<CoverPayload>(reinterpret_cast<CoverPayload*>(msg.lParam)));

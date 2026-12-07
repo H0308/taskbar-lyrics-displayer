@@ -1067,15 +1067,18 @@ std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& 
         aiApiKeyConfigured_ = false;
         return std::nullopt;
     }
-    const std::wstring dir = configDir();
-    if (!dir.empty())
-        options.cacheDir = dir + L"\\ai_track_match";
+    options.cacheDir = aiTrackMatchCacheDir();
     return options;
 }
 
 std::wstring App::aiSecondaryCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_secondary_lyrics";
+}
+
+std::wstring App::aiTrackMatchCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\ai_track_match";
 }
 
 void App::showAiTargetLanguageMenu() {
@@ -1140,9 +1143,7 @@ std::optional<ManualSearchAiService> App::manualSearchAiService() {
         return std::nullopt;
     }
     value.secondaryCacheDir = aiSecondaryCacheDir();
-    const std::wstring dir = configDir();
-    if (!dir.empty())
-        value.trackMatchCacheDir = dir + L"\\ai_track_match";
+    value.trackMatchCacheDir = aiTrackMatchCacheDir();
     return value;
 }
 
@@ -2076,6 +2077,8 @@ SettingsState App::currentSettingsState() const {
     st.aiApiKeyConfigured = aiApiKeyConfigured_;
     st.aiConnectionTesting = aiConnectionTesting_;
     st.aiConnectionStatus = aiConnectionStatus_;
+    st.cacheCleanupRunning = cacheCleanupRunning_;
+    st.cacheCleanupStatus = cacheCleanupStatus_;
     st.qqLocalLyricsEnabled = settings_.qqLocalLyricsEnabled_;
     st.qqLocalLyricsPersistOrder = settings_.qqLocalLyricsPersistOrder_;
     st.qqLocalLyricsPath = settings_.qqLocalLyricsPath_;
@@ -2243,6 +2246,7 @@ SettingsActions App::buildSettingsActions() {
     act.onPickAiModel = [this] { fetchAiModels(); };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };
     act.onTestAiConnection = [this] { testAiConnection(); };
+    act.onClearCache = [this] { showCacheCleanupMenu(); };
     act.onTickTickEnabled = [this](bool on) { applyTickTickEnabled(on); };
     act.onEditTickTickApiToken = [this] { editTickTickApiToken(); };
     act.onTickTickConnect = [this] { idle_.connectTickTick(); };

@@ -734,6 +734,23 @@ void RuntimeLogger::openDirectory() const {
         ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+std::vector<cache_cleanup::FileRule> RuntimeLogger::historyFileRules() const {
+    std::wstring directoryCopy;
+    std::wstring sessionCopy;
+    if (impl_) {
+        std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
+        directoryCopy = impl_->directory;
+        sessionCopy = impl_->sessionFileName;
+    }
+    std::vector<cache_cleanup::FileRule> rules;
+    if (!directoryCopy.empty())
+        rules.push_back({directoryCopy, kLogPrefix, kLogExtension, sessionCopy});
+    const std::wstring legacy = legacyDefaultDirectory();
+    if (!legacy.empty() && _wcsicmp(legacy.c_str(), directoryCopy.c_str()) != 0)
+        rules.push_back({legacy, kLogPrefix, kLogExtension, sessionCopy});
+    return rules;
+}
+
 void RuntimeLogger::setPlayback(const std::wstring& title, const std::wstring& artist,
                                 int64_t durationMs, bool active) {
     if (!impl_)

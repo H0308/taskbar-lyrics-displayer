@@ -548,6 +548,10 @@ void SettingsSections::onCommand(int id, int option) {
         if (actions.onChooseFullscreenRenderModeMonitor)
             actions.onChooseFullscreenRenderModeMonitor();
         break;
+    case kIdCacheCleanup:
+        if (actions.onClearCache)
+            actions.onClearCache();
+        break;
     case kIdFullscreenRenderMode:
         state.fullscreenRenderMode = std::clamp(row->selected, 0, 2);
         if (actions.onFullscreenRenderMode)

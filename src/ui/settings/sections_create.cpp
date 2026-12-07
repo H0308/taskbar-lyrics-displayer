@@ -410,6 +410,9 @@ void SettingsSections::createPerformanceRows() {
     addRadio(kPerformancePage, kIdFullscreenRenderMode, L"全屏时目标模式", nullptr,
              {L"低渲染", L"完全停止", L"极简"}, std::clamp(state.fullscreenRenderMode, 0, 2),
              state.fullscreenRenderModeEnabled, kRowH);
+    addHeader(kPerformancePage, L"存储");
+    addButton(kPerformancePage, kIdCacheCleanup, L"清除缓存", L"", L"选择内容…", kRowTallH);
+    updateCacheCleanupRow();
 }
 
 void SettingsSections::create() {

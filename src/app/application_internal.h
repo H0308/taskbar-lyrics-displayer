@@ -37,6 +37,7 @@
 #include "idle/idle_controller.h"
 #include "app/messages.h"
 #include "app/presentation_model.h"
+#include "util/cache_cleanup.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -52,6 +53,7 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <array>
 #include <cstdio>
 #include <cwctype>
 #include <exception>
@@ -200,6 +202,21 @@ struct AiModelListPayload {
     AiModelListResult result;
 };
 
+// 设置页「清除缓存」可选的内容，顺序即菜单顺序。
+enum class CacheKind { OnlineLyrics, AiSecondary, AiTrackMatch, RuntimeLogs, IdleData, ManualLyrics };
+inline constexpr int kCacheKindCount = 6;
+
+struct CacheUsagePayload {
+    uint64_t revision = 0;
+    std::array<cache_cleanup::Usage, kCacheKindCount> usage{};
+};
+
+struct CacheCleanupPayload {
+    cache_cleanup::RemovalResult files;
+    size_t onlineLyrics = 0;
+    bool idleData = false;
+};
+
 class App {
 public:
     App() = default;
@@ -300,6 +317,15 @@ private:
     uint64_t aiModelListRevision_ = 0;
     std::wstring aiModelStatus_;
     POINT aiModelMenuPoint_{};
+
+    // 清除缓存：勾选项只在本次菜单内有效；占用统计按版本接收；清除结果仅本次运行显示。
+    std::array<bool, kCacheKindCount> cacheCleanupSelection_{};
+    uint64_t cacheCleanupMenuSerial_ = 0;
+    uint64_t cacheUsageRevision_ = 0;
+    bool cacheUsageReady_ = false;
+    std::array<cache_cleanup::Usage, kCacheKindCount> cacheUsage_{};
+    bool cacheCleanupRunning_ = false;
+    std::wstring cacheCleanupStatus_;
 
     bool backgroundBlurSettingsSavePending_ = false;
     bool immersiveBackgroundBlurLogPending_ = false;
@@ -617,6 +643,15 @@ private:
     std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                            bool identifyFirst);
     std::wstring aiSecondaryCacheDir() const;
+    std::wstring aiTrackMatchCacheDir() const;
+    std::vector<cache_cleanup::FileRule> cacheFileRules(CacheKind kind);
+    void showCacheCleanupMenu();
+    std::vector<fluent::FluentMenuItem> cacheCleanupMenuItems() const;
+    void onCacheCleanupMenuCommand(int id);
+    void requestCacheUsage();
+    void onCacheUsageReady(std::unique_ptr<CacheUsagePayload> payload);
+    void confirmCacheCleanup();
+    void onCacheCleanupReady(std::unique_ptr<CacheCleanupPayload> payload);
     void showAiTargetLanguageMenu();
     void showAiTranslationStyleMenu();
     std::vector<fluent::FluentMenuItem> aiTranslationStyleMenuItems(int idBase) const;

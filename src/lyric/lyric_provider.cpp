@@ -1622,6 +1622,31 @@ void LyricProvider::setManualOverrideDir(const std::wstring& dir) {
     impl_->overrideDir = dir;
 }
 
+size_t LyricProvider::onlineCacheCount() const {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    return impl_->cache.size();
+}
+
+size_t LyricProvider::clearOnlineCache() {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    const size_t count = impl_->cache.size();
+    impl_->cache.clear();
+    impl_->lru.clear();
+    impl_->lruIt.clear();
+    return count;
+}
+
+cache_cleanup::FileRule LyricProvider::manualOverrideFileRule() const {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    return {impl_->overrideDir, L"", L".json", L""};
+}
+
+cache_cleanup::RemovalResult LyricProvider::clearManualOverrides() {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    impl_->manualOverrides.clear();
+    return cache_cleanup::removeFiles({{impl_->overrideDir, L"", L".json", L""}});
+}
+
 void LyricProvider::setQqLocalLyricsConfig(bool enabled, const std::wstring& dir) {
     std::lock_guard<std::mutex> lk(impl_->mtx);
     if (impl_->qqLocalLyricsEnabled == enabled && impl_->qqLocalLyricsDir == dir)

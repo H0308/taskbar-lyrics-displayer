@@ -123,6 +123,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/word_wave_renderer.cpp
     src/update/update_service.cpp
     src/util/base64.cpp
+    src/util/cache_cleanup.cpp
     src/util/credential_store.cpp
     src/util/dominant_color.cpp
 )
@@ -178,6 +179,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/lyric_typesetter.cpp
     src/ui/taskbar/ai_marker_inline.cpp
     src/app/application_dialogs.cpp
+    src/app/application_cache_cleanup.cpp
     src/app/application_lifecycle.cpp
     src/app/application_presentation.cpp
     src/app/application_settings.cpp
@@ -261,6 +263,7 @@ target_link_libraries(WindowsTaskbarLyrics PRIVATE
 if(BUILD_TESTING)
     add_executable(WindowsTaskbarLyricsParserTests
         tests/test_main.cpp
+        tests/cache_cleanup_tests.cpp
         tests/lrc_parser_tests.cpp
         tests/lyric_sources_and_local_tests.cpp
         tests/settings_logic_tests.cpp

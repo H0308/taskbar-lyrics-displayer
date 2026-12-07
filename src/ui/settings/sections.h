@@ -31,6 +31,7 @@ public:
     void updateIdleQuoteSourceRow();
     void updateIdleRowsEnabled();
     void updateCompactLyricRows();
+    void updateCacheCleanupRow();
 
 private:
     Row& addRow(int page, int id, ControlKind kind, const wchar_t* text, const wchar_t* hint,

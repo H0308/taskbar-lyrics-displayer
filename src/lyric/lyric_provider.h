@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "lyric/lyric_types.h"
 #include "media/smtc_monitor.h"
+#include "util/cache_cleanup.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -162,6 +163,15 @@ public:
 
     // 设置手动歌词的持久化目录；每首歌保存为独立文件，请求歌词时按 key 查找对应文件
     void setManualOverrideDir(const std::wstring& dir);
+
+    // 在线歌词内存缓存的歌曲数；清除后返回清除的数量，不影响手动歌词和正在显示的歌词。
+    size_t onlineCacheCount() const;
+    size_t clearOnlineCache();
+
+    // 手动歌词文件的匹配规则，供统计占用。
+    cache_cleanup::FileRule manualOverrideFileRule() const;
+    // 删除全部手动歌词文件并清空已载入的记录；持锁执行，避免删除期间被请求重新载入。
+    cache_cleanup::RemovalResult clearManualOverrides();
 
     // 设置 QQ 音乐本地 QRC 来源；仅影响 QQ 请求，未启用或目录为空时保持原有在线链路。
     void setQqLocalLyricsConfig(bool enabled, const std::wstring& dir);

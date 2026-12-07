@@ -298,6 +298,19 @@ void SettingsSections::updateIdleQuoteSourceRow() {
     }
 }
 
+void SettingsSections::updateCacheCleanupRow() {
+    if (auto* row = findRow(kIdCacheCleanup)) {
+        row->hint = state.cacheCleanupStatus.empty()
+                        ? L"选择要清除的歌词缓存、AI 结果和历史日志等内容，当前显示的歌词不受影响。"
+                        : state.cacheCleanupStatus;
+        row->showHint = true;
+        row->minHeight = kRowTallH;
+        row->height = row->minHeight;
+        row->controlText = state.cacheCleanupRunning ? L"清除中…" : L"选择内容…";
+        row->enabled = !state.cacheCleanupRunning;
+    }
+}
+
 int SettingsSections::idleTextMode() const {
     return std::clamp(state.idleTextMode, 0, 1);
 }
@@ -560,6 +573,7 @@ void SettingsSections::update(const SettingsState& s) {
     syncSongToastRows(s);
     settings_ui::updateLyricRows(rows[kLyricsPage], s);
     settings_ui::updateAiRows(rows[kAiPage], s);
+    updateCacheCleanupRow();
     updateImmersiveRowsEnabled();
 }
 

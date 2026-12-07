@@ -224,6 +224,26 @@ void IdleController::refreshHolidayCalendar(bool force) {
         });
 }
 
+bool IdleController::hasCachedData() const {
+    return !settings_.idleQuoteCacheText_.empty() || !settings_.holidayCalendar_.empty() ||
+           settings_.holidayCalendarUpdatedAt_ > 0;
+}
+
+void IdleController::clearCachedData() {
+    settings_.idleQuoteCacheSource_.clear();
+    settings_.idleQuoteCachePeriod_.clear();
+    settings_.idleQuoteCacheText_.clear();
+    settings_.idleQuoteCacheOrigin_.clear();
+    settings_.idleQuoteCacheUuid_.clear();
+    settings_.holidayCalendarYear_ = 0;
+    settings_.holidayCalendarUpdatedAt_ = 0;
+    settings_.holidayCalendar_.clear();
+    // 清除上次请求记录，下次定时检查即可重新获取节假日数据，不必等待重试间隔。
+    state_.holidayRequestYear_ = 0;
+    state_.holidayRequestAttemptAt_ = 0;
+    save_();
+}
+
 IdleDayType IdleController::todayDayType() const {
     const std::tm local = localNow();
     const std::string today = localDateKey(local);

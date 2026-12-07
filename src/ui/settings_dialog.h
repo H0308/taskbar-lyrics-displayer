@@ -81,6 +81,8 @@ struct SettingsState {
     bool fullscreenRenderModeEnabled = false;
     int fullscreenRenderMode = 1; // 0 低渲染 1 完全停止 2 极简
     std::wstring fullscreenRenderModeMonitorLabel;
+    bool cacheCleanupRunning = false;
+    std::wstring cacheCleanupStatus; // 最近一次清除结果，非空时替代默认提示
     bool taskbarContextMenu = true;
     bool hoverControls = true;
     int hoverControlStyle = 0; // 0 内嵌控件 1 媒体卡片
@@ -203,6 +205,7 @@ struct SettingsActions {
     std::function<void(bool)> onFullscreenRenderModeEnabled;
     std::function<void(int)> onFullscreenRenderMode;
     std::function<void()> onChooseFullscreenRenderModeMonitor;
+    std::function<void()> onClearCache; // 弹出缓存选择菜单
     std::function<void(bool)> onTaskbarContextMenu;
     std::function<void(bool)> onHoverControls;
     std::function<void(int)> onHoverControlStyle;

@@ -60,6 +60,7 @@ inline constexpr int kIdSimulateWordByWord = 521;
 inline constexpr int kIdFullscreenRenderModeEnabled = 514;
 inline constexpr int kIdFullscreenRenderMode = 515;
 inline constexpr int kIdFullscreenRenderModeMonitor = 516;
+inline constexpr int kIdCacheCleanup = 544;
 inline constexpr int kIdTaskbarTheme = 424;
 inline constexpr int kIdWindowTheme = 425;
 inline constexpr int kIdDoubleLine = 430;

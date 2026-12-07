@@ -1,5 +1,7 @@
 #pragma once
 
+#include "util/cache_cleanup.h"
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -64,6 +66,8 @@ public:
     std::wstring directory() const;
     int retentionDays() const;
     void openDirectory() const;
+    // 历史日志文件的匹配规则（当前目录与旧版默认目录），排除本次运行正在写入的文件。
+    std::vector<cache_cleanup::FileRule> historyFileRules() const;
 
     void setPlayback(const std::wstring& title, const std::wstring& artist,
                      int64_t durationMs, bool active);

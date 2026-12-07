@@ -91,6 +91,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return settings_icon::Kind::RenderMode;
     case kIdFrameRate:
         return settings_icon::Kind::Refresh;
+    case kIdCacheCleanup:
+        return settings_icon::Kind::Folder;
     case kIdTaskbarContextMenu:
     case kIdTaskbarViewMode:
     case kIdSongTransitionEnabled:

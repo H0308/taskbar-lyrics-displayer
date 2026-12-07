@@ -68,6 +68,9 @@ public:
     void prepareIdleApps();
     bool holidayCalendarFresh(int year) const;
     void refreshHolidayCalendar(bool force);
+    // 本地保存的每日一言与节假日数据。清除后当前显示内容保留，按既有刷新时机重新获取。
+    bool hasCachedData() const;
+    void clearCachedData();
     IdleDayType todayDayType() const;
     std::wstring defaultIdleWelcome() const;
     bool tickTickEffectiveEnabled() const;

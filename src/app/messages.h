@@ -22,5 +22,7 @@ constexpr UINT kMsgAiSecondaryReady = WM_APP + 18;
 constexpr UINT kMsgAiConnectionTestReady = WM_APP + 19;
 constexpr UINT kMsgAiModelListReady = WM_APP + 20;
 constexpr UINT kMsgAiTrackMatchReady = WM_APP + 21;
+constexpr UINT kMsgCacheUsageReady = WM_APP + 22;
+constexpr UINT kMsgCacheCleanupReady = WM_APP + 23;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;
