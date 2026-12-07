@@ -815,6 +815,7 @@ void App::showManualSearch(HINSTANCE inst) {
             std::move(result), snap, std::move(ai.translation), std::move(ai.romanization),
             SecondaryVersion{true, ai.translationStyle});
         syncAiSecondary();
+        syncAiSyllables();
     });
     manualSearchDialog->show();
 }

@@ -6,12 +6,12 @@ namespace {
 constexpr int kCacheCleanupConfirmCommand = 100;
 
 constexpr const wchar_t* kCacheMenuLabels[kCacheKindCount] = {
-    L"在线歌词缓存",         L"AI 翻译与罗马音",     L"AI 歌曲识别结果",
+    L"在线歌词缓存",         L"AI 翻译、罗马音与音节估算", L"AI 歌曲识别结果",
     L"历史运行日志",         L"每日一言与节假日数据", L"手动选择的歌词（删除后无法恢复）",
 };
 
 constexpr const wchar_t* kCacheNames[kCacheKindCount] = {
-    L"在线歌词缓存", L"AI 翻译与罗马音",     L"AI 歌曲识别结果",
+    L"在线歌词缓存", L"AI 翻译、罗马音与音节估算", L"AI 歌曲识别结果",
     L"历史运行日志", L"每日一言与节假日数据", L"手动选择的歌词",
 };
 
@@ -34,10 +34,14 @@ std::wstring cacheUsageText(CacheKind kind, const cache_cleanup::Usage& usage, b
 
 std::vector<cache_cleanup::FileRule> App::cacheFileRules(CacheKind kind) {
     switch (kind) {
-    case CacheKind::AiSecondary:
-        if (const std::wstring dir = aiSecondaryCacheDir(); !dir.empty())
-            return {{dir, L"", L".json", L""}};
-        return {};
+    case CacheKind::AiSecondary: {
+        std::vector<cache_cleanup::FileRule> rules;
+        for (const std::wstring& dir : {aiSecondaryCacheDir(), aiSyllableTimingCacheDir()}) {
+            if (!dir.empty())
+                rules.push_back({dir, L"", L".json", L""});
+        }
+        return rules;
+    }
     case CacheKind::AiTrackMatch:
         if (const std::wstring dir = aiTrackMatchCacheDir(); !dir.empty())
             return {{dir, L"", L".json", L""}};

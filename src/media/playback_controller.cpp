@@ -2,6 +2,7 @@
 #include "media/player_source.h"
 #include "media/track_identity.h"
 #include "logging/runtime_logger.h"
+#include "lyric/simulated_karaoke.h"
 #include "util/dominant_color.h"
 #include <algorithm>
 #include <utility>
@@ -797,6 +798,7 @@ const AiSecondaryTaskState& PlaybackController::aiSecondaryTask(AiSecondaryKind 
 void PlaybackController::resetAiSecondary() {
     state_.aiTranslation_ = {};
     state_.aiRomanization_ = {};
+    state_.aiSyllables_ = {};
     state_.shownTranslation_ = {};
     state_.shownRomanization_ = {};
     state_.translationChoice_.reset();
@@ -952,4 +954,86 @@ bool PlaybackController::showSourceSecondary(AiSecondaryKind kind) {
     publish_(snap, {.lyricsChanged = true, .refreshSettings = true});
     logState_(snap);
     return true;
+}
+
+bool PlaybackController::aiSyllablesRequestable() const {
+    return !state_.aiSyllables_.pending && !state_.aiSyllables_.attempted &&
+           !state_.lyricLoading_ && !state_.currentKey.empty() && !state_.currentLyrics_.empty();
+}
+
+bool PlaybackController::requestAiSyllables(const AiServiceConfig& service,
+                                            const std::wstring& cacheDir) {
+    if (!aiSyllablesRequestable())
+        return false;
+    AiSyllableTaskState& task = state_.aiSyllables_;
+    task.attempted = true;
+    AiSyllableRequest request;
+    request.service = service;
+    request.cacheDir = cacheDir;
+    request.lines.reserve(state_.currentLyrics_.size());
+    size_t requested = 0;
+    for (const auto& line : state_.currentLyrics_) {
+        auto& tokens = request.lines.emplace_back();
+        if (line.chars.empty() && lyric_timing::needsSyllableEstimate(line.text))
+            tokens = lyric_timing::vocalTokens(line.text);
+        requested += tokens.empty() ? 0 : 1;
+    }
+    if (requested == 0)
+        return false;
+    task.pending = true;
+    task.generation = ++state_.aiGeneration_;
+    auto postResult = [threadId = mainThread_, key = state_.currentKey,
+                       requestGeneration = state_.requestGeneration_,
+                       aiGeneration = task.generation,
+                       hash = ai_secondary::contentHash(state_.currentLyrics_)](
+                          AiSyllableResult result) {
+        auto* payload =
+            new AiSyllablePayload{key, requestGeneration, aiGeneration, hash, std::move(result)};
+        if (!PostThreadMessageW(threadId, kMsgAiSyllablesReady, 0,
+                                reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    };
+    runtime_log::writef(L"[lyric][ai-syllable] request lines=%zu: %s", requested,
+                        state_.currentKey.c_str());
+    aiSyllableProvider_.requestAsync(std::move(request), std::move(postResult));
+    return true;
+}
+
+void PlaybackController::onAiSyllablesReady(std::unique_ptr<AiSyllablePayload> payload) {
+    if (!payload || payload->key != state_.currentKey ||
+        payload->requestGeneration != state_.requestGeneration_)
+        return;
+    AiSyllableTaskState& task = state_.aiSyllables_;
+    if (!task.pending || task.generation != payload->aiGeneration)
+        return;
+    task.pending = false;
+    SmtcSnapshot snap = snapshot_();
+    if (!payload->result.ok || !matchesCurrentTrack(snap) ||
+        payload->contentHash != ai_secondary::contentHash(state_.currentLyrics_))
+        return;
+    auto& counts = payload->result.counts;
+    size_t applied = 0;
+    for (size_t i = 0; i < state_.currentLyrics_.size() && i < counts.size(); ++i) {
+        if (counts[i].empty())
+            continue;
+        state_.currentLyrics_[i].syllableCounts = std::move(counts[i]);
+        ++applied;
+    }
+    if (applied == 0)
+        return;
+    runtime_log::writef(L"[lyric][ai-syllable] applied lines=%zu source=%ls: %s", applied,
+                        payload->result.fromCache ? L"cache" : L"service",
+                        state_.currentKey.c_str());
+    publish_(snap, {.lyricsChanged = true});
+}
+
+void PlaybackController::clearAiSyllables() {
+    state_.aiSyllables_ = {};
+    bool changed = false;
+    for (auto& line : state_.currentLyrics_) {
+        changed = changed || !line.syllableCounts.empty();
+        line.syllableCounts.clear();
+    }
+    if (changed)
+        publish_(snapshot_(), {.lyricsChanged = true});
 }

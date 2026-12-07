@@ -85,6 +85,7 @@ inline constexpr int kIdAiAlwaysTranslate = 541;
 inline constexpr int kIdAiTrackMatchEnabled = 542;
 inline constexpr int kIdAiTrackMatchFirstPlayers = 543;
 inline constexpr int kIdAiServiceEnabled = 545;
+inline constexpr int kIdAiSyllableTimingEnabled = 555;
 inline constexpr int kIdGenericSmtcEnabled = 518;
 inline constexpr int kIdGenericSmtcFilterMode = 519;
 inline constexpr int kIdGenericSmtcApps = 520;

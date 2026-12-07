@@ -40,6 +40,11 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addButton(kIdAiTranslationStyle, L"翻译版本",
                       L"AI 翻译使用简体中文：标准、诗意为普通话译文，方言版本输出对应方言。以中文为主的歌词不提供 AI 翻译。",
                       L"标准", kRowTallH);
+    builder.addHeader(L"逐字模拟");
+    builder.addRow(
+        kIdAiSyllableTimingEnabled, ControlKind::Toggle, L"AI 估算逐字节奏",
+        L"开启「逐行歌词模拟逐字效果」后，含英文、日文等外文的逐行歌词由 AI 估算每个词的音节数来分配逐字时长；会发送歌词原文。",
+        40.0f, kRowTallH);
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
@@ -104,6 +109,10 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->checked = s.aiTrackMatchEnabled;
         row->enabled = on && (s.aiTrackMatchEnabled || aiServiceConfigured(s));
     }
+    if (auto* row = findRow(kIdAiSyllableTimingEnabled)) {
+        row->checked = s.aiSyllableTimingEnabled;
+        row->enabled = on && (s.aiSyllableTimingEnabled || aiServiceConfigured(s));
+    }
     if (auto* row = findRow(kIdAiTrackMatchFirstPlayers)) {
         row->minHeight = playerListHeight(s.aiTrackMatchFirstPlayers.size());
         row->height = row->minHeight;
@@ -153,6 +162,13 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
         updateAiRows(rows, state);
         if (actions.onAiTrackMatchEnabled)
             actions.onAiTrackMatchEnabled(row->checked);
+        break;
+    case kIdAiSyllableTimingEnabled:
+        row->checked = !row->checked;
+        state.aiSyllableTimingEnabled = row->checked;
+        updateAiRows(rows, state);
+        if (actions.onAiSyllableTimingEnabled)
+            actions.onAiSyllableTimingEnabled(row->checked);
         break;
     case kIdAiTrackMatchFirstPlayers:
         if (option >= 0) {

@@ -77,6 +77,9 @@ void App::updateRuntimeLogState(const SmtcSnapshot& snap) {
                           : std::wstring(L" · 翻译");
         if (state.currentHasRomanization_)
             format += anyLine(&LyricLine::romanizationAi) ? L" · 罗马音（AI 生成）" : L" · 罗马音";
+        if (std::any_of(state.currentLyrics_.begin(), state.currentLyrics_.end(),
+                        [](const LyricLine& value) { return !value.syllableCounts.empty(); }))
+            format += L" · 逐字节奏（AI 估算）";
     }
     const auto& info = state.currentLyricInfo_;
     const auto offset = info.timingOffsetMs + info.sourceOffsetMs;

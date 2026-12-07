@@ -1162,6 +1162,7 @@ void App::applyAiServiceEnabled(bool on) {
     saveSettings();
     // 关闭时撤下 AI 辅助歌词并作废在途识别；开启时按保留的各项开关恢复。
     syncAiSecondary();
+    syncAiSyllables();
     if (on)
         playback_.startAiTrackMatch();
     else
@@ -1201,6 +1202,31 @@ void App::applyAiTrackMatchEnabled(bool on) {
     refreshSettingsDialog(true);
 }
 
+void App::applyAiSyllableTimingEnabled(bool on) {
+    settings_.aiSyllableTimingEnabled_ = on;
+    logSettingBool(L"ai-syllable-timing", on);
+    saveSettings();
+    syncAiSyllables();
+    refreshSettingsDialog(true);
+}
+
+void App::syncAiSyllables() {
+    if (!settings_.simulateWordByWordLyrics_ || !settings_.aiSyllableTimingEnabled_ ||
+        !aiServiceActive()) {
+        playback_.clearAiSyllables();
+        return;
+    }
+    if (!playback_.aiSyllablesRequestable())
+        return;
+    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
+    if (!ai_secondary::loadApiKey(service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return;
+    }
+    playback_.requestAiSyllables(service, aiSyllableTimingCacheDir());
+}
+
 std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                             bool identifyFirst) {
     if (!settings_.aiTrackMatchEnabled_ || !aiServiceActive() ||
@@ -1224,6 +1250,11 @@ std::wstring App::aiSecondaryCacheDir() const {
 std::wstring App::aiTrackMatchCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_track_match";
+}
+
+std::wstring App::aiSyllableTimingCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\ai_syllable_timing";
 }
 
 std::vector<fluent::FluentMenuItem> App::aiTranslationStyleMenuItems(int idBase) const {
@@ -1418,6 +1449,7 @@ void App::editAiServiceField(int field) {
         }
         resetAiServiceStatus();
         syncAiSecondary();
+        syncAiSyllables();
         refreshSettingsDialog(true);
     });
     aiServiceFieldDialog_ = std::move(dialog);
@@ -1549,6 +1581,7 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
                                  aiConnectionTesting_ = false;
                                  aiConnectionStatus_.clear();
                                  syncAiSecondary();
+                                 syncAiSyllables();
                                  refreshSettingsDialog(true);
                              });
 }
@@ -2212,6 +2245,7 @@ SettingsState App::currentSettingsState() const {
     st.aiTranslationStyle = static_cast<int>(settings_.aiTranslationStyle_);
     st.aiAlwaysTranslate = settings_.aiAlwaysTranslate_;
     st.aiTrackMatchEnabled = settings_.aiTrackMatchEnabled_;
+    st.aiSyllableTimingEnabled = settings_.aiSyllableTimingEnabled_;
     st.aiTrackMatchFirstPlayers = settings_.aiTrackMatchFirstPlayers_;
     prepareGenericSmtcRuleIcons(st.aiTrackMatchFirstPlayers);
     st.aiBaseUrl = settings_.aiBaseUrl_;
@@ -2335,6 +2369,7 @@ SettingsActions App::buildSettingsActions() {
         settings_.simulateWordByWordLyrics_ = on;
         logSettingBool(L"simulate-word-by-word-lyrics", on);
         commitAppearanceSettings();
+        syncAiSyllables();
     };
     act.onSpectrumEffect = [this](int effect, bool on) { applySpectrumEffect(effect, on); };
     act.onSpectrumBackground = [this](bool on) { applySpectrumBackground(on); };
@@ -2399,6 +2434,7 @@ SettingsActions App::buildSettingsActions() {
     act.onPickAiTranslationStyle = [this] { showAiTranslationStyleMenu(); };
     act.onAiAlwaysTranslate = [this](bool on) { applyAiAlwaysTranslate(on); };
     act.onAiTrackMatchEnabled = [this](bool on) { applyAiTrackMatchEnabled(on); };
+    act.onAiSyllableTimingEnabled = [this](bool on) { applyAiSyllableTimingEnabled(on); };
     act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
     act.onPickAiModel = [this] { fetchAiModels(); };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };

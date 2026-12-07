@@ -144,6 +144,7 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdFontColor:
         return settings_icon::Kind::Color;
     case kIdSimulateWordByWord:
+    case kIdAiSyllableTimingEnabled:
         return settings_icon::Kind::WordByWord;
     case kIdFloatingCardFollowAlbum:
     case kIdFollowAlbum:

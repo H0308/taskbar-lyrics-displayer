@@ -4,6 +4,7 @@
 #include "media/smtc_monitor.h"
 #include "lyric/cover_provider.h"
 #include "lyric/ai_secondary_lyric.h"
+#include "lyric/ai_syllable_timing.h"
 #include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
@@ -43,6 +44,21 @@ struct AiTrackMatchPayload {
     std::wstring key;
     uint64_t requestGeneration = 0;
     AiTrackMatchResult result;
+};
+
+struct AiSyllablePayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    uint64_t aiGeneration = 0;
+    uint64_t contentHash = 0;
+    AiSyllableResult result;
+};
+
+// 当前歌词的 AI 音节估算状态；每份歌词最多请求一次，歌词内容变化或关闭功能时重置。
+struct AiSyllableTaskState {
+    bool pending = false;
+    bool attempted = false;
+    uint64_t generation = 0;
 };
 
 // 每个歌词请求代次最多识别一次；代次变化即视为未尝试，无需在各切歌路径单独清理。
@@ -104,6 +120,7 @@ struct PlaybackState {
     bool currentHasRomanization_ = false;
     AiSecondaryTaskState aiTranslation_;
     AiSecondaryTaskState aiRomanization_;
+    AiSyllableTaskState aiSyllables_;
     SecondaryVersion shownTranslation_;  // 当前显示的翻译版本
     SecondaryVersion shownRomanization_; // 当前显示的罗马音版本
     // 用户为本首歌在菜单或手动搜索中选择的版本，仅运行期有效，歌词内容变化时清除。
@@ -192,6 +209,13 @@ public:
     bool showSourceSecondary(AiSecondaryKind kind);
     // 作废在途请求，保留当前显示内容。
     void cancelAiSecondary(AiSecondaryKind kind) { aiSecondaryTaskMutable(kind).pending = false; }
+    // 当前歌词已加载且本份歌词未请求过 AI 音节估算。
+    bool aiSyllablesRequestable() const;
+    // 为未带逐字时间轴且含外文的行请求音节估算；没有需要估算的行时不发起。返回是否已发起请求。
+    bool requestAiSyllables(const AiServiceConfig& service, const std::wstring& cacheDir);
+    void onAiSyllablesReady(std::unique_ptr<AiSyllablePayload> payload);
+    // 作废在途请求并撤下已应用的音节估算，之后可重新请求。
+    void clearAiSyllables();
 
 private:
     LyricProvider::ReadyCallback lyricResultPoster() const;
@@ -226,4 +250,5 @@ private:
     CoverProvider coverProvider;
     AiSecondaryLyricProvider aiProvider_;
     AiTrackMatchProvider aiTrackMatchProvider_;
+    AiSyllableTimingProvider aiSyllableProvider_;
 };

@@ -668,12 +668,14 @@ private:
     void applyAiTranslationStyle(int style);
     void applyAiAlwaysTranslate(bool on);
     void applyAiTrackMatchEnabled(bool on);
+    void applyAiSyllableTimingEnabled(bool on);
     // 返回含 API Key 的识别配置；未开启、未配置或读取凭据失败时返回空。
     // identifyFirst 为 true 时仅对前置识别列表中的播放器返回配置。
     std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                            bool identifyFirst);
     std::wstring aiSecondaryCacheDir() const;
     std::wstring aiTrackMatchCacheDir() const;
+    std::wstring aiSyllableTimingCacheDir() const;
     std::vector<cache_cleanup::FileRule> cacheFileRules(CacheKind kind);
     void showCacheCleanupMenu();
     std::vector<fluent::FluentMenuItem> cacheCleanupMenuItems() const;
@@ -703,6 +705,8 @@ private:
     SecondaryVersion effectiveSecondaryVersion(AiSecondaryKind kind) const;
     // 让显示内容与 effectiveSecondaryVersion 一致：改回接口内容，或为正在显示的一类请求 AI 结果。
     void syncAiSecondary(bool userInitiated = false);
+    // 模拟逐字与 AI 音节估算均开启且服务可用时为当前歌词请求估算，否则撤下已应用的结果。
+    void syncAiSyllables();
     // 菜单中选择版本：「始终」生效时 AI 翻译版本写入设置，其余记为本首歌的选择；同时显示该类。
     void chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& version);
     std::optional<fluent::FluentMenuItem> secondaryLyricMenuItem() const;

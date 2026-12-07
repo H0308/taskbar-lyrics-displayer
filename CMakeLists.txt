@@ -77,6 +77,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/logging/runtime_logger.cpp
     src/lyric/ai_chat_client.cpp
     src/lyric/ai_secondary_lyric.cpp
+    src/lyric/ai_syllable_timing.cpp
     src/lyric/ai_track_match.cpp
     src/lyric/cover_provider.cpp
     src/lyric/custom_local_lyric_index.cpp

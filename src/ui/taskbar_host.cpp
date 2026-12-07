@@ -219,7 +219,8 @@ constexpr float kPetLaneMinWidthDip = 44.0f;
 bool sameLyricLine(const LyricLine& a, const LyricLine& b) {
     if (a.ms != b.ms || a.text != b.text || a.translation != b.translation ||
         a.romanization != b.romanization || a.translationAi != b.translationAi ||
-        a.romanizationAi != b.romanizationAi || a.chars.size() != b.chars.size())
+        a.romanizationAi != b.romanizationAi || a.syllableCounts != b.syllableCounts ||
+        a.chars.size() != b.chars.size())
         return false;
     for (size_t i = 0; i < a.chars.size(); ++i) {
         const LyricChar& ac = a.chars[i];

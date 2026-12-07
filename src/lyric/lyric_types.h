@@ -18,4 +18,6 @@ struct LyricLine {
     std::wstring romanization;    // 与本行时间轴对齐的罗马音（可空）
     bool translationAi = false;   // translation 由 AI 补全生成
     bool romanizationAi = false;  // romanization 由 AI 补全生成
+    // AI 估算的发音词元音节数，与 lyric_timing::vocalTokens(text) 一一对应；空表示按本地规则估算。
+    std::vector<uint8_t> syllableCounts;
 };

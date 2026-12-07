@@ -650,6 +650,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     aiSecondaryEnabled_ = j.value("aiSecondaryEnabled", false);
     aiAlwaysTranslate_ = j.value("aiAlwaysTranslate", false);
     aiTrackMatchEnabled_ = j.value("aiTrackMatchEnabled", false);
+    aiSyllableTimingEnabled_ = j.value("aiSyllableTimingEnabled", false);
     {
         const std::string style = j.value("aiTranslationStyle", std::string("standard"));
         aiTranslationStyle_ = AiTranslationStyle::Standard;
@@ -997,6 +998,7 @@ nlohmann::json AppSettings::toJson() const {
     j["aiSecondaryEnabled"] = aiSecondaryEnabled_;
     j["aiAlwaysTranslate"] = aiAlwaysTranslate_;
     j["aiTrackMatchEnabled"] = aiTrackMatchEnabled_;
+    j["aiSyllableTimingEnabled"] = aiSyllableTimingEnabled_;
     j["aiTranslationStyle"] = aiTranslationStyleCode(aiTranslationStyle_);
     j["aiBaseUrl"] = utf8Of(aiBaseUrl_);
     j["aiModel"] = utf8Of(aiModel_);

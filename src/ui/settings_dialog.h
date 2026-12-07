@@ -127,6 +127,7 @@ struct SettingsState {
     int aiTranslationStyle = 0; // AiTranslationStyle 下标
     bool aiAlwaysTranslate = false;
     bool aiTrackMatchEnabled = false;
+    bool aiSyllableTimingEnabled = false;
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers;
     std::wstring aiBaseUrl;
     std::wstring aiModel;
@@ -259,6 +260,7 @@ struct SettingsActions {
     std::function<void()> onPickAiTranslationStyle;  // 弹出翻译版本下拉菜单
     std::function<void(bool)> onAiAlwaysTranslate;
     std::function<void(bool)> onAiTrackMatchEnabled;
+    std::function<void(bool)> onAiSyllableTimingEnabled;
     std::function<void()> onAddAiTrackMatchFirstPlayer;
     std::function<void(int)> onRemoveAiTrackMatchFirstPlayer;
     std::function<void()> onEditAiBaseUrl;

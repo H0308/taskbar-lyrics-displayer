@@ -136,6 +136,7 @@ void App::dispatchThreadMessage(const MSG& msg) {
         playback_.onLyricReady(
             std::unique_ptr<LyricPayload>(reinterpret_cast<LyricPayload*>(msg.lParam)));
         syncAiSecondary();
+        syncAiSyllables();
     } else if (msg.message == kMsgAiTrackMatchReady) {
         playback_.onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload>(
             reinterpret_cast<AiTrackMatchPayload*>(msg.lParam)));
@@ -143,6 +144,9 @@ void App::dispatchThreadMessage(const MSG& msg) {
         playback_.onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload>(
             reinterpret_cast<AiSecondaryPayload*>(msg.lParam)));
         refreshMainMenu();
+    } else if (msg.message == kMsgAiSyllablesReady) {
+        playback_.onAiSyllablesReady(std::unique_ptr<AiSyllablePayload>(
+            reinterpret_cast<AiSyllablePayload*>(msg.lParam)));
     } else if (msg.message == kMsgAiConnectionTestReady) {
         onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload>(
             reinterpret_cast<AiConnectionTestPayload*>(msg.lParam)));
