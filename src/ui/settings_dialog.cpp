@@ -43,7 +43,13 @@ using namespace settings_ui;
 
 namespace {
 
-constexpr int kFooterItemCount = 3;
+constexpr int kFooterItemCount = 4;
+constexpr int kFooterItemIds[kFooterItemCount] = {kIdOpenOnboarding, kIdOpenDocs, kIdOpenFeedback,
+                                                  kIdOpenAbout};
+
+bool isFooterItem(int id) {
+    return id >= kIdOpenDocs && id <= kIdOpenOnboarding;
+}
 constexpr float kFooterItemH = 32.0f;
 constexpr UINT_PTR kNavIndicatorTimer = 1;
 constexpr UINT kNavIndicatorDurationMs = 180;
@@ -1677,11 +1683,12 @@ struct SettingsDialog::Impl {
             D2D1::RectF(navRect.left + 7.0f, centerY - halfHeight,
                         navRect.left + 10.0f, centerY + halfHeight),
             1.5f);
-        const wchar_t* footerLabels[] = {L"文档中心", L"问题反馈", L"关于与更新"};
+        const wchar_t* footerLabels[] = {L"新手引导", L"文档中心", L"问题反馈", L"关于与更新"};
         const settings_icon::Kind footerIcons[] = {
-            settings_icon::Kind::Lyrics, settings_icon::Kind::Toast, settings_icon::Kind::Info};
+            settings_icon::Kind::Trigger, settings_icon::Kind::Lyrics, settings_icon::Kind::Toast,
+            settings_icon::Kind::Info};
         for (int index = 0; index < kFooterItemCount; ++index) {
-            const int id = kIdOpenDocs + index;
+            const int id = kFooterItemIds[index];
             const auto& rect = footerItemRects[index];
             if (pressedId == id && hoverId == id)
                 painter.fillRoundRect(p.controlPressed, rect, 6.0f);
@@ -1977,7 +1984,7 @@ struct SettingsDialog::Impl {
             return kIdSettingsSearch;
         for (int index = 0; index < kFooterItemCount; ++index) {
             if (contains(footerItemRects[index], x, y))
-                return kIdOpenDocs + index;
+                return kFooterItemIds[index];
         }
         for (int i = 0; i < kSettingsPageCount; ++i) {
             if (contains(navItemRects[i], x, y)) {
@@ -2069,8 +2076,8 @@ struct SettingsDialog::Impl {
     }
 
     std::vector<int> focusOrder() const {
-        std::vector<int> order{kIdSettingsSearch, kIdNav, kIdOpenDocs, kIdOpenFeedback,
-                               kIdOpenAbout};
+        std::vector<int> order{kIdSettingsSearch, kIdNav};
+        order.insert(order.end(), std::begin(kFooterItemIds), std::end(kFooterItemIds));
         for (const auto& row : sections_.rows[activePage]) {
             if (row.enabled && row.id == kIdIdleApps) {
                 order.push_back(kIdIdleAppNames);
@@ -2468,7 +2475,7 @@ struct SettingsDialog::Impl {
                 showPage(option);
             else if (pressed == kIdSettingsSearch && hit == kIdSettingsSearch)
                 openSearchPalette();
-            else if (pressed >= kIdOpenDocs && pressed <= kIdOpenAbout && pressed == hit)
+            else if (isFooterItem(pressed) && pressed == hit)
                 onCommand(pressed);
             else if (pressed != 0 && pressed == hit) {
                 Row* row = findRow(pressed);
@@ -2634,7 +2641,7 @@ struct SettingsDialog::Impl {
             if (wp == VK_SPACE || wp == VK_RETURN) {
                 if (focusedId == kIdSettingsSearch) {
                     openSearchPalette();
-                } else if (focusedId >= kIdOpenDocs && focusedId <= kIdOpenAbout) {
+                } else if (isFooterItem(focusedId)) {
                     onCommand(focusedId);
                 } else if (focusedId == kIdIdleAppNames) {
                     onCommand(kIdIdleAppNames);

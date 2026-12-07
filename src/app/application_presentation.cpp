@@ -332,6 +332,7 @@ void App::syncAppVolumeTarget(const SmtcSnapshot& snap) {
 
 void App::onSmtcChanged() {
     SmtcSnapshot snap = monitor.snapshot();
+    refreshOnboarding();
     syncTaskbarView(snap);
     syncAppVolumeTarget(snap);
     const bool mediaSessionChanged = mediaSessionAlive_ != snap.sessionAlive;

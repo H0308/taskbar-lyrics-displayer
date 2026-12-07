@@ -302,10 +302,11 @@ void SettingsSections::onCommand(int id, int option) {
 }
 
 void SettingsSections::handleCommand(int id, int option) {
-    if (id >= kIdOpenDocs && id <= kIdOpenAbout) {
+    if (id >= kIdOpenDocs && id <= kIdOpenOnboarding) {
         const auto& action = id == kIdOpenDocs       ? actions.onOpenDocs
                              : id == kIdOpenFeedback ? actions.onOpenFeedback
-                                                     : actions.onOpenAbout;
+                             : id == kIdOpenAbout    ? actions.onOpenAbout
+                                                     : actions.onOpenOnboarding;
         if (action)
             action();
         return;

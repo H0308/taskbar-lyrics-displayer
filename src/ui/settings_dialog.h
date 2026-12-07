@@ -156,6 +156,7 @@ struct SettingsActions {
     std::function<void()> onOpenDocs;
     std::function<void()> onOpenFeedback;
     std::function<void()> onOpenAbout;
+    std::function<void()> onOpenOnboarding;
     std::function<void(bool)> onIdleTextEnabled;
     std::function<void(int)> onIdleTextMode; // 0 每日一言 1 欢迎语
     std::function<void(bool)> onQuickStartEnabled;

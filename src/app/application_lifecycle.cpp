@@ -215,6 +215,9 @@ void App::dispatchThreadMessage(const MSG& msg) {
 bool App::translateDialogMessage(MSG& msg) {
     if (aboutDialog && aboutDialog->isOpen() && IsDialogMessageW(aboutDialog->hwnd(), &msg))
         return true;
+    if (onboardingDialog && onboardingDialog->isOpen() &&
+        IsDialogMessageW(onboardingDialog->hwnd(), &msg))
+        return true;
     if (updatePromptHwnd_ && IsDialogMessageW(updatePromptHwnd_, &msg))
         return true;
     if (idleAppNameDialog && idleAppNameDialog->isOpen() &&
@@ -364,6 +367,8 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     runtime_log::writef(L"%s started, waiting for QQ Music, NetEase Music, Soda Music, Spotify or "
                         L"Salt Player...",
                         app_info::kEnglishName);
+    if (std::exchange(onboardingPending_, false))
+        showOnboarding();
 
     return true;
 }

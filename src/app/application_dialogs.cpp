@@ -7,6 +7,7 @@ void App::refreshSettingsDialog(bool onlyWhenOpen) {
     auto* dialog = settingsDialog.get();
     if (dialog && (!onlyWhenOpen || dialog->isOpen()))
         dialog->updateState(currentSettingsState());
+    refreshOnboarding();
 }
 
 void App::addIdleApp(const std::wstring& path) {
@@ -1447,7 +1448,74 @@ void App::onDialogClosed(DialogKind kind) {
     case DialogKind::RuntimeLog:
         resetIfClosed(runtimeLogDialog);
         break;
+    case DialogKind::Onboarding:
+        resetIfClosed(onboardingDialog);
+        // 首次安装时由此生成设置文件，下次启动不再自动弹出引导。
+        saveSettings();
+        break;
     }
+}
+
+void App::openDocsPage() const {
+    ShellExecuteW(nullptr, L"open", L"https://www.taskbar-lyrics.top/docs.html", nullptr, nullptr,
+                  SW_SHOWNORMAL);
+}
+
+OnboardingState App::onboardingState() const {
+    OnboardingState value;
+    const SmtcSnapshot snap = monitor.snapshot();
+    if (snap.sessionAlive) {
+        if (const auto* source = player_source::find(snap.player)) {
+            value.playerName = source->displayName;
+        } else {
+            value.playerName = platform_icon::resolveSourceDisplayName(snap.sourceAppUserModelId);
+            if (value.playerName == L"未知应用" && !snap.sourceAppUserModelId.empty())
+                value.playerName = snap.sourceAppUserModelId;
+        }
+        value.trackTitle = snap.title;
+    }
+    const SettingsState settings = currentSettingsState();
+    value.genericSmtcEnabled = settings_.genericSmtcEnabled_;
+    value.taskbarViewMode = settings.taskbarViewMode;
+    value.hasTaskbar = settings.editingMonitorHasTaskbar;
+    value.verticalTaskbar = settings.editingMonitorVertical;
+    if (settings.multiMonitorConnected)
+        value.monitorLabel = settings.taskbarMonitorLabel;
+    return value;
+}
+
+void App::refreshOnboarding() {
+    if (onboardingDialog && onboardingDialog->isOpen())
+        onboardingDialog->updateState(onboardingState());
+}
+
+void App::showOnboarding() {
+    runtime_log::writef(L"[action][dialog] open=onboarding");
+    if (onboardingDialog && onboardingDialog->isOpen()) {
+        if (IsIconic(onboardingDialog->hwnd()))
+            ShowWindow(onboardingDialog->hwnd(), SW_RESTORE);
+        SetForegroundWindow(onboardingDialog->hwnd());
+        return;
+    }
+    OnboardingActions actions;
+    actions.onGenericSmtcEnabled = [this](bool on) {
+        applyGenericSmtcEnabled(on);
+        refreshOnboarding();
+    };
+    actions.onTaskbarViewMode = [this](int mode) {
+        applyTaskbarViewMode(mode);
+        refreshOnboarding();
+    };
+    actions.onPreset = [this](int preset) { applyOnboardingPreset(preset); };
+    actions.onOpenDocs = [this] { openDocsPage(); };
+    actions.onOpenSettings = [this] { showSettings(); };
+    onboardingDialog = std::make_unique<OnboardingDialog>();
+    if (!onboardingDialog->create(GetModuleHandleW(nullptr), trayHwnd, onboardingState(),
+                                  std::move(actions))) {
+        onboardingDialog.reset();
+        return;
+    }
+    onboardingDialog->show();
 }
 
 void App::showAbout(bool downloadUpdate) {

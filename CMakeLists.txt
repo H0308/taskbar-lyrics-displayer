@@ -218,6 +218,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/platform_icon.cpp
     src/ui/fluent_dialog_surface.cpp
     src/ui/message_dialog.cpp
+    src/ui/onboarding_dialog.cpp
     src/ui/taskbar_host.cpp
     src/ui/about_dialog.cpp
     src/ui/release_notes_view.cpp

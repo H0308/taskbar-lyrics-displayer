@@ -14,6 +14,7 @@
 #include "ui/font_picker_dialog.h"
 #include "ui/font_color_dialog.h"
 #include "ui/idle_app_name_dialog.h"
+#include "ui/onboarding_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/song_toast.h"
 #include "ui/runtime_log_dialog.h"
@@ -105,6 +106,7 @@ constexpr UINT kFullscreenCheckMs = 500;
 constexpr UINT kTrayMsg = WM_APP + 200;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT kCmdToggleTaskbar = 101;
+constexpr UINT kCmdOnboarding = 102;
 constexpr UINT kCmdPickFont = 105;
 constexpr UINT kCmdExit = 106;
 constexpr UINT kCmdManualSearch = 107;
@@ -287,6 +289,9 @@ private:
     // 在退出后的重新探测期间保留该状态，窗口恢复显示后由实际显示状态接管。
     bool taskbarEnabledBeforeStopped_ = false;
     std::unique_ptr<AboutDialog> aboutDialog;
+    std::unique_ptr<OnboardingDialog> onboardingDialog;
+    // 启动时没有设置文件（首次安装）：初始化完成后自动打开新手引导。
+    bool onboardingPending_ = false;
     std::unique_ptr<StartupUpdateCheck> startupUpdateCheck_;
     std::unique_ptr<ManualSearchDialog> manualSearchDialog;
     std::wstring manualSearchTrackKey;
@@ -873,6 +878,13 @@ private:
     void applyUiFont();
     void showFontColorDialog();
     void showAbout(bool downloadUpdate = false);
+    void showOnboarding();
+    // 新手引导打开时按当前播放会话和展示配置刷新显示内容。
+    void refreshOnboarding();
+    OnboardingState onboardingState() const;
+    // 新手引导的预设：0 简洁、1 标准、2 丰富特效、3 省资源。
+    void applyOnboardingPreset(int preset);
+    void openDocsPage() const;
     void openOrFocusAbout();
     void notifyUpdateAvailable(const std::wstring& latestVersion);
     void previewUpdateNotification(bool useSystemNotification);

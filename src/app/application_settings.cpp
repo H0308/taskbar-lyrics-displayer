@@ -1227,6 +1227,40 @@ void App::syncAiSyllables() {
     playback_.requestAiSyllables(service, aiSyllableTimingCacheDir());
 }
 
+void App::applyOnboardingPreset(int preset) {
+    struct Preset {
+        bool spectrum;
+        uint32_t lyricEffects;
+        uint32_t spectrumEffects;
+        bool songToast;
+        bool mediaCard;
+        int frameRate; // 0 为 30 Hz，1 为 60 Hz
+    };
+    const uint32_t followLight = lyricEffectBit(LyricEffect::FollowLight);
+    const std::array<Preset, 4> presets{{
+        {false, 0, 0, false, false, 1},
+        {true, followLight, 0, true, true, 1},
+        {true,
+         followLight | lyricEffectBit(LyricEffect::LongNoteGlow) |
+             lyricEffectBit(LyricEffect::Spotlight) | lyricEffectBit(LyricEffect::PopIn),
+         spectrumEffectBit(SpectrumEffect::Glow), true, true, 1},
+        {false, 0, 0, false, false, 0},
+    }};
+    if (preset < 0 || preset >= static_cast<int>(presets.size()))
+        return;
+    const Preset& value = presets[static_cast<size_t>(preset)];
+    // 预设不包含星尘跟唱，不会与辅助歌词或逐字浮波产生互斥。
+    settings_.lyricEffects_ = value.lyricEffects;
+    settings_.spectrumEffects_ = value.spectrumEffects;
+    settings_.frameRate_ = value.frameRate;
+    applyHoverControls(true);
+    applyHoverControlStyle(value.mediaCard ? 1 : 0);
+    applySongToastEnabled(value.songToast);
+    applySpectrumOn(value.spectrum);
+    logSettingInt(L"onboarding-preset", preset);
+    commitAppearanceSettings();
+}
+
 std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                             bool identifyFirst) {
     if (!settings_.aiTrackMatchEnabled_ || !aiServiceActive() ||
@@ -1729,8 +1763,10 @@ void App::loadSettings() {
     fluent::setThemeModes(settings_.taskbarThemeMode_, settings_.windowThemeMode_);
     try {
         auto loaded = settings_store::load(std::filesystem::path(settingsPath_));
-        if (loaded.status == settings_store::LoadStatus::Missing)
+        if (loaded.status == settings_store::LoadStatus::Missing) {
+            onboardingPending_ = true;
             return;
+        }
         if (loaded.status == settings_store::LoadStatus::OpenError) {
             showSettingsError(L"load-open",
                               L"无法打开设置文件，可能是权限不足或文件正被其他程序占用。\n\n"
@@ -2290,10 +2326,8 @@ SettingsState App::currentSettingsState() const {
 
 SettingsActions App::buildSettingsActions() {
     SettingsActions act;
-    act.onOpenDocs = [] {
-        ShellExecuteW(nullptr, L"open", L"https://www.taskbar-lyrics.top/docs.html", nullptr,
-                      nullptr, SW_SHOWNORMAL);
-    };
+    act.onOpenDocs = [this] { openDocsPage(); };
+    act.onOpenOnboarding = [this] { showOnboarding(); };
     act.onOpenFeedback = [] {
         ShellExecuteW(nullptr, L"open", L"https://www.taskbar-lyrics.top/feedback.html", nullptr,
                       nullptr, SW_SHOWNORMAL);

@@ -17,6 +17,7 @@ inline constexpr int kIdSettingsSearch = 4900;
 inline constexpr int kIdOpenDocs = 4901;
 inline constexpr int kIdOpenFeedback = 4902;
 inline constexpr int kIdOpenAbout = 4903;
+inline constexpr int kIdOpenOnboarding = 4904;
 inline constexpr int kRenderModeMinimal = 3;
 inline constexpr int kIdSongInfo = 410;
 inline constexpr int kIdAlbumCover = 411;

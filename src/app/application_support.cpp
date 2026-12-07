@@ -31,6 +31,8 @@ const wchar_t* trayCommandName(int command) {
         return L"platform-icon";
     case kCmdAbout:
         return L"about";
+    case kCmdOnboarding:
+        return L"onboarding";
     case kCmdLyricAlignLeft:
         return L"lyric-align-left";
     case kCmdLyricAlignCenter:
