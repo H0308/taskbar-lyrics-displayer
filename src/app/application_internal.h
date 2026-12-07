@@ -141,6 +141,15 @@ constexpr UINT kCmdAppBarBottom = 139;
 constexpr UINT kCmdRestart = 140;
 constexpr UINT kCmdGenericSmtc = 141;
 constexpr UINT kCmdAiSecondaryRomanization = 143;
+constexpr UINT kCmdTaskbarModeFloating = 144;
+constexpr UINT kCmdFloatingStyleBar = 145;
+constexpr UINT kCmdFloatingStyleCapsule = 146;
+constexpr UINT kCmdFloatingCapsuleAutoHide = 147;
+constexpr UINT kCmdFloatingTopmost = 148;
+constexpr UINT kCmdFloatingLocked = 149;
+// 显示器菜单占用 kCmdTaskbarMonitorBase 起的连续编号，新增命令使用其前方空闲编号。
+constexpr UINT kCmdFloatingCapsuleHorizontal = 142;
+constexpr UINT kCmdFloatingCapsuleVertical = 104;
 constexpr int kCmdTaskbarMonitorAll = 150;
 constexpr int kCmdTaskbarMonitorBase = 151;
 constexpr int kDockQuickAppCommandBase = 21000;
@@ -330,6 +339,7 @@ private:
     bool backgroundBlurSettingsSavePending_ = false;
     bool immersiveBackgroundBlurLogPending_ = false;
     bool dockBackgroundBlurLogPending_ = false;
+    bool floatingSliderLogPending_ = false;
     // 切歌弹窗（灵动岛）：主屏幕中下方短暂弹出歌曲信息，固定鼠标穿透
     std::unique_ptr<SongToast> songToast_;
     // 渲染模式：0 正常；1 低渲染（~30fps，降低 GPU/CPU 占用）；2 完全停止；
@@ -498,6 +508,24 @@ private:
     void applyAppBarEdge(int edge);
     void applyAppBarEdgeForMonitor(const std::wstring& deviceName, int edge);
 
+    // 悬浮模式偏好按显示器保存；拖动回报只合并位置字段，锁定与样式以应用层为准。
+    void updateFloatingLayoutForMonitor(const std::wstring& deviceName,
+                                        const std::function<void(FloatingLayout&)>& mutator,
+                                        const wchar_t* logName, int logValue,
+                                        bool continuous = false);
+    // deviceName 为空时作用于设置窗口当前编辑的显示器。
+    void applyFloatingStyle(const std::wstring& deviceName, int style);
+    void applyFloatingCapsuleAutoHide(const std::wstring& deviceName, bool on);
+    void applyFloatingCapsuleVertical(const std::wstring& deviceName, bool vertical);
+    void applyFloatingInvertBackground(const std::wstring& deviceName, bool on);
+    void applyFloatingTopmost(const std::wstring& deviceName, bool on);
+    void applyFloatingIgnoreFullscreen(const std::wstring& deviceName, bool on);
+    void applyFloatingLocked(const std::wstring& deviceName, bool on);
+    // 滑块只作用于设置窗口当前编辑的显示器，拖动期间合并保存。
+    void applyFloatingBarScale(int percent);
+    void applyFloatingBackgroundOpacity(int percent);
+    void onFloatingLayoutDragged(TaskbarHost* host, const FloatingLayout& layout);
+
     void applyImmersiveBackgroundBlur(int percent);
 
     void applyDockBackgroundBlur(int percent);
@@ -555,6 +583,8 @@ private:
     void syncTaskbarOrientation();
 
     RenderMode effectiveRenderModeForHost(const TaskbarHost* host) const;
+    // 悬浮宿主可以选择不受“全屏应用时自动切换模式”影响。
+    bool hostIgnoresFullscreenRenderMode(const TaskbarHost* host) const;
 
     int desiredRenderMode() const;
 
@@ -871,9 +901,12 @@ private:
     void applyFontAppearance();
     void applyFontColors();
     COLORREF effectivePlayedColor() const;
+    COLORREF effectivePlayedColor(const LyricAppearance& appearance) const;
     COLORREF effectiveFloatingCardBackgroundColor() const;
     void applyFloatingCardBackgroundColor(COLORREF color);
     const LyricAppearance& currentLyricAppearance() const;
+    // 指定深浅色下的歌词颜色与效果；全局配置时两种深浅色共用。
+    const LyricAppearance& lyricAppearanceForTheme(bool dark) const;
     void tryExtractAlbumColor();
     void loadSettings();
     void saveSettings();

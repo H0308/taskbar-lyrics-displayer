@@ -29,10 +29,21 @@ bool hasGenericCustomLocalRule(const std::vector<GenericSmtcAppRule>& rules) {
     return false;
 }
 
+// 当前配置的显示器为悬浮胶囊：星尘跟唱与歌词彩蛋在胶囊中停用。
+bool editingFloatingCapsule(const SettingsState& state) {
+    return state.taskbarViewMode == 3 && state.floatingStyle == 1;
+}
+
+bool lyricEffectCapsuleRestricted(const SettingsState& state, int effect) {
+    const auto kind = static_cast<LyricEffect>(effect);
+    return editingFloatingCapsule(state) &&
+           (kind == LyricEffect::Stardust || kind == LyricEffect::EasterEggs);
+}
+
 // 临时限制只让开关置灰，勾选状态仍显示保存的偏好。
 bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
     const bool vertical = state.verticalTaskbar;
-    if (state.renderMode == kRenderModeMinimal)
+    if (state.renderMode == kRenderModeMinimal || lyricEffectCapsuleRestricted(state, effect))
         return false;
     switch (static_cast<LyricEffect>(effect)) {
     case LyricEffect::Stardust:
@@ -45,6 +56,14 @@ bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
     default:
         return true;
     }
+}
+
+std::wstring lyricEffectCapsuleHint(const SettingsState& state) {
+    if (!state.multiMonitorConnected)
+        return L"胶囊模式下暂时停用，切换到歌词条或其他展示模式后自动恢复；已保留开关偏好。";
+    return L"当前配置的显示器（" + state.taskbarMonitorLabel +
+           L"）为胶囊模式，暂时停用；已保留开关偏好。如需调整其他显示器，"
+           L"请先在「展示模式」中切换当前配置显示器。";
 }
 
 std::wstring secondaryTypeHint(const SettingsState& state) {
@@ -164,7 +183,9 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     builder.addToggle(kIdDoubleLine, L"双行歌词", vertical ? false : state.doubleLineLyrics)
         .enabled = !vertical;
     builder.addRadio(kIdAlignment, L"歌词对齐", nullptr, {L"左对齐", L"居中", L"右对齐"},
-                     vertical ? 0 : state.lyricAlignment, !vertical && state.taskbarViewMode == 0,
+                     vertical ? 0 : state.lyricAlignment,
+                     !vertical && (state.taskbarViewMode == 0 ||
+                                   (state.taskbarViewMode == 3 && state.floatingStyle == 1)),
                      kRowH);
     builder.addHeader(L"颜色与效果");
     builder.addButton(kIdFontColor, L"歌词字体颜色与效果", nullptr, L"打开…");
@@ -281,7 +302,9 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     }
     if (auto* row = findRow(kIdAlignment)) {
         row->selected = vertical ? 0 : s.lyricAlignment;
-        row->enabled = !vertical && s.taskbarViewMode == 0;
+        // 透明歌词条固定居中，胶囊沿用横向内嵌的对齐设置。
+        row->enabled = !vertical && (s.taskbarViewMode == 0 ||
+                                     (s.taskbarViewMode == 3 && s.floatingStyle == 1));
     }
     if (auto* row = findRow(kIdSecondaryOn))
         row->checked = s.secondaryEnabled;
@@ -358,11 +381,22 @@ void updateCompactLyricRows(std::vector<Row>& rows, const SettingsState& state) 
         }
     }
     if (auto* row = findRow(kIdLyricEffectFirst)) {
+        const bool capsule = lyricEffectCapsuleRestricted(
+            state, static_cast<int>(LyricEffect::Stardust));
         row->hint =
-            state.compactTaskbar
+            capsule ? lyricEffectCapsuleHint(state)
+            : state.compactTaskbar
                 ? compactHint
                 : L"仅单行逐字歌词生效，歌词下沉、星星跳动旋转并带流星粒子拖尾；与逐字浮波及翻译/罗马音互斥。";
-        if (state.compactTaskbar)
+        if (capsule || state.compactTaskbar)
+            row->enabled = false;
+    }
+    if (auto* row = findRow(kIdLyricEffectFirst + static_cast<int>(LyricEffect::EasterEggs))) {
+        const bool capsule = lyricEffectCapsuleRestricted(
+            state, static_cast<int>(LyricEffect::EasterEggs));
+        row->hint = capsule ? lyricEffectCapsuleHint(state)
+                            : L"仅横向逐字歌词生效，小任务栏及极简模式下停用。";
+        if (capsule)
             row->enabled = false;
     }
     if (state.compactTaskbar) {

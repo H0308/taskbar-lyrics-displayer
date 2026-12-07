@@ -36,7 +36,7 @@ struct SettingsState {
     bool albumCoverVisible = true;
     bool platformIconVisible = false;
     bool coverEffectVinyl = false;
-    int taskbarViewMode = 0; // 0 内嵌 1 沉浸 2 AppBar
+    int taskbarViewMode = 0; // 0 内嵌 1 沉浸 2 AppBar 3 悬浮
     bool songTransitionEnabled = true;
     std::wstring taskbarMonitorLabel;
     bool multiMonitorConnected = false;        // 当前连接了多台显示器
@@ -46,8 +46,18 @@ struct SettingsState {
     bool editingMonitorVertical = false;       // 当前编辑的显示器是否为竖向任务栏
     bool anyEmbeddedHostActive = true;         // 是否有任意已启用显示器处于内嵌模式
     bool anyHorizontalEmbeddedHostActive = true; // 是否有任意已启用显示器处于横向内嵌模式
+    bool spectrumHostAvailable = true; // 当前配置的显示器不是悬浮模式（悬浮窗口不显示频谱）
     bool mediaSessionAlive = false; // 当前是否存在活动媒体会话
     int appBarEdge = 0; // 0 顶部 1 底部
+    int floatingStyle = 0;       // 0 透明歌词条 1 胶囊
+    bool floatingCapsuleAutoHide = false;
+    bool floatingCapsuleVertical = false; // 胶囊竖向布局
+    bool floatingInvertBackground = false; // 悬浮窗口背景颜色反转
+    int floatingBarScale = 100;          // 歌词条等比例缩放百分比
+    int floatingBackgroundOpacity = 0;   // 当前悬浮样式的背景不透明度
+    bool floatingTopmost = true;
+    bool floatingIgnoreFullscreen = false;
+    bool floatingLocked = false; // 悬浮窗口鼠标穿透
     int immersiveBackgroundBlur = 88;
     int dockBackgroundBlur = 88;
     int immersiveBackgroundAdjustment = 0; // 0 模糊程度 1 不透明度
@@ -174,6 +184,15 @@ struct SettingsActions {
     std::function<void(bool)> onMonitorEnabled;
     std::function<void()> onApplyMonitorSettingsToAll;
     std::function<void(int)> onAppBarEdge;
+    std::function<void(int)> onFloatingStyle;
+    std::function<void(bool)> onFloatingCapsuleAutoHide;
+    std::function<void(int)> onFloatingCapsuleVertical; // 0 横向 1 竖向
+    std::function<void(bool)> onFloatingInvertBackground;
+    std::function<void(bool)> onFloatingTopmost;
+    std::function<void(bool)> onFloatingIgnoreFullscreen;
+    std::function<void(int)> onFloatingBarScale;
+    std::function<void(int)> onFloatingBackgroundOpacity;
+    std::function<void(bool)> onFloatingLocked;
     std::function<void(int)> onImmersiveBackgroundBlur;
     std::function<void(int)> onDockBackgroundBlur;
     std::function<void(int)> onImmersiveBackgroundAdjustment;

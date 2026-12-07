@@ -5,11 +5,25 @@
 namespace settings_ui {
 namespace {
 constexpr float kSpectrumStyleRowH = 252.0f;
+
+// 频谱配置是全局的，可用性按设置窗口当前配置的显示器判断；多显示器时提示该显示器的状态。
+std::wstring spectrumHostHint(const SettingsState& s) {
+    if (!s.multiMonitorConnected)
+        return s.spectrumHostAvailable
+                   ? std::wstring{}
+                   : L"悬浮模式不显示频谱，以下配置均已保留，切换到其他展示模式后恢复。";
+    if (s.spectrumHostAvailable)
+        return L"当前配置的显示器（" + s.taskbarMonitorLabel +
+               L"）可显示频谱；悬浮模式的显示器不显示频谱。";
+    return L"当前配置的显示器（" + s.taskbarMonitorLabel +
+           L"）为悬浮模式，不显示频谱，以下配置均已保留。如需调整其他显示器的频谱，"
+           L"请先在「展示模式」中切换当前配置显示器。";
 }
+} // namespace
 std::vector<Row> createSpectrumRows(const SettingsState& state) {
     std::vector<Row> rows;
     RowBuilder builder(rows);
-    const bool vertical = state.verticalTaskbar;
+    const bool vertical = state.verticalTaskbar && state.spectrumHostAvailable;
     const bool minimal = state.renderMode == kRenderModeMinimal;
     const bool spectrumEnabled = !minimal && !vertical;
     builder.addHeader(L"启用与配色");
@@ -59,42 +73,48 @@ std::vector<Row> createSpectrumRows(const SettingsState& state) {
 }
 void updateSpectrumRows(std::vector<Row>& rows, const SettingsState& s) {
     auto findRow = [&](int id) { return settings_ui::findRow(rows, id); };
-    const bool vertical = s.verticalTaskbar;
+    // 竖向胶囊同样属于悬浮模式：只按悬浮规则置灰并保留配置，不按竖向任务栏清空显示值。
+    const bool vertical = s.verticalTaskbar && s.spectrumHostAvailable;
     const bool minimal = s.renderMode == kRenderModeMinimal;
+    // 悬浮模式只置灰、不改显示值，让用户看到并保留已有配置。
+    const bool available = !minimal && !vertical && s.spectrumHostAvailable;
     if (auto* row = findRow(kIdSpectrum)) {
         row->checked = minimal || vertical ? false : s.spectrumOn;
-        row->enabled = !minimal && !vertical;
+        row->enabled = available;
+        row->hint = minimal || vertical ? std::wstring{} : spectrumHostHint(s);
+        row->showHint = !row->hint.empty();
+        row->minHeight = row->showHint ? kRowTallH : kRowH;
+        row->height = row->minHeight;
     }
     if (auto* row = findRow(kIdSpectrumColorMode)) {
         row->selected = vertical ? 0 : (s.spectrumCustomColor ? 2 : s.spectrumFollowAlbum ? 1 : 0);
-        row->enabled = s.spectrumOn && !minimal && !vertical;
+        row->enabled = s.spectrumOn && available;
     }
     if (auto* row = findRow(kIdSpectrumColor)) {
         row->controlText = colorText(s.spectrumColor);
-        row->enabled = s.spectrumOn && s.spectrumCustomColor && !minimal && !vertical;
+        row->enabled = s.spectrumOn && s.spectrumCustomColor && available;
     }
     if (auto* row = findRow(kIdSpectrumStyle)) {
         row->selected = vertical ? 0 : std::clamp(s.spectrumStyle, 0, 4);
-        row->enabled = s.spectrumOn && !minimal && !vertical;
+        row->enabled = s.spectrumOn && available;
     }
     if (auto* row = findRow(kIdSpectrumGradient)) {
         row->checked = minimal || vertical ? false : s.spectrumGradient;
-        row->enabled = s.spectrumOn && !minimal && !vertical;
+        row->enabled = s.spectrumOn && available;
     }
     for (int i = 0; i < kSpectrumEffectCount; ++i) {
         if (auto* row = findRow(kIdSpectrumEffectFirst + i)) {
             row->checked = (s.spectrumEffects & spectrumEffectBit(kSpectrumEffects[i])) != 0;
-            row->enabled = s.spectrumOn && !minimal && !vertical;
+            row->enabled = s.spectrumOn && available;
         }
     }
     if (auto* row = findRow(kIdSpectrumBackground)) {
         row->checked = minimal || vertical ? false : s.spectrumBackground;
-        row->enabled = s.spectrumOn && s.spectrumStyle == 2 && !minimal && !vertical;
+        row->enabled = s.spectrumOn && s.spectrumStyle == 2 && available;
     }
     if (auto* row = findRow(kIdSpectrumOpacity)) {
         row->value = std::clamp(s.spectrumOpacity, 0, 100);
-        row->enabled =
-            s.spectrumOn && s.spectrumStyle == 2 && s.spectrumBackground && !minimal && !vertical;
+        row->enabled = s.spectrumOn && s.spectrumStyle == 2 && s.spectrumBackground && available;
     }
 }
 } // namespace settings_ui

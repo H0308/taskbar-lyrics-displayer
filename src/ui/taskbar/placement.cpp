@@ -483,4 +483,78 @@ std::wstring formatTaskbarAnchorLabel(const std::vector<TaskbarAnchorOption>& op
     areaText += edgeText;
     return areaText;
 }
+
+WindowPlacement floatingPlacement(const FloatingPlacementInput& input) {
+    const int workW = std::max(1, static_cast<int>(input.work.right - input.work.left));
+    const int workH = std::max(1, static_cast<int>(input.work.bottom - input.work.top));
+    WindowPlacement placement;
+    placement.width = std::clamp(input.width, 1, workW);
+    placement.height = std::clamp(input.height, 1, workH);
+    placement.availableMajor = workW;
+    const bool capsule = input.layout.style == FloatingStyle::Capsule;
+    const double centerX =
+        std::clamp(capsule ? input.layout.capsuleCenterX : input.layout.barCenterX, 0.0, 1.0);
+    const double centerY =
+        std::clamp(capsule ? input.layout.capsuleCenterY : input.layout.barCenterY, 0.0, 1.0);
+    placement.x =
+        input.work.left + static_cast<int>(std::lround(centerX * workW)) - placement.width / 2;
+    placement.y =
+        input.work.top + static_cast<int>(std::lround(centerY * workH)) - placement.height / 2;
+    switch (input.dockEdge) {
+    case FloatingDockEdge::Top:
+        placement.y = input.work.top;
+        break;
+    case FloatingDockEdge::Bottom:
+        placement.y = input.work.bottom - placement.height;
+        break;
+    case FloatingDockEdge::Left:
+        placement.x = input.work.left;
+        break;
+    case FloatingDockEdge::Right:
+        placement.x = input.work.right - placement.width;
+        break;
+    case FloatingDockEdge::None:
+        break;
+    }
+    placement.x = std::clamp(placement.x, static_cast<int>(input.work.left),
+                             static_cast<int>(input.work.right) - placement.width);
+    placement.y = std::clamp(placement.y, static_cast<int>(input.work.top),
+                             static_cast<int>(input.work.bottom) - placement.height);
+    return placement;
+}
+
+FloatingDockEdge floatingEdgeContact(const RECT& work, const WindowPlacement& window,
+                                     int tolerance, bool vertical) {
+    if (vertical) {
+        if (window.x - work.left <= tolerance)
+            return FloatingDockEdge::Left;
+        if (work.right - (window.x + window.width) <= tolerance)
+            return FloatingDockEdge::Right;
+        return FloatingDockEdge::None;
+    }
+    if (window.y - work.top <= tolerance)
+        return FloatingDockEdge::Top;
+    if (work.bottom - (window.y + window.height) <= tolerance)
+        return FloatingDockEdge::Bottom;
+    return FloatingDockEdge::None;
+}
+
+FloatingLayout floatingLayoutAt(const RECT& work, const WindowPlacement& window,
+                                FloatingLayout layout) {
+    const double workW = std::max(1, static_cast<int>(work.right - work.left));
+    const double workH = std::max(1, static_cast<int>(work.bottom - work.top));
+    const double centerX = (window.x + window.width * 0.5 - work.left) / workW;
+    const double centerY = (window.y + window.height * 0.5 - work.top) / workH;
+    auto normalized = [](double value) {
+        return std::round(std::clamp(value, 0.0, 1.0) * 10000.0) / 10000.0;
+    };
+    if (layout.style == FloatingStyle::Capsule) {
+        layout.capsuleCenterX = normalized(centerX);
+        layout.capsuleCenterY = normalized(centerY);
+    } else {
+        layout.barCenterX = normalized(centerX);
+        layout.barCenterY = normalized(centerY);
+    }
+    return layout;
+}
 } // namespace taskbar_detail

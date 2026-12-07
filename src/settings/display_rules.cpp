@@ -8,8 +8,10 @@ DisplayConstraints resolveConstraints(const AppSettings& settings, RenderMode mo
     return {vertical, mode == RenderMode::Minimal, !vertical && mode == RenderMode::Normal};
 }
 
-bool spectrumRequested(const AppSettings& settings, RenderMode mode, bool vertical) {
-    return settings.spectrumOn_ && resolveConstraints(settings, mode, vertical).spectrumAllowed;
+bool spectrumRequested(const AppSettings& settings, RenderMode mode, bool vertical,
+                       TaskbarViewMode viewMode) {
+    return settings.spectrumOn_ && viewMode != TaskbarViewMode::Floating &&
+           resolveConstraints(settings, mode, vertical).spectrumAllowed;
 }
 
 bool resolveLyricConflict(AppSettings& settings, LyricPriority priority) {

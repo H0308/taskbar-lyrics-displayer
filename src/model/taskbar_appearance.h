@@ -57,6 +57,7 @@ struct TaskbarAppearance {
     int immersiveBackgroundBlur{};
     int dockBackgroundBlur{};
     DockResourceVisibility dockResourceVisibility{};
+    FloatingLayout floatingLayout{};
     bool albumCoverVisible{};
     bool songTransitionEnabled = true;
     bool platformIconVisible{};

@@ -17,6 +17,7 @@ struct MonitorTaskbarSettings {
     double taskbarAnchorRatio = 1.0;
     TaskbarAnchorEdge taskbarAnchorEdge = TaskbarAnchorEdge::End;
     AppBarEdge appBarEdge = AppBarEdge::Top;
+    FloatingLayout floating;
     int immersiveBackgroundBlur = 88;
     int dockBackgroundBlur = 88;
     int immersiveBackgroundAdjustment = 0;

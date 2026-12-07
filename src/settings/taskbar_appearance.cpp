@@ -1,25 +1,46 @@
 #include "model/taskbar_appearance.h"
 #include "settings/app_settings.h"
 #include "settings/display_rules.h"
+#include "ui/lyric_effects.h"
 
 TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                                            const AppearanceContext& context) {
+    const auto* monitor = context.monitorSettings;
+    // 悬浮窗口不受系统任务栏方向影响：只有竖向胶囊使用竖排规则。
+    const bool floating = monitor && monitor->viewMode == TaskbarViewMode::Floating;
+    const bool contextVertical =
+        floating ? monitor->floating.style == FloatingStyle::Capsule &&
+                       monitor->floating.capsuleVertical
+                 : context.vertical;
     const auto constraints =
-        display_rules::resolveConstraints(settings, context.renderMode, context.vertical);
+        display_rules::resolveConstraints(settings, context.renderMode, contextVertical);
     const bool vertical = constraints.vertical;
     const bool minimal = constraints.minimal;
+    // 透明歌词条只承载歌词：临时隐藏封面与歌曲信息并居中，不改写用户的显示偏好。
+    const bool floatingBar = monitor && monitor->viewMode == TaskbarViewMode::Floating &&
+                             monitor->floating.style == FloatingStyle::LyricBar;
+    // 胶囊高度有限：星尘跟唱需要下沉歌词的空间，歌词彩蛋需要背景区域，均临时停用并保留偏好。
+    const bool floatingCapsule = monitor && monitor->viewMode == TaskbarViewMode::Floating &&
+                                 monitor->floating.style == FloatingStyle::Capsule;
     TaskbarAppearance result;
     result.frameRate = settings.frameRate_;
     result.secondaryLyricMode = {
         settings.secondaryLyricEnabled_ && !settings.preferRomanization_,
         settings.secondaryLyricEnabled_ && settings.preferRomanization_};
     result.doubleLineLyrics = vertical ? false : settings.doubleLineLyricsEnabled_;
-    result.lyricEffects = settings.lyricEffects_;
+    result.lyricEffects =
+        floatingCapsule ? settings.lyricEffects_ & ~(lyricEffectBit(LyricEffect::Stardust) |
+                                                     lyricEffectBit(LyricEffect::EasterEggs))
+                        : settings.lyricEffects_;
     result.lyricPlayedGradient = settings.lyricPlayedGradient_;
     result.simulateWordByWordLyrics = minimal ? false : settings.simulateWordByWordLyrics_;
-    result.lyricAlignment = vertical ? LyricAlignment::Left : settings.lyricAlignment_;
-    result.idleQuoteAlignment = vertical ? LyricAlignment::Left : settings.idleQuoteAlignment_;
-    result.songInfoVisible = settings.songInfoVisible_;
+    result.lyricAlignment = vertical      ? LyricAlignment::Left
+                            : floatingBar ? LyricAlignment::Center
+                                          : settings.lyricAlignment_;
+    result.idleQuoteAlignment = vertical      ? LyricAlignment::Left
+                                : floatingBar ? LyricAlignment::Center
+                                              : settings.idleQuoteAlignment_;
+    result.songInfoVisible = !floatingBar && settings.songInfoVisible_;
     result.controlsOnHover = settings.hoverPlaybackControls_;
     result.hoverControlStyle = minimal ? HoverControlStyle::Inline : settings.hoverControlStyle_;
     result.inlineControlDisplayMode =
@@ -50,7 +71,6 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     result.background = minimal ? TaskbarBackground::None
                                 : static_cast<TaskbarBackground>(settings.taskbarBackground_);
     result.coverBackgroundOpacity = settings.coverBackgroundOpacity_;
-    const auto* monitor = context.monitorSettings;
     result.immersiveBackgroundAdjustment =
         monitor ? monitor->immersiveBackgroundAdjustment : settings.immersiveBackgroundAdjustment_;
     result.dockBackgroundAdjustment =
@@ -70,7 +90,8 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                                  settings.dockResourceUpload_, settings.dockResourceGpuUsage_,
                                  settings.dockResourceCpuFrequency_, settings.dockResourceSmallFont_,
                                  settings.dockResourceHideLabels_, settings.dockResourcePlacement_};
-    result.albumCoverVisible = settings.albumCoverVisible_;
+    result.floatingLayout = monitor ? monitor->floating : FloatingLayout{};
+    result.albumCoverVisible = !floatingBar && settings.albumCoverVisible_;
     result.songTransitionEnabled = settings.songTransitionEnabled_;
     result.platformIconVisible = settings.platformIconVisible_;
     result.contextMenuEnabled = settings.taskbarContextMenuEnabled_;

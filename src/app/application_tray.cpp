@@ -268,7 +268,7 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             targetHost ? targetHost->monitorDeviceName() : activeMenuMonitorId_;
         const MonitorTaskbarSettings targetProfile = monitorSettingsForDevice(targetMonitorId);
         const bool targetVertical =
-            targetHost ? targetHost->isVerticalTaskbar() : taskbarVertical_;
+            targetHost ? targetHost->isVerticalSystemTaskbar() : taskbarVertical_;
         if (targetProfile.viewMode == TaskbarViewMode::Embedded) {
             std::vector<TaskbarAnchorOption> anchorOptions;
             if (targetHost) {
@@ -344,6 +344,7 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         addViewMode(kCmdTaskbarModeImmersive, L"沉浸", TaskbarViewMode::Immersive,
                     !targetVertical);
         addViewMode(kCmdTaskbarModeAppBar, L"Dock 模式", TaskbarViewMode::AppBar);
+        addViewMode(kCmdTaskbarModeFloating, L"悬浮", TaskbarViewMode::Floating);
         items.push_back(std::move(viewMode));
         if (targetProfile.viewMode == TaskbarViewMode::AppBar) {
             fluent::FluentMenuItem edge;
@@ -360,6 +361,44 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             sub.checked = targetProfile.appBarEdge == AppBarEdge::Bottom;
             edge.submenu.push_back(sub);
             items.push_back(std::move(edge));
+        }
+        if (targetProfile.viewMode == TaskbarViewMode::Floating) {
+            const FloatingLayout& floating = targetProfile.floating;
+            fluent::FluentMenuItem style;
+            style.text = L"悬浮样式";
+            style.icon = settings_icon::Kind::Display;
+            fluent::FluentMenuItem sub;
+            sub.id = kCmdFloatingStyleBar;
+            sub.text = L"透明歌词条";
+            sub.icon = settings_icon::Kind::Display;
+            sub.checked = floating.style == FloatingStyle::LyricBar;
+            style.submenu.push_back(sub);
+            sub.id = kCmdFloatingStyleCapsule;
+            sub.text = L"胶囊";
+            sub.checked = floating.style == FloatingStyle::Capsule;
+            style.submenu.push_back(sub);
+            items.push_back(std::move(style));
+            if (floating.style == FloatingStyle::Capsule) {
+                fluent::FluentMenuItem orientation;
+                orientation.text = L"胶囊布局";
+                orientation.icon = settings_icon::Kind::Position;
+                sub.id = kCmdFloatingCapsuleHorizontal;
+                sub.text = L"横向";
+                sub.icon = settings_icon::Kind::Position;
+                sub.checked = !floating.capsuleVertical;
+                orientation.submenu.push_back(sub);
+                sub.id = kCmdFloatingCapsuleVertical;
+                sub.text = L"竖向";
+                sub.checked = floating.capsuleVertical;
+                orientation.submenu.push_back(sub);
+                items.push_back(std::move(orientation));
+                addItem(kCmdFloatingCapsuleAutoHide, L"贴边自动折叠", settings_icon::Kind::Position,
+                        floating.capsuleAutoHide);
+            }
+            addItem(kCmdFloatingTopmost, L"悬浮窗口置顶", settings_icon::Kind::Persist,
+                    floating.topmost);
+            addItem(kCmdFloatingLocked, L"锁定悬浮歌词（鼠标穿透）", settings_icon::Kind::Persist,
+                    floating.locked);
         }
     }
     const auto sourceSelection =
@@ -467,7 +506,7 @@ void App::showTaskbarMenu(POINT screenPt, const TaskbarHost* menuHost) {
     const bool vertical = configuredMode == TaskbarViewMode::Immersive &&
                           (menuHost ? menuHost->isVerticalTaskbar() : taskbarVertical_);
     const auto effectiveMode = display_rules::effectiveTaskbarViewMode(configuredMode, vertical);
-    const bool embedded = effectiveMode == TaskbarViewMode::Embedded;
+    const bool embedded = display_rules::viewModeUsesInlineLayout(effectiveMode);
     // 刷新时按显示器重新查找宿主，不保存可能随后销毁的宿主指针。
     const std::wstring hostMonitor = menuHost ? menuHost->monitorDeviceName() : std::wstring{};
     mainMenuRebuild_ = [this, hostMonitor, embedded] {
@@ -607,7 +646,7 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         break;
     case kCmdTaskbarModeImmersive: {
         const TaskbarHost* host = findHostForMonitor(menuMonitorId);
-        const bool vertical = host ? host->isVerticalTaskbar() : taskbarVertical_;
+        const bool vertical = host ? host->isVerticalSystemTaskbar() : taskbarVertical_;
         if (!vertical)
             applyTaskbarViewModeForMonitor(menuMonitorId, 1);
         break;
@@ -620,6 +659,31 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         break;
     case kCmdAppBarBottom:
         applyAppBarEdgeForMonitor(menuMonitorId, 1);
+        break;
+    case kCmdTaskbarModeFloating:
+        applyTaskbarViewModeForMonitor(menuMonitorId, 3);
+        break;
+    case kCmdFloatingStyleBar:
+        applyFloatingStyle(menuMonitorId, 0);
+        break;
+    case kCmdFloatingStyleCapsule:
+        applyFloatingStyle(menuMonitorId, 1);
+        break;
+    case kCmdFloatingCapsuleAutoHide:
+        applyFloatingCapsuleAutoHide(
+            menuMonitorId, !monitorSettingsForDevice(menuMonitorId).floating.capsuleAutoHide);
+        break;
+    case kCmdFloatingCapsuleHorizontal:
+        applyFloatingCapsuleVertical(menuMonitorId, false);
+        break;
+    case kCmdFloatingCapsuleVertical:
+        applyFloatingCapsuleVertical(menuMonitorId, true);
+        break;
+    case kCmdFloatingTopmost:
+        applyFloatingTopmost(menuMonitorId, !monitorSettingsForDevice(menuMonitorId).floating.topmost);
+        break;
+    case kCmdFloatingLocked:
+        applyFloatingLocked(menuMonitorId, !monitorSettingsForDevice(menuMonitorId).floating.locked);
         break;
     case kCmdSpectrum:
         applySpectrumOn(!settings_.spectrumOn_);

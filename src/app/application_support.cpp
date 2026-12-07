@@ -65,6 +65,22 @@ const wchar_t* trayCommandName(int command) {
         return L"appbar-top";
     case kCmdAppBarBottom:
         return L"appbar-bottom";
+    case kCmdTaskbarModeFloating:
+        return L"taskbar-mode-floating";
+    case kCmdFloatingStyleBar:
+        return L"floating-style-bar";
+    case kCmdFloatingStyleCapsule:
+        return L"floating-style-capsule";
+    case kCmdFloatingCapsuleAutoHide:
+        return L"floating-capsule-auto-collapse";
+    case kCmdFloatingCapsuleHorizontal:
+        return L"floating-capsule-horizontal";
+    case kCmdFloatingCapsuleVertical:
+        return L"floating-capsule-vertical";
+    case kCmdFloatingTopmost:
+        return L"floating-topmost";
+    case kCmdFloatingLocked:
+        return L"floating-locked";
     case kCmdPickFont:
         return L"pick-font";
     case kCmdFontColorEffect:

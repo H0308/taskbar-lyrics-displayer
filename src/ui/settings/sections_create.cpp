@@ -116,11 +116,54 @@ void SettingsSections::createTaskbarModeRows() {
     applyAll.enabled = state.multiMonitorConnected;
     addHeader(kTaskbarModePage, L"展示模式");
     addRadio(kTaskbarModePage, kIdTaskbarViewMode, L"任务栏歌词展示模式", nullptr,
-             {L"内嵌", L"沉浸", L"Dock 模式"}, std::clamp(state.taskbarViewMode, 0, 2),
+             {L"内嵌", L"沉浸", L"Dock 模式", L"悬浮"}, std::clamp(state.taskbarViewMode, 0, 3),
              monitorActive, kRowTallH);
     addRadio(kTaskbarModePage, kIdAppBarEdge, L"Dock 位置", nullptr,
              {L"顶部", L"底部"}, std::clamp(state.appBarEdge, 0, 1),
              monitorActive && state.taskbarViewMode == 2, kRowH);
+    addHeader(kTaskbarModePage, L"悬浮模式");
+    const bool floatingActive = monitorActive && state.taskbarViewMode == 3;
+    addRadio(kTaskbarModePage, kIdFloatingStyle, L"悬浮样式", nullptr,
+             {L"透明歌词条", L"胶囊"}, std::clamp(state.floatingStyle, 0, 1),
+             floatingActive, kRowH);
+    Row& floatingScale =
+        addSlider(kTaskbarModePage, kIdFloatingBarScale, L"歌词条缩放", state.floatingBarScale,
+                  floatingActive && state.floatingStyle == 0, nullptr, kRowH);
+    floatingScale.minValue = kFloatingBarScaleMin;
+    floatingScale.maxValue = kFloatingBarScaleMax;
+    floatingScale.value =
+        std::clamp(state.floatingBarScale, kFloatingBarScaleMin, kFloatingBarScaleMax);
+    addSlider(kTaskbarModePage, kIdFloatingBackgroundOpacity, L"背景不透明度",
+              state.floatingBackgroundOpacity, floatingActive, nullptr, kRowH);
+    Row& floatingInvert = addRow(kTaskbarModePage, kIdFloatingInvertBackground,
+                                 ControlKind::Toggle, L"背景颜色反转", nullptr, 40.0f, kRowH);
+    floatingInvert.checked = state.floatingInvertBackground;
+    floatingInvert.enabled = floatingActive;
+    addRadio(kTaskbarModePage, kIdFloatingCapsuleOrientation, L"胶囊布局",
+             L"竖向胶囊沿用侧边任务栏的竖排歌词，适合放在屏幕左右两侧。",
+             {L"横向", L"竖向"}, state.floatingCapsuleVertical ? 1 : 0,
+             floatingActive && state.floatingStyle == 1, kRowTallH);
+    Row& floatingAutoHide = addRow(
+        kTaskbarModePage, kIdFloatingCapsuleAutoHide, ControlKind::Toggle, L"贴边自动折叠",
+        L"横向胶囊贴住屏幕顶部或底部、竖向胶囊贴住左侧或右侧时，鼠标离开后折叠为只显示一句歌词"
+        L"的灵动岛，悬停时展开；不贴边时保持完整胶囊，不会自动吸附。",
+        40.0f, kRowTallH);
+    floatingAutoHide.checked = state.floatingCapsuleAutoHide;
+    floatingAutoHide.enabled = floatingActive && state.floatingStyle == 1;
+    Row& floatingTopmost = addRow(kTaskbarModePage, kIdFloatingTopmost, ControlKind::Toggle,
+                                  L"窗口置顶", nullptr, 40.0f, kRowH);
+    floatingTopmost.checked = state.floatingTopmost;
+    floatingTopmost.enabled = floatingActive;
+    Row& floatingIgnoreFullscreen = addRow(
+        kTaskbarModePage, kIdFloatingIgnoreFullscreen, ControlKind::Toggle,
+        L"不受全屏自动切换影响",
+        L"「性能 → 全屏应用时自动切换模式」不再作用于此显示器的悬浮窗口。", 40.0f, kRowTallH);
+    floatingIgnoreFullscreen.checked = state.floatingIgnoreFullscreen;
+    floatingIgnoreFullscreen.enabled = floatingActive;
+    Row& floatingLocked = addRow(kTaskbarModePage, kIdFloatingLocked, ControlKind::Toggle,
+                                 L"锁定悬浮歌词", nullptr, 40.0f, kRowH);
+    floatingLocked.checked = state.floatingLocked;
+    floatingLocked.enabled = floatingActive;
     addHeader(kTaskbarModePage, L"沉浸模式背景");
     addRadio(kTaskbarModePage, kIdImmersiveBackgroundAdjustment, L"调整方式", nullptr,
              {L"模糊程度", L"不透明度"}, std::clamp(state.immersiveBackgroundAdjustment, 0, 1),

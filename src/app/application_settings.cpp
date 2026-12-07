@@ -159,7 +159,7 @@ void App::applyCoverBackgroundOpacity(int percent) {
 }
 
 void App::applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mode) {
-    mode = std::clamp(mode, 0, 2);
+    mode = std::clamp(mode, 0, 3);
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring targetId =
         deviceName.empty() ? resolveEditingMonitorDeviceName(displays) : deviceName;
@@ -175,6 +175,10 @@ void App::applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mod
         if (taskbarHost) {
             syncTaskbarOrientation();
             applyEffectiveTaskbarSettings();
+            // 悬浮模式不显示频谱，且可能不受全屏自动切换影响；模式变化后重新推导。
+            syncSpectrumWithMode();
+            if (fullscreenRenderModeActive_)
+                syncFullscreenRenderMode(true);
             publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
         }
     }
@@ -214,6 +218,122 @@ void App::applyAppBarEdgeForMonitor(const std::wstring& deviceName, int edge) {
 void App::applyAppBarEdge(int edge) {
     const auto displays = enumerateTaskbarDisplays();
     applyAppBarEdgeForMonitor(resolveEditingMonitorDeviceName(displays), edge);
+}
+
+void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
+                                         const std::function<void(FloatingLayout&)>& mutator,
+                                         const wchar_t* logName, int logValue, bool continuous) {
+    const auto displays = enumerateTaskbarDisplays();
+    const std::wstring targetId =
+        deviceName.empty() ? resolveEditingMonitorDeviceName(displays) : deviceName;
+    const MonitorTaskbarSettings before = monitorSettingsForDevice(targetId);
+    FloatingLayout next = before.floating;
+    mutator(next);
+    if (next == before.floating)
+        return;
+    if (!updateMonitorSettings(targetId,
+                               [&next](MonitorTaskbarSettings& profile) { profile.floating = next; }))
+        return;
+    if (TaskbarHost* host = findHostForMonitor(targetId))
+        host->applyAppearance(appearanceForHost(host));
+    if (next.ignoreFullscreenRenderMode != before.floating.ignoreFullscreenRenderMode)
+        syncFullscreenRenderMode(true);
+    if (continuous) {
+        // 滑块拖动期间连续触发：只更新宿主，日志与保存合并到防抖定时器。
+        floatingSliderLogPending_ = true;
+        backgroundBlurSettingsSavePending_ = true;
+        if (!trayHwnd || SetTimer(trayHwnd, kTimerBackgroundSettingsSave,
+                                  kBackgroundSettingsSaveDebounceMs, nullptr) == 0)
+            flushBackgroundBlurSettingsSave();
+        return;
+    }
+    logSettingInt(logName, logValue);
+    saveSettings();
+    refreshSettingsDialog(true);
+}
+
+void App::applyFloatingStyle(const std::wstring& deviceName, int style) {
+    const FloatingStyle target = style == 1 ? FloatingStyle::Capsule : FloatingStyle::LyricBar;
+    updateFloatingLayoutForMonitor(
+        deviceName, [target](FloatingLayout& layout) { layout.style = target; }, L"floating-style",
+        target == FloatingStyle::Capsule ? 1 : 0);
+}
+
+void App::applyFloatingCapsuleAutoHide(const std::wstring& deviceName, bool on) {
+    updateFloatingLayoutForMonitor(
+        deviceName, [on](FloatingLayout& layout) { layout.capsuleAutoHide = on; },
+        L"floating-capsule-auto-collapse", on ? 1 : 0);
+}
+
+void App::applyFloatingCapsuleVertical(const std::wstring& deviceName, bool vertical) {
+    updateFloatingLayoutForMonitor(
+        deviceName, [vertical](FloatingLayout& layout) { layout.capsuleVertical = vertical; },
+        L"floating-capsule-vertical", vertical ? 1 : 0);
+}
+
+void App::applyFloatingInvertBackground(const std::wstring& deviceName, bool on) {
+    updateFloatingLayoutForMonitor(
+        deviceName, [on](FloatingLayout& layout) { layout.invertBackground = on; },
+        L"floating-invert-background", on ? 1 : 0);
+}
+
+void App::applyFloatingTopmost(const std::wstring& deviceName, bool on) {
+    updateFloatingLayoutForMonitor(
+        deviceName, [on](FloatingLayout& layout) { layout.topmost = on; }, L"floating-topmost",
+        on ? 1 : 0);
+}
+
+void App::applyFloatingIgnoreFullscreen(const std::wstring& deviceName, bool on) {
+    updateFloatingLayoutForMonitor(
+        deviceName, [on](FloatingLayout& layout) { layout.ignoreFullscreenRenderMode = on; },
+        L"floating-ignore-fullscreen", on ? 1 : 0);
+}
+
+void App::applyFloatingBarScale(int percent) {
+    const int value = std::clamp(percent, kFloatingBarScaleMin, kFloatingBarScaleMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.barScalePercent = value; },
+        L"floating-bar-scale", value, true);
+}
+
+// 两种样式的默认背景不同，滑块只调整当前所选样式的值。
+void App::applyFloatingBackgroundOpacity(int percent) {
+    const int value = std::clamp(percent, 0, 100);
+    updateFloatingLayoutForMonitor(
+        {},
+        [value](FloatingLayout& layout) {
+            if (layout.style == FloatingStyle::Capsule)
+                layout.capsuleBackgroundOpacity = value;
+            else
+                layout.barBackgroundOpacity = value;
+        },
+        L"floating-background-opacity", value, true);
+}
+
+void App::applyFloatingLocked(const std::wstring& deviceName, bool on) {
+    updateFloatingLayoutForMonitor(
+        deviceName, [on](FloatingLayout& layout) { layout.locked = on; }, L"floating-locked",
+        on ? 1 : 0);
+}
+
+void App::onFloatingLayoutDragged(TaskbarHost* host, const FloatingLayout& layout) {
+    const std::wstring deviceName = host->monitorDeviceName();
+    if (!updateMonitorSettings(deviceName, [&layout](MonitorTaskbarSettings& profile) {
+            profile.floating.barCenterX = layout.barCenterX;
+            profile.floating.barCenterY = layout.barCenterY;
+            profile.floating.capsuleCenterX = layout.capsuleCenterX;
+            profile.floating.capsuleCenterY = layout.capsuleCenterY;
+        }))
+        return;
+    // 拖动期间可能有其他外观更新带着旧位置到达宿主；回写一次合并后的完整偏好。
+    host->applyAppearance(appearanceForHost(host));
+    const bool capsule = layout.style == FloatingStyle::Capsule;
+    runtime_log::writef(L"[action][floating] moved monitor=%s style=%s x=%.4f y=%.4f",
+                        deviceName.c_str(), capsule ? L"capsule" : L"bar",
+                        capsule ? layout.capsuleCenterX : layout.barCenterX,
+                        capsule ? layout.capsuleCenterY : layout.barCenterY);
+    saveSettings();
+    refreshSettingsDialog(true);
 }
 
 void App::applyImmersiveBackgroundBlur(int percent) {
@@ -275,6 +395,12 @@ void App::flushBackgroundBlurSettingsSave() {
     if (dockBackgroundBlurLogPending_) {
         dockBackgroundBlurLogPending_ = false;
         logSettingInt(L"dock-background-blur", profile.dockBackgroundBlur);
+    }
+    if (floatingSliderLogPending_) {
+        floatingSliderLogPending_ = false;
+        logSettingInt(L"floating-bar-scale", profile.floating.barScalePercent);
+        logSettingInt(L"floating-bar-opacity", profile.floating.barBackgroundOpacity);
+        logSettingInt(L"floating-capsule-opacity", profile.floating.capsuleBackgroundOpacity);
     }
     saveSettings();
 }
@@ -450,8 +576,12 @@ TaskbarAppearance App::appearanceForHost(bool vertical, RenderMode mode,
     context.renderMode = mode;
     context.vertical = vertical;
     context.monitorSettings = monitorSettings;
-    context.lyricAppearance = currentLyricAppearance();
-    context.playedColor = effectivePlayedColor();
+    // 悬浮窗口反转背景后，歌词颜色与效果改用相反深浅色下的配置，保证在新背景上可读。
+    const bool invert = monitorSettings && monitorSettings->viewMode == TaskbarViewMode::Floating &&
+                        monitorSettings->floating.invertBackground;
+    const bool dark = fluent::isDarkMode(fluent::ThemeTarget::Taskbar) != invert;
+    context.lyricAppearance = lyricAppearanceForTheme(dark);
+    context.playedColor = effectivePlayedColor(context.lyricAppearance);
     context.albumColor = playback_.state().albumColor_;
     context.albumColorAvailable = playback_.state().hasAlbumColor_;
     context.floatingCardBackground = effectiveFloatingCardBackgroundColor();
@@ -478,8 +608,18 @@ void App::applyEffectiveTaskbarSettings() {
     syncTaskbarView(monitor.snapshot());
 }
 
+bool App::hostIgnoresFullscreenRenderMode(const TaskbarHost* host) const {
+    if (!host)
+        return false;
+    // 全屏检测按 500ms 轮询；这里只读已保存的偏好，不枚举显示器。
+    const MonitorTaskbarSettings profile =
+        settings_.monitorTaskbarSettingsFor(host->monitorDeviceName(), false);
+    return profile.viewMode == TaskbarViewMode::Floating &&
+           profile.floating.ignoreFullscreenRenderMode;
+}
+
 RenderMode App::effectiveRenderModeForHost(const TaskbarHost* host) const {
-    if (fullscreenRenderModeActive_) {
+    if (fullscreenRenderModeActive_ && !hostIgnoresFullscreenRenderMode(host)) {
         if (fullscreenTargetAllMonitors() ||
             (host && host->monitorDeviceName() == settings_.fullscreenRenderModeMonitorId_)) {
             return settings_.fullscreenRenderMode_;
@@ -491,22 +631,26 @@ RenderMode App::effectiveRenderModeForHost(const TaskbarHost* host) const {
 int App::desiredRenderMode() const {
     if (!fullscreenRenderModeActive_)
         return userRenderMode_;
-    if (fullscreenTargetAllMonitors())
-        return static_cast<int>(settings_.fullscreenRenderMode_);
     if (!taskbarHost)
-        return isRenderMode(RenderMode::Stopped)
+        return fullscreenTargetAllMonitors() || isRenderMode(RenderMode::Stopped)
                    ? static_cast<int>(settings_.fullscreenRenderMode_)
                    : userRenderMode_;
+    // 不受全屏控制的悬浮宿主与未被选中的显示器一样，按用户选择的模式运行。
+    const auto targeted = [this](const TaskbarHost* host) {
+        return !hostIgnoresFullscreenRenderMode(host) &&
+               (fullscreenTargetAllMonitors() ||
+                host->monitorDeviceName() == settings_.fullscreenRenderModeMonitorId_);
+    };
     bool anyTargetHost = false;
     bool anyOtherHost = false;
-    if (taskbarHost->monitorDeviceName() == settings_.fullscreenRenderModeMonitorId_)
+    if (targeted(taskbarHost.get()))
         anyTargetHost = true;
     else
         anyOtherHost = true;
     for (const auto& host : additionalTaskbarHosts_) {
         if (!host)
             continue;
-        if (host->monitorDeviceName() == settings_.fullscreenRenderModeMonitorId_)
+        if (targeted(host.get()))
             anyTargetHost = true;
         else
             anyOtherHost = true;
@@ -1812,16 +1956,23 @@ LRESULT CALLBACK App::updatePromptWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp
 }
 
 const LyricAppearance& App::currentLyricAppearance() const {
+    return lyricAppearanceForTheme(fluent::isDarkMode(fluent::ThemeTarget::Taskbar));
+}
+
+const LyricAppearance& App::lyricAppearanceForTheme(bool dark) const {
     if (settings_.lyricAppearanceGlobal_)
         return settings_.globalLyricAppearance_;
-    return fluent::isDarkMode(fluent::ThemeTarget::Taskbar) ? settings_.darkLyricAppearance_
-                                                            : settings_.lightLyricAppearance_;
+    return dark ? settings_.darkLyricAppearance_ : settings_.lightLyricAppearance_;
 }
 
 COLORREF App::effectivePlayedColor() const {
+    return effectivePlayedColor(currentLyricAppearance());
+}
+
+COLORREF App::effectivePlayedColor(const LyricAppearance& appearance) const {
     return (settings_.lyricFollowAlbum_ && playback_.state().hasAlbumColor_)
                ? playback_.state().albumColor_
-               : currentLyricAppearance().played;
+               : appearance.played;
 }
 
 COLORREF App::effectiveFloatingCardBackgroundColor() const {
@@ -1931,7 +2082,7 @@ SettingsState App::currentSettingsState() const {
     const bool editingHasTaskbar =
         editingDisplayIt != displays.end() ? (editingDisplayIt->taskbarWindow != nullptr) : true;
     const bool editingVertical =
-        editingHost ? editingHost->isVerticalTaskbar()
+        editingHost ? editingHost->isVerticalSystemTaskbar()
                     : (editingDisplayIt != displays.end()
                            ? (editingDisplayIt->taskbarWindow && !editingDisplayIt->horizontalTaskbar)
                            : vertical);
@@ -1942,7 +2093,8 @@ SettingsState App::currentSettingsState() const {
                 continue;
             const auto profile = monitorSettingsForDisplay(display);
             if (profile.enabled &&
-                (profile.viewMode == TaskbarViewMode::AppBar || display.taskbarWindow != nullptr))
+                (!display_rules::viewModeNeedsTaskbar(profile.viewMode) ||
+                 display.taskbarWindow != nullptr))
                 ++otherEnabledCount;
         }
     }
@@ -1957,11 +2109,23 @@ SettingsState App::currentSettingsState() const {
     st.editingMonitorVertical = editingVertical;
     st.anyEmbeddedHostActive = anyEmbeddedHostConfigured();
     st.anyHorizontalEmbeddedHostActive = anyHorizontalEmbeddedHostConfigured();
+    st.spectrumHostAvailable = editingProfile.viewMode != TaskbarViewMode::Floating;
     st.taskbarViewMode = static_cast<int>(editingProfile.viewMode);
     st.songTransitionEnabled = settings_.songTransitionEnabled_;
     st.taskbarMonitorLabel = taskbarMonitorLabel();
     st.mediaSessionAlive = monitor.snapshot().sessionAlive;
     st.appBarEdge = editingProfile.appBarEdge == AppBarEdge::Bottom ? 1 : 0;
+    st.floatingStyle = editingProfile.floating.style == FloatingStyle::Capsule ? 1 : 0;
+    st.floatingCapsuleAutoHide = editingProfile.floating.capsuleAutoHide;
+    st.floatingCapsuleVertical = editingProfile.floating.capsuleVertical;
+    st.floatingInvertBackground = editingProfile.floating.invertBackground;
+    st.floatingBarScale = editingProfile.floating.barScalePercent;
+    st.floatingBackgroundOpacity = editingProfile.floating.style == FloatingStyle::Capsule
+                                       ? editingProfile.floating.capsuleBackgroundOpacity
+                                       : editingProfile.floating.barBackgroundOpacity;
+    st.floatingTopmost = editingProfile.floating.topmost;
+    st.floatingIgnoreFullscreen = editingProfile.floating.ignoreFullscreenRenderMode;
+    st.floatingLocked = editingProfile.floating.locked;
     st.immersiveBackgroundBlur = editingProfile.immersiveBackgroundBlur;
     st.dockBackgroundBlur = editingProfile.dockBackgroundBlur;
     st.immersiveBackgroundAdjustment = editingProfile.immersiveBackgroundAdjustment;
@@ -2128,6 +2292,19 @@ SettingsActions App::buildSettingsActions() {
     act.onMonitorEnabled = [this](bool on) { applyMonitorEnabled(on); };
     act.onApplyMonitorSettingsToAll = [this] { applyMonitorSettingsToAll(); };
     act.onAppBarEdge = [this](int edge) { applyAppBarEdge(edge); };
+    act.onFloatingStyle = [this](int style) { applyFloatingStyle({}, style); };
+    act.onFloatingCapsuleAutoHide = [this](bool on) { applyFloatingCapsuleAutoHide({}, on); };
+    act.onFloatingCapsuleVertical = [this](int orientation) {
+        applyFloatingCapsuleVertical({}, orientation == 1);
+    };
+    act.onFloatingInvertBackground = [this](bool on) { applyFloatingInvertBackground({}, on); };
+    act.onFloatingTopmost = [this](bool on) { applyFloatingTopmost({}, on); };
+    act.onFloatingIgnoreFullscreen = [this](bool on) { applyFloatingIgnoreFullscreen({}, on); };
+    act.onFloatingBarScale = [this](int percent) { applyFloatingBarScale(percent); };
+    act.onFloatingBackgroundOpacity = [this](int percent) {
+        applyFloatingBackgroundOpacity(percent);
+    };
+    act.onFloatingLocked = [this](bool on) { applyFloatingLocked({}, on); };
     act.onImmersiveBackgroundBlur = [this](int percent) { applyImmersiveBackgroundBlur(percent); };
     act.onDockBackgroundBlur = [this](int percent) { applyDockBackgroundBlur(percent); };
     act.onImmersiveBackgroundAdjustment = [this](int mode) {

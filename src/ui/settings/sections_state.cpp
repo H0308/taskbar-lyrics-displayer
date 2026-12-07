@@ -84,12 +84,13 @@ void SettingsSections::updateBackgroundAdjustmentPresentation() {
 
 void SettingsSections::updateImmersiveRowsEnabled() {
     auto* mode = findRow(kIdTaskbarViewMode);
-    const int selectedMode = mode ? std::clamp(mode->selected, 0, 2) : 0;
+    const int selectedMode = mode ? std::clamp(mode->selected, 0, 3) : 0;
     const bool monitorActive = !state.multiMonitorConnected || state.monitorEnabled;
     const bool hasTaskbar = state.editingMonitorHasTaskbar;
     const bool vertical = state.editingMonitorVertical;
     const bool immersiveEnabled = hasTaskbar && !vertical;
     const bool appBarEnabled = monitorActive && selectedMode == 2;
+    const bool floatingEnabled = monitorActive && selectedMode == 3;
     if (auto* row = findRow(kIdTaskbarMonitor)) {
         row->enabled = state.multiMonitorConnected;
         row->hint = state.multiMonitorConnected
@@ -118,11 +119,31 @@ void SettingsSections::updateImmersiveRowsEnabled() {
             mode->optionEnabled[1] = monitorActive && immersiveEnabled;
         if (mode->optionEnabled.size() > 2)
             mode->optionEnabled[2] = monitorActive;
-        mode->hint = hasTaskbar ? L"" : L"当前显示器未开启系统任务栏，仅可使用 Dock 模式。";
+        if (mode->optionEnabled.size() > 3)
+            mode->optionEnabled[3] = monitorActive;
+        mode->hint =
+            hasTaskbar ? L"" : L"当前显示器未开启系统任务栏，仅可使用 Dock 模式或悬浮模式。";
         mode->showHint = !mode->hint.empty();
     }
     if (auto* row = findRow(kIdAppBarEdge))
         row->enabled = appBarEnabled;
+    if (auto* row = findRow(kIdFloatingStyle))
+        row->enabled = floatingEnabled;
+    {
+        const auto* style = findRow(kIdFloatingStyle);
+        const bool capsule = style && style->selected == 1;
+        if (auto* row = findRow(kIdFloatingBarScale))
+            row->enabled = floatingEnabled && !capsule;
+        if (auto* row = findRow(kIdFloatingCapsuleAutoHide))
+            row->enabled = floatingEnabled && capsule;
+        if (auto* row = findRow(kIdFloatingCapsuleOrientation))
+            row->enabled = floatingEnabled && capsule;
+    }
+    for (const int id : {kIdFloatingBackgroundOpacity, kIdFloatingInvertBackground,
+                         kIdFloatingTopmost, kIdFloatingIgnoreFullscreen, kIdFloatingLocked}) {
+        if (auto* row = findRow(id))
+            row->enabled = floatingEnabled;
+    }
     if (auto* row = findRow(kIdImmersiveBackgroundAdjustment)) {
         row->selected = std::clamp(state.immersiveBackgroundAdjustment, 0, 1);
         row->enabled =
@@ -392,7 +413,7 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
     const bool vertical = s.editingMonitorVertical;
     const bool monitorActive = !s.multiMonitorConnected || s.monitorEnabled;
     if (auto* row = findRow(kIdTaskbarViewMode))
-        row->selected = std::clamp(s.taskbarViewMode, 0, 2);
+        row->selected = std::clamp(s.taskbarViewMode, 0, 3);
     if (auto* row = findRow(kIdTaskbarMonitor)) {
         row->controlText = s.taskbarMonitorLabel;
         row->enabled = s.multiMonitorConnected;
@@ -401,6 +422,24 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
         row->checked = monitorActive;
     if (auto* row = findRow(kIdAppBarEdge))
         row->selected = std::clamp(s.appBarEdge, 0, 1);
+    if (auto* row = findRow(kIdFloatingStyle))
+        row->selected = std::clamp(s.floatingStyle, 0, 1);
+    if (auto* row = findRow(kIdFloatingBarScale))
+        row->value = std::clamp(s.floatingBarScale, kFloatingBarScaleMin, kFloatingBarScaleMax);
+    if (auto* row = findRow(kIdFloatingBackgroundOpacity))
+        row->value = std::clamp(s.floatingBackgroundOpacity, 0, 100);
+    if (auto* row = findRow(kIdFloatingCapsuleAutoHide))
+        row->checked = s.floatingCapsuleAutoHide;
+    if (auto* row = findRow(kIdFloatingCapsuleOrientation))
+        row->selected = s.floatingCapsuleVertical ? 1 : 0;
+    if (auto* row = findRow(kIdFloatingTopmost))
+        row->checked = s.floatingTopmost;
+    if (auto* row = findRow(kIdFloatingInvertBackground))
+        row->checked = s.floatingInvertBackground;
+    if (auto* row = findRow(kIdFloatingIgnoreFullscreen))
+        row->checked = s.floatingIgnoreFullscreen;
+    if (auto* row = findRow(kIdFloatingLocked))
+        row->checked = s.floatingLocked;
     if (auto* row = findRow(kIdImmersiveBackgroundAdjustment))
         row->selected = std::clamp(s.immersiveBackgroundAdjustment, 0, 1);
     if (auto* row = findRow(kIdDockBackgroundAdjustment))

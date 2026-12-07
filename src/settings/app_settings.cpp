@@ -445,7 +445,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     const int savedViewMode = j.contains("taskbarViewMode")
                                   ? j.value("taskbarViewMode", 0)
                                   : (j.value("taskbarImmersive", false) ? 1 : 0);
-    taskbarViewMode_ = static_cast<TaskbarViewMode>(std::clamp(savedViewMode, 0, 2));
+    taskbarViewMode_ = static_cast<TaskbarViewMode>(std::clamp(savedViewMode, 0, 3));
     songTransitionEnabled_ = j.value("songTransitionEnabled", true);
     taskbarMonitorId_ = wideOf(j.value("taskbarMonitor", std::string()));
     appBarEdge_ = j.value("appBarEdge", 0) == 1 ? AppBarEdge::Bottom : AppBarEdge::Top;
@@ -490,7 +490,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             profile.deviceName = deviceName;
             profile.enabled = entry.value("enabled", true);
             profile.viewMode = static_cast<TaskbarViewMode>(
-                std::clamp(entry.value("viewMode", static_cast<int>(taskbarViewMode_)), 0, 2));
+                std::clamp(entry.value("viewMode", static_cast<int>(taskbarViewMode_)), 0, 3));
             const int entryPos = std::clamp(entry.value("taskbarPosition", taskbarPosition_), 0, 2);
             const double entryRatio = std::clamp(
                 entry.value("taskbarAnchorRatio", entryPos == 1 ? 0.0 : 1.0), 0.0, 1.0);
@@ -503,6 +503,34 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                 entry.value("appBarEdge", appBarEdge_ == AppBarEdge::Bottom ? 1 : 0) == 1
                     ? AppBarEdge::Bottom
                     : AppBarEdge::Top;
+            profile.floating.style = entry.value("floatingStyle", 0) == 1 ? FloatingStyle::Capsule
+                                                                         : FloatingStyle::LyricBar;
+            const FloatingLayout defaultFloating;
+            const auto floatingRatio = [&](const char* key, double fallback) {
+                const double value = entry.value(key, fallback);
+                return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : fallback;
+            };
+            profile.floating.barCenterX = floatingRatio("floatingBarX", defaultFloating.barCenterX);
+            profile.floating.barCenterY = floatingRatio("floatingBarY", defaultFloating.barCenterY);
+            profile.floating.capsuleCenterX =
+                floatingRatio("floatingCapsuleX", defaultFloating.capsuleCenterX);
+            profile.floating.capsuleCenterY =
+                floatingRatio("floatingCapsuleY", defaultFloating.capsuleCenterY);
+            profile.floating.barScalePercent =
+                std::clamp(entry.value("floatingBarScale", defaultFloating.barScalePercent),
+                           kFloatingBarScaleMin, kFloatingBarScaleMax);
+            profile.floating.barBackgroundOpacity = std::clamp(
+                entry.value("floatingBarOpacity", defaultFloating.barBackgroundOpacity), 0, 100);
+            profile.floating.capsuleBackgroundOpacity = std::clamp(
+                entry.value("floatingCapsuleOpacity", defaultFloating.capsuleBackgroundOpacity), 0,
+                100);
+            profile.floating.capsuleAutoHide = entry.value("floatingCapsuleAutoHide", false);
+            profile.floating.capsuleVertical = entry.value("floatingCapsuleVertical", false);
+            profile.floating.invertBackground = entry.value("floatingInvertBackground", false);
+            profile.floating.topmost = entry.value("floatingTopmost", true);
+            profile.floating.ignoreFullscreenRenderMode =
+                entry.value("floatingIgnoreFullscreen", false);
+            profile.floating.locked = entry.value("floatingLocked", false);
             profile.immersiveBackgroundBlur = std::clamp(
                 entry.value("immersiveBackgroundBlur", immersiveBackgroundBlur_), 0, 100);
             profile.dockBackgroundBlur = std::clamp(
@@ -862,6 +890,20 @@ nlohmann::json AppSettings::toJson() const {
                 {"viewMode", static_cast<int>(profile.viewMode)},
                 {"taskbarPosition", profile.taskbarPosition},
                 {"appBarEdge", profile.appBarEdge == AppBarEdge::Bottom ? 1 : 0},
+                {"floatingStyle", profile.floating.style == FloatingStyle::Capsule ? 1 : 0},
+                {"floatingBarX", profile.floating.barCenterX},
+                {"floatingBarY", profile.floating.barCenterY},
+                {"floatingCapsuleX", profile.floating.capsuleCenterX},
+                {"floatingCapsuleY", profile.floating.capsuleCenterY},
+                {"floatingBarScale", profile.floating.barScalePercent},
+                {"floatingBarOpacity", profile.floating.barBackgroundOpacity},
+                {"floatingCapsuleOpacity", profile.floating.capsuleBackgroundOpacity},
+                {"floatingCapsuleAutoHide", profile.floating.capsuleAutoHide},
+                {"floatingCapsuleVertical", profile.floating.capsuleVertical},
+                {"floatingInvertBackground", profile.floating.invertBackground},
+                {"floatingTopmost", profile.floating.topmost},
+                {"floatingIgnoreFullscreen", profile.floating.ignoreFullscreenRenderMode},
+                {"floatingLocked", profile.floating.locked},
                 {"immersiveBackgroundBlur", profile.immersiveBackgroundBlur},
                 {"dockBackgroundBlurLevel", profile.dockBackgroundBlur},
                 {"immersiveBackgroundAdjustment", profile.immersiveBackgroundAdjustment},

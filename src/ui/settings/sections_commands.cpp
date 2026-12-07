@@ -357,10 +357,10 @@ void SettingsSections::onCommand(int id, int option) {
     case kIdTaskbarViewMode:
         if ((row->selected == 0 && !state.editingMonitorHasTaskbar) ||
             (row->selected == 1 && (!state.editingMonitorHasTaskbar || state.editingMonitorVertical))) {
-            row->selected = std::clamp(state.taskbarViewMode, 0, 2);
+            row->selected = std::clamp(state.taskbarViewMode, 0, 3);
             break;
         }
-        state.taskbarViewMode = std::clamp(row->selected, 0, 2);
+        state.taskbarViewMode = std::clamp(row->selected, 0, 3);
         updateImmersiveRowsEnabled();
         updateIdleRowsEnabled();
         if (actions.onTaskbarViewMode)
@@ -397,6 +397,57 @@ void SettingsSections::onCommand(int id, int option) {
         state.appBarEdge = std::clamp(row->selected, 0, 1);
         if (actions.onAppBarEdge)
             actions.onAppBarEdge(state.appBarEdge);
+        break;
+    case kIdFloatingStyle:
+        state.floatingStyle = std::clamp(row->selected, 0, 1);
+        updateImmersiveRowsEnabled();
+        if (actions.onFloatingStyle)
+            actions.onFloatingStyle(state.floatingStyle);
+        break;
+    case kIdFloatingBarScale:
+        state.floatingBarScale = row->value;
+        if (actions.onFloatingBarScale)
+            actions.onFloatingBarScale(row->value);
+        break;
+    case kIdFloatingBackgroundOpacity:
+        state.floatingBackgroundOpacity = row->value;
+        if (actions.onFloatingBackgroundOpacity)
+            actions.onFloatingBackgroundOpacity(row->value);
+        break;
+    case kIdFloatingCapsuleAutoHide:
+        row->checked = !row->checked;
+        state.floatingCapsuleAutoHide = row->checked;
+        if (actions.onFloatingCapsuleAutoHide)
+            actions.onFloatingCapsuleAutoHide(row->checked);
+        break;
+    case kIdFloatingCapsuleOrientation:
+        state.floatingCapsuleVertical = row->selected == 1;
+        if (actions.onFloatingCapsuleVertical)
+            actions.onFloatingCapsuleVertical(row->selected == 1 ? 1 : 0);
+        break;
+    case kIdFloatingTopmost:
+        row->checked = !row->checked;
+        state.floatingTopmost = row->checked;
+        if (actions.onFloatingTopmost)
+            actions.onFloatingTopmost(row->checked);
+        break;
+    case kIdFloatingInvertBackground:
+        row->checked = !row->checked;
+        state.floatingInvertBackground = row->checked;
+        if (actions.onFloatingInvertBackground)
+            actions.onFloatingInvertBackground(row->checked);
+        break;
+    case kIdFloatingIgnoreFullscreen:
+        row->checked = !row->checked;
+        state.floatingIgnoreFullscreen = row->checked;
+        if (actions.onFloatingIgnoreFullscreen)
+            actions.onFloatingIgnoreFullscreen(row->checked);
+        break;
+    case kIdFloatingLocked:
+        row->checked = !row->checked;
+        state.floatingLocked = row->checked;
+        if (actions.onFloatingLocked)
+            actions.onFloatingLocked(row->checked);
         break;
     case kIdImmersiveBackgroundAdjustment:
         state.immersiveBackgroundAdjustment = std::clamp(row->selected, 0, 1);

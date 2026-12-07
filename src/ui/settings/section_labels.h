@@ -95,6 +95,7 @@ inline settings_icon::Kind iconForRow(int id) {
         return settings_icon::Kind::Folder;
     case kIdTaskbarContextMenu:
     case kIdTaskbarViewMode:
+    case kIdFloatingStyle:
     case kIdSongTransitionEnabled:
     case kIdTaskbarMonitor:
     case kIdMonitorEnabled:
@@ -104,6 +105,20 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdAppBarEdge:
     case kIdDockResourcePlacement:
         return settings_icon::Kind::Position;
+    case kIdFloatingLocked:
+    case kIdFloatingTopmost:
+        return settings_icon::Kind::Persist;
+    case kIdFloatingCapsuleAutoHide:
+    case kIdFloatingCapsuleOrientation:
+        return settings_icon::Kind::Position;
+    case kIdFloatingBarScale:
+        return settings_icon::Kind::Font;
+    case kIdFloatingBackgroundOpacity:
+        return settings_icon::Kind::Opacity;
+    case kIdFloatingInvertBackground:
+        return settings_icon::Kind::Contrast;
+    case kIdFloatingIgnoreFullscreen:
+        return settings_icon::Kind::Fullscreen;
     case kIdImmersiveBackgroundBlur:
     case kIdDockBackgroundBlur:
     case kIdImmersiveBackgroundAdjustment:
