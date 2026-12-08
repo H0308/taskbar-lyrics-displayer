@@ -83,6 +83,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return requireOn(kIdAiSecondaryEnabled);
         case kIdAiTrackMatchEnabled:
         case kIdAiSyllableTimingEnabled:
+        case kIdAiEasterEggsEnabled:
             return say(kAiNotConfigured);
         case kIdAiTrackMatchFirstPlayers:
             return requireOn(kIdAiTrackMatchEnabled);
@@ -121,13 +122,12 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return minimalMode();
         const auto effect = static_cast<LyricEffect>(id - kIdLyricEffectFirst);
         const bool stardust = effect == LyricEffect::Stardust;
-        const bool easterEggs = effect == LyricEffect::EasterEggs;
-        if ((stardust || easterEggs) && state.taskbarViewMode == 3 && state.floatingStyle == 1)
+        if (stardust && state.taskbarViewMode == 3 && state.floatingStyle == 1)
             return say(L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
-        if (state.compactTaskbar && (stardust || easterEggs || effect == LyricEffect::WordWave))
+        if (state.compactTaskbar && (stardust || effect == LyricEffect::WordWave))
             return say(kCompactTaskbar);
-        if (state.verticalTaskbar && (easterEggs || effect == LyricEffect::WordWave ||
-                                      effect == LyricEffect::PopIn))
+        if (state.verticalTaskbar &&
+            (effect == LyricEffect::WordWave || effect == LyricEffect::PopIn))
             return say(kVerticalTaskbar);
         if (stardust && state.doubleLineLyrics)
             return requireOff(kIdDoubleLine);

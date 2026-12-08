@@ -1,4 +1,5 @@
 #pragma once
+#include "lyric/lyric_easter_egg_types.h"
 #include "model/display_types.h"
 #include <cstdint>
 
@@ -12,6 +13,8 @@ struct TaskbarAppearance {
     } secondaryLyricMode;
     bool doubleLineLyrics{};
     uint32_t lyricEffects{};
+    bool lyricEasterEggs{}; // AI 歌词彩蛋：竖向、小任务栏和极简模式由绘制侧停用
+    LyricEggFestival lyricEggFestival{}; // 当天所在法定节假日，仅改变彩蛋外观
     bool lyricPlayedGradient{};
     bool simulateWordByWordLyrics{};
     LyricAlignment lyricAlignment{};
@@ -91,6 +94,7 @@ struct AppearanceContext {
     COLORREF albumColor = RGB(49, 194, 124);
     bool albumColorAvailable = false;
     COLORREF floatingCardBackground = RGB(255, 255, 255);
+    LyricEggFestival festival = LyricEggFestival::None;
 };
 struct AppSettings;
 TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,

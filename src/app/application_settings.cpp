@@ -1,6 +1,8 @@
 #include "app/application_internal.h"
+#include "idle/holiday_festival.h"
 #include "settings/display_rules.h"
 #include <cwchar>
+#include <ctime>
 
 namespace lyrics_app {
 void App::enforceSecondaryLyricConstraint() {
@@ -131,7 +133,7 @@ void App::applySpectrumEffect(int effect, bool on) {
 }
 
 void App::applyLyricEffect(int effect, bool on) {
-    if (effect < 0 || effect >= kLyricEffectCount)
+    if (effect < 0 || effect >= kLyricEffectCount || lyricEffectRetired(effect))
         return;
     settings_.lyricEffects_ = withLyricEffect(settings_.lyricEffects_,
                                              static_cast<LyricEffect>(effect), on);
@@ -645,6 +647,7 @@ TaskbarAppearance App::appearanceForHost(bool vertical, RenderMode mode,
     context.albumColor = playback_.state().albumColor_;
     context.albumColorAvailable = playback_.state().hasAlbumColor_;
     context.floatingCardBackground = effectiveFloatingCardBackgroundColor();
+    context.festival = lyricEggFestival_;
     return resolveTaskbarAppearance(settings_, context);
 }
 
@@ -661,6 +664,21 @@ TaskbarAppearance App::appearanceForHost(const TaskbarHost* host) const {
 
 void App::publishTaskbarAppearance() {
     forEachHost([&](TaskbarHost* host) { host->applyAppearance(appearanceForHost(host)); });
+}
+
+void App::syncLyricEggFestival() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char date[11] = {};
+    std::strftime(date, sizeof(date), "%Y-%m-%d", &local);
+    const LyricEggFestival festival =
+        holiday_festival::festivalOn(settings_.holidayCalendar_, date);
+    if (festival == lyricEggFestival_)
+        return;
+    lyricEggFestival_ = festival;
+    runtime_log::writef(L"[lyric][easter-eggs] festival=%d", static_cast<int>(festival));
+    publishTaskbarAppearance();
 }
 
 void App::applyEffectiveTaskbarSettings() {
@@ -1224,6 +1242,7 @@ void App::applyAiServiceEnabled(bool on) {
     // 关闭时撤下 AI 辅助歌词并作废在途识别；开启时按保留的各项开关恢复。
     syncAiSecondary();
     syncAiSyllables();
+    syncAiEasterEggs();
     if (on)
         playback_.startAiTrackMatch();
     else
@@ -1286,6 +1305,35 @@ void App::syncAiSyllables() {
         return;
     }
     playback_.requestAiSyllables(service, aiSyllableTimingCacheDir());
+}
+
+void App::applyAiEasterEggsEnabled(bool on) {
+    settings_.aiEasterEggsEnabled_ = on;
+    logSettingBool(L"ai-easter-eggs", on);
+    commitAppearanceSettings();
+    syncAiEasterEggs();
+}
+
+void App::syncAiEasterEggs() {
+    if (!settings_.aiEasterEggsEnabled_ || !aiServiceActive()) {
+        playback_.clearAiEasterEggs();
+        return;
+    }
+    if (!playback_.aiEasterEggsRequestable())
+        return;
+    // 彩蛋按逐字时间触发，逐行歌词未开启模拟逐字时不请求。
+    const auto& lines = playback_.state().currentLyrics_;
+    if (!settings_.simulateWordByWordLyrics_ &&
+        std::none_of(lines.begin(), lines.end(),
+                     [](const LyricLine& line) { return !line.chars.empty(); }))
+        return;
+    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
+    if (!ai_secondary::loadApiKey(service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return;
+    }
+    playback_.requestAiEasterEggs(service, aiEasterEggsCacheDir());
 }
 
 void App::applyOnboardingPreset(int preset) {
@@ -1355,6 +1403,11 @@ std::wstring App::aiTrackMatchCacheDir() const {
 std::wstring App::aiSyllableTimingCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_syllable_timing";
+}
+
+std::wstring App::aiEasterEggsCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\ai_easter_eggs";
 }
 
 std::vector<fluent::FluentMenuItem> App::aiTranslationStyleMenuItems(int idBase) const {
@@ -1549,8 +1602,10 @@ void App::editAiServiceField(int field) {
         }
         resetAiServiceStatus();
         playback_.clearAiSyllables();
+        playback_.clearAiEasterEggs();
         syncAiSecondary(true);
         syncAiSyllables();
+        syncAiEasterEggs();
         refreshSettingsDialog(true);
     });
     aiServiceFieldDialog_ = std::move(dialog);
@@ -1682,8 +1737,10 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
                                  aiConnectionTesting_ = false;
                                  aiConnectionStatus_.clear();
                                  playback_.clearAiSyllables();
+                                 playback_.clearAiEasterEggs();
                                  syncAiSecondary(true);
                                  syncAiSyllables();
+                                 syncAiEasterEggs();
                                  refreshSettingsDialog(true);
                              });
 }
@@ -2353,6 +2410,7 @@ SettingsState App::currentSettingsState() const {
     st.aiAlwaysTranslate = settings_.aiAlwaysTranslate_;
     st.aiTrackMatchEnabled = settings_.aiTrackMatchEnabled_;
     st.aiSyllableTimingEnabled = settings_.aiSyllableTimingEnabled_;
+    st.aiEasterEggsEnabled = settings_.aiEasterEggsEnabled_;
     st.aiTrackMatchFirstPlayers = settings_.aiTrackMatchFirstPlayers_;
     prepareGenericSmtcRuleIcons(st.aiTrackMatchFirstPlayers);
     st.aiBaseUrl = settings_.aiBaseUrl_;
@@ -2476,6 +2534,7 @@ SettingsActions App::buildSettingsActions() {
         logSettingBool(L"simulate-word-by-word-lyrics", on);
         commitAppearanceSettings();
         syncAiSyllables();
+        syncAiEasterEggs();
     };
     act.onSpectrumEffect = [this](int effect, bool on) { applySpectrumEffect(effect, on); };
     act.onSpectrumBackground = [this](bool on) { applySpectrumBackground(on); };
@@ -2541,6 +2600,7 @@ SettingsActions App::buildSettingsActions() {
     act.onAiAlwaysTranslate = [this](bool on) { applyAiAlwaysTranslate(on); };
     act.onAiTrackMatchEnabled = [this](bool on) { applyAiTrackMatchEnabled(on); };
     act.onAiSyllableTimingEnabled = [this](bool on) { applyAiSyllableTimingEnabled(on); };
+    act.onAiEasterEggsEnabled = [this](bool on) { applyAiEasterEggsEnabled(on); };
     act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
     act.onPickAiModel = [this] { fetchAiModels(); };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };

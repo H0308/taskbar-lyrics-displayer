@@ -32,9 +32,10 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
         settings.secondaryLyricEnabled_ && settings.preferRomanization_};
     result.doubleLineLyrics = vertical ? false : settings.doubleLineLyricsEnabled_;
     result.lyricEffects =
-        floatingCapsule ? settings.lyricEffects_ & ~(lyricEffectBit(LyricEffect::Stardust) |
-                                                     lyricEffectBit(LyricEffect::EasterEggs))
+        floatingCapsule ? settings.lyricEffects_ & ~lyricEffectBit(LyricEffect::Stardust)
                         : settings.lyricEffects_;
+    result.lyricEasterEggs = !floatingCapsule && settings.aiEasterEggsEnabled_;
+    result.lyricEggFestival = result.lyricEasterEggs ? context.festival : LyricEggFestival::None;
     result.lyricPlayedGradient = settings.lyricPlayedGradient_;
     result.simulateWordByWordLyrics = minimal ? false : settings.simulateWordByWordLyrics_;
     result.lyricAlignment = vertical      ? LyricAlignment::Left

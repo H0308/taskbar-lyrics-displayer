@@ -827,6 +827,7 @@ void App::showManualSearch(HINSTANCE inst) {
             SecondaryVersion{true, ai.translationStyle});
         syncAiSecondary();
         syncAiSyllables();
+        syncAiEasterEggs();
     });
     manualSearchDialog->show();
 }

@@ -138,7 +138,7 @@ void LyricEffectsRenderer::syncLyricEffectClock(int64_t position, bool playing, 
     }
     if (discontinuity || (playing && !lyricFxPlaying_)) {
         lyricFxEmitFromMs_ = position;
-        if (context_.effects != 0)
+        if (context_.effects != 0 || context_.easterEggs)
             requestFrame();
     }
     if (!playing && (lyricFxPlaying_ || lyricFxPauseMs_ == 0))
@@ -151,16 +151,15 @@ void LyricEffectsRenderer::syncLyricEffectClock(int64_t position, bool playing, 
 }
 
 bool LyricEffectsRenderer::lyricEffectsAnimating() const {
-    if (context_.effects == 0 || !context_.lines || !context_.animations || context_.minimal || context_.stopped ||
+    if ((context_.effects == 0 && !context_.easterEggs) || !context_.lines ||
+        !context_.animations || context_.minimal || context_.stopped ||
         context_.scene != DisplayScene::Lyrics || context_.currentLine < 0 ||
         static_cast<size_t>(context_.currentLine) >= context_.lines->size())
         return false;
-    if (!context_.vertical && context_.compactHeight <= 0.0f &&
-        lyricEffectEnabled(LyricEffect::EasterEggs) &&
+    if (!context_.vertical && context_.compactHeight <= 0.0f && context_.easterEggs &&
         easterEggs_.active())
         return true;
-    const auto otherEffects = context_.effects &
-        ~(lyricEffectBit(LyricEffect::WordWave) | lyricEffectBit(LyricEffect::EasterEggs));
+    const auto otherEffects = context_.effects & ~lyricEffectBit(LyricEffect::WordWave);
     const bool wave = wordWaveEnabled(context_.currentLine);
     if (otherEffects == 0) {
         return context_.playing && wave &&
@@ -342,7 +341,7 @@ void LyricEffectsRenderer::drawEasterEggs(D2D1_RECT_F viewport) {
     auto* rt = drawTarget();
     if (!rt || !brushLyricFx_ || !context_.lines || !context_.animations ||
         context_.minimal || context_.stopped || context_.vertical || context_.compactHeight > 0 ||
-        context_.scene != DisplayScene::Lyrics || !lyricEffectEnabled(LyricEffect::EasterEggs) ||
+        context_.scene != DisplayScene::Lyrics || !context_.easterEggs ||
         context_.currentLine < 0 || static_cast<size_t>(context_.currentLine) >= context_.lines->size() ||
         viewport.right <= viewport.left || viewport.bottom <= viewport.top)
         return;
@@ -350,7 +349,7 @@ void LyricEffectsRenderer::drawEasterEggs(D2D1_RECT_F viewport) {
     rt->PushAxisAlignedClip(viewport, D2D1_ANTIALIAS_MODE_ALIASED);
     easterEggs_.draw(rt, brushLyricFx_.Get(), (*context_.lines)[context_.currentLine],
                     context_.currentLine, viewport, context_.positionMs, lyricEggEmitFromMs_,
-                    context_.playing);
+                    context_.playing, context_.festival);
     rt->PopAxisAlignedClip();
 }
 
@@ -387,8 +386,7 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
     auto* rt = drawTarget();
     if ((!foreground && !lyricEffectEnabled(LyricEffect::Spotlight)) || !rt || !layout ||
         !brushLyricFx_.Get() || !context_.lines ||
-        (context_.effects & ~(lyricEffectBit(LyricEffect::WordWave) |
-                              lyricEffectBit(LyricEffect::EasterEggs))) == 0 ||
+        (context_.effects & ~lyricEffectBit(LyricEffect::WordWave)) == 0 ||
         !context_.animations || context_.minimal || context_.stopped ||
         context_.scene != DisplayScene::Lyrics || lineIndex < 0 ||
         static_cast<size_t>(lineIndex) >= (*context_.lines).size() || width <= 0 || height <= 0 ||

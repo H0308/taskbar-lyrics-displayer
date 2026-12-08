@@ -46,6 +46,11 @@ std::vector<Row> createAiRows(const SettingsState& state) {
         L"开启「逐行歌词模拟逐字效果」后，含英文、日文等外文的逐行歌词由 AI 估算每个词的音节数来分配逐字时长；会发送歌词原文。",
         40.0f, kRowTallH);
     syllableTiming.requiresId = kIdSimulateWordByWord;
+    builder.addHeader(L"歌词彩蛋");
+    builder.addRow(
+        kIdAiEasterEggsEnabled, ControlKind::Toggle, L"AI 歌词彩蛋",
+        L"由 AI 结合整首歌词的语境，在唱到云、花、雨、雪、月亮、彩虹、落叶、流星、烟花、灯笼或城市地标等景象时显示背景彩蛋，法定节假日期间部分彩蛋换上节日外观；判定完成前不显示。需要逐字歌词或开启「逐行歌词模拟逐字效果」，竖向任务栏、小任务栏、悬浮胶囊和极简模式下不显示；会发送歌名、歌手和歌词原文。",
+        40.0f, kRowTallH);
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
@@ -114,6 +119,10 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->checked = s.aiSyllableTimingEnabled;
         row->enabled = on && (s.aiSyllableTimingEnabled || aiServiceConfigured(s));
     }
+    if (auto* row = findRow(kIdAiEasterEggsEnabled)) {
+        row->checked = s.aiEasterEggsEnabled;
+        row->enabled = on && (s.aiEasterEggsEnabled || aiServiceConfigured(s));
+    }
     if (auto* row = findRow(kIdAiTrackMatchFirstPlayers)) {
         row->minHeight = playerListHeight(s.aiTrackMatchFirstPlayers.size());
         row->height = row->minHeight;
@@ -170,6 +179,13 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
         updateAiRows(rows, state);
         if (actions.onAiSyllableTimingEnabled)
             actions.onAiSyllableTimingEnabled(row->checked);
+        break;
+    case kIdAiEasterEggsEnabled:
+        row->checked = !row->checked;
+        state.aiEasterEggsEnabled = row->checked;
+        updateAiRows(rows, state);
+        if (actions.onAiEasterEggsEnabled)
+            actions.onAiEasterEggsEnabled(row->checked);
         break;
     case kIdAiTrackMatchFirstPlayers:
         if (option >= 0) {

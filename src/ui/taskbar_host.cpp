@@ -195,7 +195,7 @@ bool sameLyricLine(const LyricLine& a, const LyricLine& b) {
     if (a.ms != b.ms || a.text != b.text || a.translation != b.translation ||
         a.romanization != b.romanization || a.translationAi != b.translationAi ||
         a.romanizationAi != b.romanizationAi || a.syllableCounts != b.syllableCounts ||
-        a.chars.size() != b.chars.size())
+        a.easterEggs != b.easterEggs || a.chars.size() != b.chars.size())
         return false;
     for (size_t i = 0; i < a.chars.size(); ++i) {
         const LyricChar& ac = a.chars[i];
@@ -256,6 +256,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         context.target = target;
         context.lines = &lines;
         context.effects = lyricEffects_;
+        context.easterEggs = lyricEasterEggs_;
+        context.festival = lyricEggFestival_;
         context.animations = clientAnimations_;
         context.scene = scene_;
         context.currentLine = lyricEffectLayoutLine_;
@@ -372,6 +374,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             setSimulateWordByWordLyrics(value.simulateWordByWordLyrics);
         if (!appearance_ || appearance_->lyricEffects != value.lyricEffects)
             setLyricEffects(value.lyricEffects);
+        if (!appearance_ || appearance_->lyricEasterEggs != value.lyricEasterEggs)
+            setLyricEasterEggs(value.lyricEasterEggs);
+        if (!appearance_ || appearance_->lyricEggFestival != value.lyricEggFestival) {
+            lyricEggFestival_ = value.lyricEggFestival;
+            requestFrame();
+        }
         if (!appearance_ || appearance_->lyricAlignment != value.lyricAlignment)
             setLyricAlignment(value.lyricAlignment);
         if (!appearance_ || appearance_->idleQuoteAlignment != value.idleQuoteAlignment)
@@ -649,6 +657,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     int lyricEffectLayoutLine_ = -1;
     int outgoingLyricEffectLine_ = -1;
     uint32_t lyricEffects_ = 0;
+    bool lyricEasterEggs_ = false;
+    LyricEggFestival lyricEggFestival_ = LyricEggFestival::None;
     bool lyricFxWasAnimating_ = false;
 
     // 侧边任务栏使用独立的竖排布局；中文/符号逐字排列，连续英文片段整组旋转。
@@ -6651,6 +6661,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             clearLyricDCompState();
         }
         clearImmersiveSongContentTransition();
+        requestFrameAndFlush();
+    }
+
+    void setLyricEasterEggs(bool on) {
+        if (lyricEasterEggs_ == on)
+            return;
+        lyricEasterEggs_ = on;
+        clearLyricEffectGeometry();
+        syncLyricEffectClock(positionMs_, media.playing, true);
         requestFrameAndFlush();
     }
 

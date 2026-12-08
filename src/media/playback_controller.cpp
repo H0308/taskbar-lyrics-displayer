@@ -805,9 +805,11 @@ void PlaybackController::resetAiSecondary() {
     for (uint64_t& token : activeAiSecondaryToken_)
         aiProvider_.cancelRequest(std::exchange(token, 0));
     aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
+    aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
     state_.aiTranslation_ = {};
     state_.aiRomanization_ = {};
     state_.aiSyllables_ = {};
+    state_.aiEasterEggs_ = {};
     state_.shownTranslation_ = {};
     state_.shownRomanization_ = {};
     state_.translationChoice_.reset();
@@ -1054,6 +1056,91 @@ void PlaybackController::clearAiSyllables() {
     for (auto& line : state_.currentLyrics_) {
         changed = changed || !line.syllableCounts.empty();
         line.syllableCounts.clear();
+    }
+    if (changed)
+        publish_(snapshot_(), {.lyricsChanged = true});
+}
+
+bool PlaybackController::aiEasterEggsRequestable() const {
+    return !state_.aiEasterEggs_.pending && !state_.aiEasterEggs_.attempted &&
+           !state_.lyricLoading_ && !state_.currentKey.empty() && !state_.currentLyrics_.empty();
+}
+
+bool PlaybackController::requestAiEasterEggs(const AiServiceConfig& service,
+                                             const std::wstring& cacheDir) {
+    if (!aiEasterEggsRequestable())
+        return false;
+    AiEasterEggTaskState& task = state_.aiEasterEggs_;
+    task.attempted = true;
+    AiEasterEggRequest request;
+    request.service = service;
+    request.title = state_.currentTitle;
+    request.artist = state_.currentArtist;
+    request.cacheDir = cacheDir;
+    request.lines.reserve(state_.currentLyrics_.size());
+    size_t requested = 0;
+    for (const auto& line : state_.currentLyrics_) {
+        request.lines.push_back(line.text);
+        requested += line.text.empty() ? 0 : 1;
+    }
+    if (requested == 0)
+        return false;
+    task.pending = true;
+    task.generation = ++state_.aiGeneration_;
+    auto postResult = [threadId = mainThread_, key = state_.currentKey,
+                       requestGeneration = state_.requestGeneration_,
+                       aiGeneration = task.generation,
+                       hash = ai_secondary::contentHash(state_.currentLyrics_)](
+                          AiEasterEggResult result) {
+        auto* payload =
+            new AiEasterEggPayload{key, requestGeneration, aiGeneration, hash, std::move(result)};
+        if (!PostThreadMessageW(threadId, kMsgAiEasterEggsReady, 0,
+                                reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    };
+    runtime_log::writef(L"[lyric][ai-easter-eggs] request lines=%zu: %s", requested,
+                        state_.currentKey.c_str());
+    aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
+    activeAiEasterEggsToken_ =
+        aiEasterEggProvider_.requestAsync(std::move(request), std::move(postResult));
+    return true;
+}
+
+void PlaybackController::onAiEasterEggsReady(std::unique_ptr<AiEasterEggPayload> payload) {
+    if (!payload || payload->key != state_.currentKey ||
+        payload->requestGeneration != state_.requestGeneration_)
+        return;
+    AiEasterEggTaskState& task = state_.aiEasterEggs_;
+    if (!task.pending || task.generation != payload->aiGeneration)
+        return;
+    task.pending = false;
+    SmtcSnapshot snap = snapshot_();
+    if (!payload->result.ok || !matchesCurrentTrack(snap) ||
+        payload->contentHash != ai_secondary::contentHash(state_.currentLyrics_))
+        return;
+    auto& cues = payload->result.cues;
+    size_t applied = 0;
+    for (size_t i = 0; i < state_.currentLyrics_.size() && i < cues.size(); ++i) {
+        if (cues[i].empty())
+            continue;
+        applied += cues[i].size();
+        state_.currentLyrics_[i].easterEggs = std::move(cues[i]);
+    }
+    if (applied == 0)
+        return;
+    runtime_log::writef(L"[lyric][ai-easter-eggs] applied eggs=%zu source=%ls: %s", applied,
+                        payload->result.fromCache ? L"cache" : L"service",
+                        state_.currentKey.c_str());
+    publish_(snap, {.lyricsChanged = true});
+}
+
+void PlaybackController::clearAiEasterEggs() {
+    aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
+    state_.aiEasterEggs_ = {};
+    bool changed = false;
+    for (auto& line : state_.currentLyrics_) {
+        changed = changed || !line.easterEggs.empty();
+        line.easterEggs.clear();
     }
     if (changed)
         publish_(snapshot_(), {.lyricsChanged = true});

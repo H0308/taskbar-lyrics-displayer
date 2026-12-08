@@ -25,5 +25,6 @@ constexpr UINT kMsgAiTrackMatchReady = WM_APP + 21;
 constexpr UINT kMsgCacheUsageReady = WM_APP + 22;
 constexpr UINT kMsgCacheCleanupReady = WM_APP + 23;
 constexpr UINT kMsgAiSyllablesReady = WM_APP + 24;
+constexpr UINT kMsgAiEasterEggsReady = WM_APP + 25;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

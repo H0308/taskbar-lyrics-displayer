@@ -76,6 +76,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/graphics/pixel_luminance.cpp
     src/logging/runtime_logger.cpp
     src/lyric/ai_chat_client.cpp
+    src/lyric/ai_easter_eggs.cpp
     src/lyric/ai_secondary_lyric.cpp
     src/lyric/ai_syllable_timing.cpp
     src/lyric/ai_track_match.cpp
@@ -180,6 +181,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/lyric_effects_renderer.cpp
     src/ui/taskbar/lyric_easter_eggs.cpp
     src/ui/taskbar/lyric_easter_egg_scenes.cpp
+    src/ui/taskbar/lyric_easter_egg_nature.cpp
     src/ui/taskbar/lyric_city_landmarks.cpp
     src/ui/taskbar/lyric_typesetter.cpp
     src/ui/taskbar/ai_marker_inline.cpp
@@ -192,6 +194,7 @@ add_executable(WindowsTaskbarLyrics
     src/app/application_taskbar.cpp
     src/app/application_tray.cpp
     src/idle/idle_controller.cpp
+    src/idle/holiday_festival.cpp
     src/ui/settings/artwork.cpp
     src/ui/taskbar/platform.cpp
     src/ui/taskbar/text_effects_cache.cpp

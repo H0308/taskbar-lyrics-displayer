@@ -139,6 +139,7 @@ void App::dispatchThreadMessage(const MSG& msg) {
             std::unique_ptr<LyricPayload>(reinterpret_cast<LyricPayload*>(msg.lParam)));
         syncAiSecondary();
         syncAiSyllables();
+        syncAiEasterEggs();
     } else if (msg.message == kMsgAiTrackMatchReady) {
         playback_.onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload>(
             reinterpret_cast<AiTrackMatchPayload*>(msg.lParam)));
@@ -149,6 +150,9 @@ void App::dispatchThreadMessage(const MSG& msg) {
     } else if (msg.message == kMsgAiSyllablesReady) {
         playback_.onAiSyllablesReady(std::unique_ptr<AiSyllablePayload>(
             reinterpret_cast<AiSyllablePayload*>(msg.lParam)));
+    } else if (msg.message == kMsgAiEasterEggsReady) {
+        playback_.onAiEasterEggsReady(std::unique_ptr<AiEasterEggPayload>(
+            reinterpret_cast<AiEasterEggPayload*>(msg.lParam)));
     } else if (msg.message == kMsgAiConnectionTestReady) {
         onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload>(
             reinterpret_cast<AiConnectionTestPayload*>(msg.lParam)));
@@ -203,6 +207,7 @@ void App::dispatchThreadMessage(const MSG& msg) {
     } else if (msg.message == kMsgHolidayReady) {
         idle_.onHolidayReady(
             std::unique_ptr<HolidayPayload>(reinterpret_cast<HolidayPayload*>(msg.lParam)));
+        syncLyricEggFestival();
     } else if (msg.message == kMsgTickTickTasksReady) {
         idle_.onTickTickTasksReady(std::unique_ptr<TickTickTasksPayload>(
             reinterpret_cast<TickTickTasksPayload*>(msg.lParam)));
@@ -361,6 +366,7 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     syncGenericSmtcFilterToMonitor();
     monitor.start([this] { PostThreadMessageW(mainThread, kMsgSmtcChanged, 0, 0); });
     idle_.refreshHolidayCalendar(false);
+    syncLyricEggFestival();
     idle_.refreshIdleQuote(false);
     idle_.refreshTickTickTasks();
     refreshIdleWelcome();

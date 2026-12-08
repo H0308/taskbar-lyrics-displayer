@@ -355,6 +355,8 @@ private:
     // 3 极简（不降低歌词刷新率，只关闭附加视觉与弹窗）
     int renderMode_ = 0;
     int userRenderMode_ = 0;
+    // 当天所在法定节假日，由 syncLyricEggFestival 唯一写入，用于歌词彩蛋外观；不保存。
+    LyricEggFestival lyricEggFestival_ = LyricEggFestival::None;
     bool fullscreenRenderModeActive_ = false;
     std::pair<HWND, HMONITOR> lastFullscreenDiagnosticCandidate_{};
     bool taskbarVertical_ = false; // 当前任务栏是否为左右侧的竖向布局
@@ -585,6 +587,8 @@ private:
     TaskbarAppearance appearanceForHost(bool vertical) const;
     TaskbarAppearance appearanceForHost(const TaskbarHost* host) const;
     void publishTaskbarAppearance();
+    // 按本地日期与节假日数据重新推导当天节日，变化时重新发布任务栏外观。
+    void syncLyricEggFestival();
     void applyEffectiveTaskbarSettings();
 
     // 频谱实际启停 = 用户开关 && 横向任务栏 && 正常渲染模式 && 宿主存在；
@@ -682,6 +686,7 @@ private:
     void applyAiAlwaysTranslate(bool on);
     void applyAiTrackMatchEnabled(bool on);
     void applyAiSyllableTimingEnabled(bool on);
+    void applyAiEasterEggsEnabled(bool on);
     // 返回含 API Key 的识别配置；未开启、未配置或读取凭据失败时返回空。
     // identifyFirst 为 true 时仅对前置识别列表中的播放器返回配置。
     std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
@@ -689,6 +694,7 @@ private:
     std::wstring aiSecondaryCacheDir() const;
     std::wstring aiTrackMatchCacheDir() const;
     std::wstring aiSyllableTimingCacheDir() const;
+    std::wstring aiEasterEggsCacheDir() const;
     std::vector<cache_cleanup::FileRule> cacheFileRules(CacheKind kind);
     void showCacheCleanupMenu();
     std::vector<fluent::FluentMenuItem> cacheCleanupMenuItems() const;
@@ -720,6 +726,9 @@ private:
     void syncAiSecondary(bool userInitiated = false);
     // 模拟逐字与 AI 音节估算均开启且服务可用时为当前歌词请求估算，否则撤下已应用的结果。
     void syncAiSyllables();
+    // AI 歌词彩蛋开启、服务可用且当前歌词有逐字或模拟逐字时间轴时请求判定；
+    // 功能关闭或服务不可用时撤下已应用的结果。
+    void syncAiEasterEggs();
     // 菜单中选择版本：「始终」生效时 AI 翻译版本写入设置，其余记为本首歌的选择；同时显示该类。
     void chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& version);
     std::optional<fluent::FluentMenuItem> secondaryLyricMenuItem() const;

@@ -186,6 +186,7 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdLyricEffectFirst + 6:
     case kIdLyricEffectFirst + 7:
     case kIdLyricEffectFirst + 8:
+    case kIdAiEasterEggsEnabled:
         return settings_icon::Kind::Lyrics;
     case kIdSongToast:
     case kIdSongToastPreview:

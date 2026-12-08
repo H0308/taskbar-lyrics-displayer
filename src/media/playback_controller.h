@@ -5,6 +5,7 @@
 #include "lyric/cover_provider.h"
 #include "lyric/ai_secondary_lyric.h"
 #include "lyric/ai_syllable_timing.h"
+#include "lyric/ai_easter_eggs.h"
 #include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
@@ -56,6 +57,21 @@ struct AiSyllablePayload {
 
 // 当前歌词的 AI 音节估算状态；每份歌词最多请求一次，歌词内容变化或关闭功能时重置。
 struct AiSyllableTaskState {
+    bool pending = false;
+    bool attempted = false;
+    uint64_t generation = 0;
+};
+
+struct AiEasterEggPayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    uint64_t aiGeneration = 0;
+    uint64_t contentHash = 0;
+    AiEasterEggResult result;
+};
+
+// 当前歌词的 AI 歌词彩蛋判定状态；每份歌词最多请求一次，歌词内容变化或关闭功能时重置。
+struct AiEasterEggTaskState {
     bool pending = false;
     bool attempted = false;
     uint64_t generation = 0;
@@ -121,6 +137,7 @@ struct PlaybackState {
     AiSecondaryTaskState aiTranslation_;
     AiSecondaryTaskState aiRomanization_;
     AiSyllableTaskState aiSyllables_;
+    AiEasterEggTaskState aiEasterEggs_;
     SecondaryVersion shownTranslation_;  // 当前显示的翻译版本
     SecondaryVersion shownRomanization_; // 当前显示的罗马音版本
     // 用户为本首歌在菜单或手动搜索中选择的版本，仅运行期有效，歌词内容变化时清除。
@@ -224,6 +241,13 @@ public:
     void onAiSyllablesReady(std::unique_ptr<AiSyllablePayload> payload);
     // 作废在途请求并撤下已应用的音节估算，之后可重新请求。
     void clearAiSyllables();
+    // 当前歌词已加载且本份歌词未请求过 AI 歌词彩蛋判定。
+    bool aiEasterEggsRequestable() const;
+    // 以整首歌词请求彩蛋判定；没有可发送的歌词行时不发起。返回是否已发起请求。
+    bool requestAiEasterEggs(const AiServiceConfig& service, const std::wstring& cacheDir);
+    void onAiEasterEggsReady(std::unique_ptr<AiEasterEggPayload> payload);
+    // 作废在途请求并撤下已应用的彩蛋判定，之后可重新请求。
+    void clearAiEasterEggs();
 
 private:
     LyricProvider::ReadyCallback lyricResultPoster() const;
@@ -259,7 +283,9 @@ private:
     AiSecondaryLyricProvider aiProvider_;
     AiTrackMatchProvider aiTrackMatchProvider_;
     AiSyllableTimingProvider aiSyllableProvider_;
+    AiEasterEggProvider aiEasterEggProvider_;
     uint64_t activeAiSecondaryToken_[2]{};
     uint64_t activeAiTrackMatchToken_ = 0;
     uint64_t activeAiSyllablesToken_ = 0;
+    uint64_t activeAiEasterEggsToken_ = 0;
 };

@@ -21,6 +21,8 @@ struct LyricEffectsContext {
     ID2D1DeviceContext* target = nullptr;
     const std::vector<LyricLine>* lines = nullptr;
     uint32_t effects{};
+    bool easterEggs{};
+    LyricEggFestival festival = LyricEggFestival::None;
     bool animations{};
     DisplayScene scene{};
     int currentLine{};

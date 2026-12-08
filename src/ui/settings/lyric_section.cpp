@@ -29,15 +29,13 @@ bool hasGenericCustomLocalRule(const std::vector<GenericSmtcAppRule>& rules) {
     return false;
 }
 
-// 当前配置的显示器为悬浮胶囊：星尘跟唱与歌词彩蛋在胶囊中停用。
+// 当前配置的显示器为悬浮胶囊：星尘跟唱在胶囊中停用。
 bool editingFloatingCapsule(const SettingsState& state) {
     return state.taskbarViewMode == 3 && state.floatingStyle == 1;
 }
 
 bool lyricEffectCapsuleRestricted(const SettingsState& state, int effect) {
-    const auto kind = static_cast<LyricEffect>(effect);
-    return editingFloatingCapsule(state) &&
-           (kind == LyricEffect::Stardust || kind == LyricEffect::EasterEggs);
+    return editingFloatingCapsule(state) && static_cast<LyricEffect>(effect) == LyricEffect::Stardust;
 }
 
 // 临时限制只让开关置灰，勾选状态仍显示保存的偏好。
@@ -49,7 +47,6 @@ bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
     case LyricEffect::Stardust:
         return vertical || !state.doubleLineLyrics;
     case LyricEffect::WordWave:
-    case LyricEffect::EasterEggs:
         return !vertical && !state.compactTaskbar;
     case LyricEffect::PopIn:
         return !vertical;
@@ -200,7 +197,7 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     simulateKaraoke.enabled = !minimal;
     builder.addHeader(L"歌词特效");
     const wchar_t* lyricEffectNames[kLyricEffectCount] = {L"星尘跟唱", L"跟唱流光", L"笔触下划线",
-                                                          L"字间涟漪", L"逐字浮波", L"歌词彩蛋",
+                                                          L"字间涟漪", L"逐字浮波", L"",
                                                           L"长音辉光", L"唱词聚光", L"逐字弹入"};
     const wchar_t* lyricEffectHints[kLyricEffectCount] = {
         L"仅单行逐字歌词生效，歌词下沉、星星跳动旋转并带流星粒子拖尾；与逐字浮波及翻译/罗马音互斥。",
@@ -208,11 +205,13 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         L"需要逐字歌词，仅作用于当前演唱行。",
         L"需要逐字歌词，仅作用于当前演唱行。",
         L"支持单行和双行逐字歌词，整行长波轻柔起伏，逐字下沉后缓慢浮起；与星尘跟唱及逐字弹入互斥。",
-        L"仅横向逐字歌词生效，小任务栏及极简模式下停用。",
+        L"",
         L"需要逐字歌词，拖长的字在演唱时逐渐亮起柔光，唱完后缓慢淡出。",
         L"需要逐字歌词，正在演唱的字背后有一团柔光随进度移动，换字时轻微拉长。",
         L"仅横向逐字歌词生效，每个字唱到时轻微放大后回弹；与逐字浮波互斥。"};
     for (int i = 0; i < kLyricEffectCount; ++i) {
+        if (lyricEffectRetired(i))
+            continue;
         Row& effect = builder.addRow(
             kIdLyricEffectFirst + i, ControlKind::Toggle, lyricEffectNames[i], lyricEffectHints[i],
             40.0f, kRowTallH);
@@ -388,14 +387,6 @@ void updateCompactLyricRows(std::vector<Row>& rows, const SettingsState& state) 
         if (capsule || state.compactTaskbar)
             row->enabled = false;
     }
-    if (auto* row = findRow(kIdLyricEffectFirst + static_cast<int>(LyricEffect::EasterEggs))) {
-        const bool capsule = lyricEffectCapsuleRestricted(
-            state, static_cast<int>(LyricEffect::EasterEggs));
-        row->hint = capsule ? lyricEffectCapsuleHint(state)
-                            : L"仅横向逐字歌词生效，小任务栏及极简模式下停用。";
-        if (capsule)
-            row->enabled = false;
-    }
     if (state.compactTaskbar) {
         if (auto* row = findRow(kIdSecondaryType))
             row->enabled = false;
@@ -433,7 +424,6 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
     case kIdLyricEffectFirst + 2:
     case kIdLyricEffectFirst + 3:
     case kIdLyricEffectFirst + 4:
-    case kIdLyricEffectFirst + 5:
     case kIdLyricEffectFirst + 6:
     case kIdLyricEffectFirst + 7:
     case kIdLyricEffectFirst + 8:

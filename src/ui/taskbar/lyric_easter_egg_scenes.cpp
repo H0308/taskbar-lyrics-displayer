@@ -1,4 +1,5 @@
 #include "ui/taskbar/lyric_easter_eggs.h"
+#include "ui/taskbar/lyric_easter_egg_math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,23 +8,9 @@
 #include <utility>
 
 namespace {
-constexpr float kPi = 3.14159265358979323846f;
-
-// 固定种子决定一次彩蛋的构图，不在每次重绘时重新随机生成对象。
-float variation(uint32_t seed, uint32_t index) {
-    uint32_t value = seed ^ ((index + 1) * 0x9e3779b9u);
-    value ^= value >> 16;
-    value *= 0x7feb352du;
-    value ^= value >> 15;
-    return static_cast<float>(value & 65535u) / 65535.0f;
-}
-
-D2D1_POINT_2F cubic(D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c,
-                    D2D1_POINT_2F d, float t) {
-    const float s = 1 - t;
-    return {s * s * s * a.x + 3 * s * s * t * b.x + 3 * s * t * t * c.x + t * t * t * d.x,
-            s * s * s * a.y + 3 * s * s * t * b.y + 3 * s * t * t * c.y + t * t * t * d.y};
-}
+using lyric_egg_math::cubic;
+using lyric_egg_math::kPi;
+using lyric_egg_math::variation;
 } // namespace
 
 bool LyricEasterEggs::ensureFlagBitmaps(ID2D1DeviceContext* target) {

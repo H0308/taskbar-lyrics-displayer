@@ -826,6 +826,7 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_TIMER && wp == kTimerIdleQuote) {
         app->idle_.refreshHolidayCalendar(false);
+        app->syncLyricEggFestival();
         app->idle_.refreshIdleQuote(false);
         app->refreshIdleWelcome();
         return 0;
