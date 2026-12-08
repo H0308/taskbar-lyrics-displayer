@@ -1657,10 +1657,9 @@ void App::fetchAiModels() {
     aiModelStatus_ = L"正在获取模型列表…";
     const uint64_t revision = ++aiModelListRevision_;
     playback_.listAiModelsAsync(
-        std::move(service), [threadId = mainThread, revision](AiModelListResult result) {
+        std::move(service), [window = appMessageHwnd_, revision](AiModelListResult result) {
             auto* payload = new AiModelListPayload{revision, std::move(result)};
-            if (!PostThreadMessageW(threadId, kMsgAiModelListReady, 0,
-                                    reinterpret_cast<LPARAM>(payload)))
+            if (!PostMessageW(window, kMsgAiModelListReady, 0, reinterpret_cast<LPARAM>(payload)))
                 delete payload;
         });
     refreshSettingsDialog(true);
@@ -1779,10 +1778,10 @@ void App::testAiConnection() {
     aiConnectionStatus_ = L"正在测试连接…";
     const uint64_t revision = ++aiConnectionTestRevision_;
     playback_.testAiConnectionAsync(
-        std::move(service), [threadId = mainThread, revision](AiConnectionResult result) {
+        std::move(service), [window = appMessageHwnd_, revision](AiConnectionResult result) {
             auto* payload = new AiConnectionTestPayload{revision, std::move(result)};
-            if (!PostThreadMessageW(threadId, kMsgAiConnectionTestReady, 0,
-                                    reinterpret_cast<LPARAM>(payload)))
+            if (!PostMessageW(window, kMsgAiConnectionTestReady, 0,
+                              reinterpret_cast<LPARAM>(payload)))
                 delete payload;
         });
     refreshSettingsDialog(true);

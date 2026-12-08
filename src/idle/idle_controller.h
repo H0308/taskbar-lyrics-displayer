@@ -61,6 +61,7 @@ public:
     const IdleRuntimeState& state() const { return state_; }
     bool hasTickTickToken() const { return !state_.tickTickApiToken_.empty(); }
     void setTimerWindow(HWND window) { timerWindow_ = window; }
+    void setMessageWindow(HWND window) { messageWindow_ = window; }
     void initializeCredentials();
     void finishSettingsLoad();
     void saveTickTickApiToken(const std::wstring& text, bool enableAfterSave);
@@ -105,7 +106,7 @@ private:
     std::function<void()> publish_;
     std::function<void()> refreshSettings_;
     std::function<bool()> mediaAlive_;
-    DWORD mainThread_ = GetCurrentThreadId();
+    HWND messageWindow_ = nullptr;
     HWND timerWindow_ = nullptr;
     // Providers 最后声明，析构时先等待工作线程；回调引用的状态和通知仍然有效。
     IdleQuoteProvider idleQuoteProvider_;

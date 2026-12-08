@@ -9,7 +9,6 @@
 #include "ui/fluent_menu.h"
 #include "ui/fluent_theme.h"
 #include "ui/manual_search_preview.h"
-#include "ui/message_dialog.h"
 #include "ui/text_edit_buffer.h"
 #include "logging/runtime_logger.h"
 
@@ -1491,54 +1490,13 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
         if (selectedIdx < 0 || selectedIdx >= static_cast<int>(candidates.size()) ||
             preview.lines().empty())
             return;
-        bool useAi = false;
-        const bool hasAiTranslation = preview.hasAiSecondary(AiSecondaryKind::Translation);
-        const bool hasAiRomanization = preview.hasAiSecondary(AiSecondaryKind::Romanization);
-        if (hasAiTranslation || hasAiRomanization) {
-            const std::wstring translationLabel =
-                std::wstring(L"AI 翻译（") + aiTranslationStyleLabel(aiTranslationStyle) + L"）";
-            const std::wstring kinds = hasAiTranslation && hasAiRomanization
-                                           ? translationLabel + L"和 AI 罗马音"
-                                       : hasAiTranslation ? translationLabel
-                                                          : std::wstring(L"AI 罗马音");
-            const auto self = shared_from_this();
-            const UINT_PTR generation = previewGeneration;
-            const HWND owner = hwnd;
-            const auto choice = message_dialog::showModal(
-                GetModuleHandleW(nullptr), owner, L"使用 AI 结果",
-                L"辅助歌词已调整为" + kinds +
-                    L"，是否随歌词一起使用？选择「仅使用歌词」时使用接口提供的翻译和罗马音，"
-                    L"之后仍可在右键菜单「辅助歌词」中选择 AI 版本。",
-                L"使用所选版本", L"仅使用歌词", true, false);
-            // 提示框期间可能切歌或更换候选，返回后重新确认预览仍是本次选择。
-            if (choice == message_dialog::Result::Closed || !hwnd || hwnd != owner ||
-                generation != previewGeneration || selectedIdx < 0 ||
-                selectedIdx >= static_cast<int>(candidates.size()) || preview.lines().empty())
-                return;
-            useAi = choice == message_dialog::Result::Primary;
-            runtime_log::writef(L"[action][manual-search] apply-ai-choice=%s",
-                                useAi ? L"use" : L"lyrics-only");
-        }
         SongInfo info = preview.songInfo();
         if (!targetNeteaseSongId.empty())
             info.neteaseSongId = targetNeteaseSongId;
-        ManualSearchDialog::AiSecondaryLines aiLines;
-        aiLines.translationStyle = aiTranslationStyle;
-        if (useAi) {
-            const bool aiTranslation = preview.hasAiSecondary(AiSecondaryKind::Translation);
-            const bool aiRomanization = preview.hasAiSecondary(AiSecondaryKind::Romanization);
-            for (const auto& line : preview.lines()) {
-                if (aiTranslation)
-                    aiLines.translation.push_back(line.translationAi ? line.translation
-                                                                     : std::wstring());
-                if (aiRomanization)
-                    aiLines.romanization.push_back(line.romanizationAi ? line.romanization
-                                                                       : std::wstring());
-            }
-        }
+        // 预览中的 AI 翻译和罗马音只供查看，应用时只保存接口歌词；
+        // 实际显示的辅助歌词版本由右键菜单和设置决定。
         if (onApply)
-            onApply(LyricResult{true, preview.sourceLines(), std::move(info), false, true},
-                    std::move(aiLines));
+            onApply(LyricResult{true, preview.sourceLines(), std::move(info), false, true});
         destroy();
     }
 

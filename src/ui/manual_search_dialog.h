@@ -44,14 +44,8 @@ struct ManualSearchAiServices {
 // 手动搜索/选择歌词对话框
 class ManualSearchDialog {
 public:
-    // 用户在预览中选用的 AI 辅助歌词，与 LyricResult::lines 按行对应；为空表示使用接口内容。
-    struct AiSecondaryLines {
-        std::vector<std::wstring> translation;
-        std::vector<std::wstring> romanization;
-        AiTranslationStyle translationStyle = AiTranslationStyle::Standard;
-    };
-    // result 为候选原始歌词（含时间调整），AI 内容单独传递以便保留来源辅助歌词。
-    using ApplyCallback = std::function<void(LyricResult result, AiSecondaryLines ai)>;
+    // result 为候选原始歌词（含时间调整）及接口提供的辅助歌词，不含预览中的 AI 内容。
+    using ApplyCallback = std::function<void(LyricResult result)>;
 
     ManualSearchDialog();
     ~ManualSearchDialog();

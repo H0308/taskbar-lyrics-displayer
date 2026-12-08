@@ -128,11 +128,11 @@ void App::pickIdleApp() {
 
     idleAppPickerOpen_ = true;
     runtime_log::writef(L"[action][idle-entry] choose-app start");
-    const DWORD mainThreadId = mainThread;
+    const HWND messageWindow = appMessageHwnd_;
 
     // 主线程由 C++/WinRT 初始化为 MTA；IFileDialog 的模态界面放到独立 STA，
     // 避免在设置窗口的消息处理过程中同步 Show 导致整个 UI 无响应。
-    std::thread([mainThreadId] {
+    std::thread([messageWindow] {
         std::wstring selectedPath;
         const HRESULT init =
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -167,8 +167,7 @@ void App::pickIdleApp() {
                             selectedPath.empty() ? L"cancelled" : L"selected",
                             selectedPath.c_str());
         auto* payload = new IdleAppPayload{std::move(selectedPath)};
-        if (!PostThreadMessageW(mainThreadId, kMsgIdleAppReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
+        if (!PostMessageW(messageWindow, kMsgIdleAppReady, 0, reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
 }
@@ -320,9 +319,9 @@ void App::pickGenericSmtcAppExe() {
 
     genericSmtcAppPickerOpen_ = true;
     runtime_log::writef(L"[action][generic-smtc] choose-exe start");
-    const DWORD mainThreadId = mainThread;
+    const HWND messageWindow = appMessageHwnd_;
 
-    std::thread([mainThreadId] {
+    std::thread([messageWindow] {
         std::wstring selectedPath;
         const HRESULT init =
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -357,8 +356,8 @@ void App::pickGenericSmtcAppExe() {
                             selectedPath.empty() ? L"cancelled" : L"selected",
                             selectedPath.c_str());
         auto* payload = new IdleAppPayload{std::move(selectedPath)};
-        if (!PostThreadMessageW(mainThreadId, kMsgGenericSmtcAppReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
+        if (!PostMessageW(messageWindow, kMsgGenericSmtcAppReady, 0,
+                          reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
 }
@@ -646,9 +645,9 @@ void App::pickPlayerRuleExe(PlayerRuleList list) {
     playerRuleExePickerList_ = list;
     runtime_log::writef(L"[action][player-rules] choose-player-exe start list=%d",
                         static_cast<int>(list));
-    const DWORD mainThreadId = mainThread;
+    const HWND messageWindow = appMessageHwnd_;
 
-    std::thread([mainThreadId] {
+    std::thread([messageWindow] {
         std::wstring selectedPath;
         const HRESULT init =
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -683,8 +682,8 @@ void App::pickPlayerRuleExe(PlayerRuleList list) {
                             selectedPath.empty() ? L"cancelled" : L"selected",
                             selectedPath.c_str());
         auto* payload = new IdleAppPayload{std::move(selectedPath)};
-        if (!PostThreadMessageW(mainThreadId, kMsgPlayerRuleExeReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
+        if (!PostMessageW(messageWindow, kMsgPlayerRuleExeReady, 0,
+                          reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
 }
@@ -811,8 +810,7 @@ void App::showManualSearch(HINSTANCE inst) {
         manualSearchDialog.reset();
         return;
     }
-    manualSearchDialog->setApplyCallback([this](LyricResult result,
-                                                ManualSearchDialog::AiSecondaryLines ai) {
+    manualSearchDialog->setApplyCallback([this](LyricResult result) {
         SmtcSnapshot snap = monitor.snapshot();
         if (manualSearchTrackKey.empty() || !snap.sessionAlive || snap.title.empty() ||
             playback_.state().currentKey != manualSearchTrackKey ||
@@ -822,10 +820,9 @@ void App::showManualSearch(HINSTANCE inst) {
         playback_.lyricProvider().setManualOverride(
             snap.title, snap.artist, snap.timelineStale ? 0 : snap.durationMs,
             result.lines, result.info, snap.player, snap.album);
-        // 手动搜索的歌词默认使用接口辅助歌词，不受「始终使用 AI 翻译」影响；选用的 AI 版本记为本首歌的选择。
-        playback_.applyManualLyrics(
-            std::move(result), snap, std::move(ai.translation), std::move(ai.romanization),
-            SecondaryVersion{true, ai.translationStyle});
+        // 手动搜索的歌词默认使用接口辅助歌词，不受「始终使用 AI 翻译」影响；
+        // AI 版本由右键菜单「辅助歌词」选择。
+        playback_.applyManualLyrics(std::move(result), snap);
         syncAiSecondary();
         syncAiSyllables();
         syncAiEasterEggs();
@@ -897,11 +894,11 @@ void App::pickQqLocalLyricsPath() {
     runtime_log::writef(L"[action][qq-local-lyrics] choose-directory start current=%s",
                         settings_.qqLocalLyricsPath_.c_str());
     qqLocalLyricsPickerOpen_ = true;
-    const DWORD mainThreadId = mainThread;
+    const HWND messageWindow = appMessageHwnd_;
     const std::wstring initialPath = settings_.qqLocalLyricsPath_;
 
     // IFileDialog 要求 STA；主线程由 C++/WinRT 初始化为 MTA，单独在线程 STA 中打开。
-    std::thread([mainThreadId, initialPath] {
+    std::thread([messageWindow, initialPath] {
         std::wstring selectedPath;
         const HRESULT init =
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -943,8 +940,8 @@ void App::pickQqLocalLyricsPath() {
                             selectedPath.empty() ? L"cancelled" : L"selected",
                             selectedPath.c_str());
         auto* payload = new QqLocalFolderPayload{std::move(selectedPath)};
-        if (!PostThreadMessageW(mainThreadId, kMsgQqLocalFolderReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
+        if (!PostMessageW(messageWindow, kMsgQqLocalFolderReady, 0,
+                          reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
 }
@@ -956,11 +953,11 @@ void App::pickCustomLocalLyricsPath() {
     runtime_log::writef(L"[action][custom-local-lyrics] choose-directory start current=%s",
                         settings_.customLocalLyricsPath_.c_str());
     customLocalLyricsPickerOpen_ = true;
-    const DWORD mainThreadId = mainThread;
+    const HWND messageWindow = appMessageHwnd_;
     const std::wstring initialPath = settings_.customLocalLyricsPath_;
 
     // IFileDialog 要求 STA；主线程由 C++/WinRT 初始化为 MTA，单独在线程 STA 中打开。
-    std::thread([mainThreadId, initialPath] {
+    std::thread([messageWindow, initialPath] {
         std::wstring selectedPath;
         const HRESULT init =
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -1002,8 +999,8 @@ void App::pickCustomLocalLyricsPath() {
                             selectedPath.empty() ? L"cancelled" : L"selected",
                             selectedPath.c_str());
         auto* payload = new QqLocalFolderPayload{std::move(selectedPath)};
-        if (!PostThreadMessageW(mainThreadId, kMsgCustomLocalFolderReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
+        if (!PostMessageW(messageWindow, kMsgCustomLocalFolderReady, 0,
+                          reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
 }

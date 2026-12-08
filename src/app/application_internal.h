@@ -240,10 +240,11 @@ public:
 
 private:
     void onUiThreadHung(const ui_watchdog::UiHangInfo& info);
-    void dispatchThreadMessage(const MSG& msg);
+    void dispatchAppMessage(const MSG& msg);
     bool translateDialogMessage(MSG& msg);
     AppSettings settings_;
     DWORD mainThread = GetCurrentThreadId();
+    HWND appMessageHwnd_ = nullptr;
     runtime_log::RuntimeLogger runtimeLogger_;
     SmtcMonitor monitor;
     PlaybackController playback_{[this] { return monitor.snapshot(); },
@@ -868,7 +869,7 @@ private:
     // 发起一次歌词请求：网易云逻辑保持不变（事件完整、可直接请求）；
     // QQ 由防抖定时器在切歌事件合并完成后调用。
 
-    // 防抖到点：此时切歌事件批已处理完（线程消息优先于 WM_TIMER 派发），
+    // 防抖到点：此时切歌事件批已处理完（投递消息优先于 WM_TIMER 派发），
     // 快照身份必然已等于 playback_.state().currentKey；不等说明还有未处理事件，直接放弃本轮，
     // 由该事件的 onSmtcChanged 重新武装。
 
@@ -880,6 +881,7 @@ private:
 
     // 统一托盘图标
     bool createTrayWindow(HINSTANCE inst);
+    bool createAppMessageWindow(HINSTANCE inst);
     void destroyTray();
     void updateTrayIcon();
     std::vector<fluent::FluentMenuItem> buildMenuItems(bool fullTrayMenu,
@@ -957,6 +959,7 @@ private:
     void saveSettings();
     void showSettingsError(const wchar_t* operation, const std::wstring& message);
     static LRESULT CALLBACK trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK appMessageWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK updatePromptWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 };
 } // namespace lyrics_app

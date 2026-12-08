@@ -127,7 +127,7 @@ void App::requestCacheUsage() {
     if (cacheUsageThread_.joinable())
         cacheUsageThread_.join();
     cacheUsageThread_ = std::thread(
-        [threadId = mainThread, revision, rules = std::move(rules),
+        [window = appMessageHwnd_, revision, rules = std::move(rules),
          stopping = &cacheTasksStopping_] {
             if (stopping->load())
                 return;
@@ -139,8 +139,7 @@ void App::requestCacheUsage() {
                 }
                 payload->usage[i] = cache_cleanup::measureFiles(rules[i]);
             }
-            if (!PostThreadMessageW(threadId, kMsgCacheUsageReady, 0,
-                                    reinterpret_cast<LPARAM>(payload)))
+            if (!PostMessageW(window, kMsgCacheUsageReady, 0, reinterpret_cast<LPARAM>(payload)))
                 delete payload;
         });
 }
@@ -222,12 +221,11 @@ void App::confirmCacheCleanup() {
     if (cacheCleanupThread_.joinable())
         cacheCleanupThread_.join();
     cacheCleanupThread_ = std::thread(
-        [threadId = mainThread, rules = std::move(rules), payload = payload.release(),
+        [window = appMessageHwnd_, rules = std::move(rules), payload = payload.release(),
          stopping = &cacheTasksStopping_] {
             if (!stopping->load())
                 payload->files += cache_cleanup::removeFiles(rules);
-            if (!PostThreadMessageW(threadId, kMsgCacheCleanupReady, 0,
-                                    reinterpret_cast<LPARAM>(payload)))
+            if (!PostMessageW(window, kMsgCacheCleanupReady, 0, reinterpret_cast<LPARAM>(payload)))
                 delete payload;
         });
 }

@@ -49,6 +49,8 @@ App::~App() {
     startupUpdateCheck_.reset();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
     destroyTaskbar();
+    if (appMessageHwnd_)
+        DestroyWindow(std::exchange(appMessageHwnd_, nullptr));
     // 宿主销毁同样可能卡在显示线程上，看门狗需要覆盖到这一步之后再停止。
     uiHangWatchdog_.stop();
 }
@@ -129,7 +131,7 @@ void App::requestQuit() {
 } // namespace lyrics_app
 
 namespace lyrics_app {
-void App::dispatchThreadMessage(const MSG& msg) {
+void App::dispatchAppMessage(const MSG& msg) {
     if (msg.message == kMsgSmtcChanged) {
         onSmtcChanged();
     } else if (msg.message == kMsgAppVolumeChanged) {
@@ -292,7 +294,7 @@ int App::messageLoop() {
             }
         } timing(msg);
         if (msg.hwnd == nullptr) {
-            dispatchThreadMessage(msg);
+            dispatchAppMessage(msg);
             continue;
         }
         if (translateDialogMessage(msg))
@@ -302,6 +304,43 @@ int App::messageLoop() {
     }
 
     return 0;
+}
+
+bool App::createAppMessageWindow(HINSTANCE inst) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = App::appMessageWndProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"QQMusicLyricAppMessages";
+    RegisterClassExW(&wc);
+
+    // 后台结果投递给窗口而非线程：模态框、窗口拖动和系统菜单的嵌套消息循环
+    // 只分发窗口消息，线程消息会被直接丢弃。
+    appMessageHwnd_ = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                      nullptr, inst, this);
+    if (!appMessageHwnd_)
+        return false;
+    idle_.setMessageWindow(appMessageHwnd_);
+    playback_.setMessageWindow(appMessageHwnd_);
+    return true;
+}
+
+LRESULT CALLBACK App::appMessageWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+    if (msg == WM_NCDESTROY) {
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+    auto* app = reinterpret_cast<App*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (app && msg >= WM_APP && msg <= 0xBFFF) {
+        app->dispatchAppMessage(MSG{h, msg, wp, lp});
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
 }
 
 bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) {
@@ -317,6 +356,10 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     if (!uiHangWatchdog_.start(
             [this](const ui_watchdog::UiHangInfo& info) { onUiThreadHung(info); }))
         runtime_log::writef(L"[watchdog] start failed");
+    if (!createAppMessageWindow(inst)) {
+        runtime_log::writef(L"failed to create app message window");
+        return false;
+    }
     // 无命令行参数时始终开启任务栏歌词（沿用原"所有宿主都关闭则强制任务栏"的行为，
     // 避免用户关闭后找不到显示入口；运行中仍可通过托盘菜单随时关闭）
     if (!createTrayWindow(inst)) {
@@ -364,14 +407,15 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
         return aiTrackMatchOptions(snap, identifyFirst);
     });
     syncGenericSmtcFilterToMonitor();
-    monitor.start([this] { PostThreadMessageW(mainThread, kMsgSmtcChanged, 0, 0); });
+    monitor.start(
+        [window = appMessageHwnd_] { PostMessageW(window, kMsgSmtcChanged, 0, 0); });
     idle_.refreshHolidayCalendar(false);
     syncLyricEggFestival();
     idle_.refreshIdleQuote(false);
     idle_.refreshTickTickTasks();
     refreshIdleWelcome();
     appVolume_.setChangedCallback(
-        [this] { PostThreadMessageW(mainThread, kMsgAppVolumeChanged, 0, 0); });
+        [window = appMessageHwnd_] { PostMessageW(window, kMsgAppVolumeChanged, 0, 0); });
 
     runtime_log::writef(L"%s started, waiting for QQ Music, NetEase Music, Soda Music, Spotify or "
                         L"Salt Player...",

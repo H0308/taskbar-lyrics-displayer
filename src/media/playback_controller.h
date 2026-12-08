@@ -183,18 +183,14 @@ public:
     void testAiConnectionAsync(AiServiceConfig service,
                                AiSecondaryLyricProvider::ConnectionCallback cb);
     void setTimerWindow(HWND window) { timerWindow_ = window; }
+    void setMessageWindow(HWND window) { messageWindow_ = window; }
     void setAiTrackMatchSource(AiTrackMatchSource source) {
         aiTrackMatchSource_ = std::move(source);
     }
     TrackChange updateTrack(const SmtcSnapshot& snap);
     bool matchesCurrentTrack(const SmtcSnapshot& snap) const;
     void closeSession();
-    // aiTranslation / aiRomanization 为手动搜索中选用的 AI 内容，与歌词行对应；为空表示使用接口内容。
-    // 选用的 AI 内容同时记为本首歌的选择。
-    void applyManualLyrics(LyricResult result, const SmtcSnapshot& snap,
-                           std::vector<std::wstring> aiTranslation = {},
-                           std::vector<std::wstring> aiRomanization = {},
-                           SecondaryVersion aiTranslationVersion = {});
+    void applyManualLyrics(LyricResult result, const SmtcSnapshot& snap);
     bool extractAlbumColor();
     void logLyricsCreated(const wchar_t* source);
     void releaseCurrentLyrics();
@@ -276,7 +272,7 @@ private:
     PlaybackState state_;
     std::wstring currentSourceAppId_;
     uint64_t currentSessionGeneration_ = 0;
-    DWORD mainThread_ = GetCurrentThreadId();
+    HWND messageWindow_ = nullptr;
     HWND timerWindow_ = nullptr;
     std::function<SmtcSnapshot()> snapshot_;
     std::function<void(const SmtcSnapshot&, PresentationUpdate)> publish_;
