@@ -277,7 +277,6 @@ void App::showTaskbarMonitorMenu() {
             !display.taskbarWindow)
             suffix += L"（无任务栏）";
         item.text = taskbarDisplayLabel(display) + suffix;
-        item.icon = settings_icon::Kind::Display;
         item.checked = display.deviceName == editingId;
         taskbarMonitorMenuItems_.emplace_back(item.id, display.deviceName);
         items.push_back(std::move(item));
@@ -422,7 +421,6 @@ void App::showFullscreenRenderModeMonitorMenu() {
     fluent::FluentMenuItem all;
     all.id = kCmdTaskbarMonitorAll;
     all.text = L"全部显示器";
-    all.icon = settings_icon::Kind::Display;
     all.checked = fullscreenTargetAllMonitors();
     items.push_back(std::move(all));
     for (size_t i = 0; i < displays.size(); ++i) {
@@ -430,7 +428,6 @@ void App::showFullscreenRenderModeMonitorMenu() {
         fluent::FluentMenuItem item;
         item.id = kCmdTaskbarMonitorBase + static_cast<int>(i);
         item.text = taskbarDisplayLabel(display);
-        item.icon = settings_icon::Kind::Display;
         item.checked = !fullscreenTargetAllMonitors() &&
                        settings_.fullscreenRenderModeMonitorId_ == display.deviceName;
         taskbarMonitorMenuItems_.emplace_back(item.id, display.deviceName);

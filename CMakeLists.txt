@@ -170,6 +170,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/settings/search_palette.cpp
     src/ui/settings/slider_editor.cpp
     src/ui/settings/row_painters.cpp
+    src/ui/settings/page_visuals.cpp
     src/ui/media_popup/backdrop_controller.cpp
     src/ui/media_popup/page_painter_common.cpp
     src/ui/media_popup/media_page_painter.cpp
@@ -233,6 +234,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/manual_search_dialog.cpp
     src/ui/manual_search_preview.cpp
     src/ui/fluent_controls.cpp
+    src/ui/fluent_chrome.cpp
     src/ui/fluent_menu.cpp
     src/ui/font_picker_dialog.cpp
     src/ui/color_picker_dialog.cpp

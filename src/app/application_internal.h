@@ -20,6 +20,7 @@
 #include "ui/runtime_log_dialog.h"
 #include "ui/dialog_notify.h"
 #include "ui/message_dialog.h"
+#include "ui/fluent_chrome.h"
 #include "ui/fluent_dialog_surface.h"
 #include "ui/fluent_menu.h"
 #include "ui/fluent_theme.h"
@@ -372,10 +373,10 @@ private:
     HWND updatePromptHwnd_ = nullptr;
     bool updatePromptBackdrop_ = false;
     fluent::FluentDialogSurface updatePromptSurface_;
+    fluent::CaptionBar updatePromptCaption_;
     std::wstring updatePromptLatestVersion_;
     bool updatePromptUseGiteeSource_ = false;
     bool updatePromptPreview_ = false;
-    D2D1_RECT_F updatePromptTitleRect_{};
     D2D1_RECT_F updatePromptSubtitleRect_{};
     D2D1_RECT_F updatePromptVersionCardRect_{};
     D2D1_RECT_F updatePromptCurrentVersionRect_{};

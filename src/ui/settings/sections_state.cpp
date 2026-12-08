@@ -197,9 +197,9 @@ void SettingsSections::updateImmersiveRowsEnabled() {
         row->hint =
             (resourceExtrasEnabled && !anyResourceMetric)
                 ? (appBarEnabled
-                       ? L"Dock 模式下当前未勾选任何监控项，右侧暂不显示资源监视且不进行采样；请在下方“显示监控项”中至少勾选一项。"
-                       : L"当前未勾选任何监控项，任务栏暂不显示资源监视且不进行采样；请在下方“显示监控项”中至少勾选一项。")
-                : L"仅内嵌模式生效。按下方已勾选的监控项顺序显示，多页可用滚轮切换。";
+                       ? L"Dock 模式下未勾选任何监控项，暂不显示也不采样；请在下方「显示监控项」中勾选。"
+                       : L"未勾选任何监控项，暂不显示也不采样；请在下方「显示监控项」中勾选。")
+                : L"按勾选顺序显示，多页时可用滚轮切换。";
         row->showHint = true;
     }
     if (auto* row = findRow(kIdDockResourcePlacement))
@@ -243,10 +243,7 @@ void SettingsSections::syncResourceMetricsRow(bool enabled, bool appBarEnabled) 
     if (selectedCount > 0) {
         row->hint = L"已选 " + std::to_wstring(selectedCount) + L" 项：" + summary;
     } else if (enabled) {
-        row->hint =
-            appBarEnabled
-                ? L"未选择任何监控项，Dock 右侧暂不显示资源监视且不进行采样；请点击右侧按钮至少勾选一项。"
-                : L"未选择任何监控项，任务栏暂不显示资源监视且不进行采样；请点击右侧按钮至少勾选一项。";
+        row->hint = L"未选择任何监控项，暂不显示也不采样。";
     } else {
         row->hint = L"未选择任何监控项";
     }
@@ -287,16 +284,16 @@ void SettingsSections::updateTickTickRows() {
     if (auto* row = findRow(kIdTickTickEnabled)) {
         row->checked = enabled;
         row->enabled = true;
-        row->hint = hasToken ? (enabled ? L"已开启自动同步，并在空闲卡片中显示今日任务。"
-                                        : L"已关闭自动同步和今日任务入口；API 口令仍保留在本机。")
-                             : L"未配置 API 口令，当前处于隐式关闭状态；开启时会先要求填写口令。";
+        row->hint = hasToken ? (enabled ? L"自动同步，并在空闲卡片中显示今日任务。"
+                                        : L"已关闭，API 口令仍保留在本机。")
+                             : L"未配置 API 口令，开启时会先要求填写。";
         row->showHint = true;
         row->minHeight = kRowTallH;
         row->height = row->minHeight;
     }
     if (auto* row = findRow(kIdTickTickApiToken)) {
-        row->hint = L"在滴答清单网页版的「设置 → 账号与安全 → API 口令」中创建并复制；"
-                    L"程序只将口令保存到 Windows 凭据管理器。";
+        row->hint = L"在滴答清单网页版「设置 → 账号与安全 → API 口令」中创建，"
+                    L"只保存在 Windows 凭据管理器。";
         row->controlText = state.tickTickApiTokenConfigured ? L"已配置" : L"未配置";
         row->showHint = true;
         row->minHeight = kRowTallH;
@@ -328,16 +325,16 @@ void SettingsSections::updateTickTickRows() {
 void SettingsSections::updateIdleQuoteSourceRow() {
     if (auto* row = findRow(kIdIdleQuoteSource)) {
         row->hint = idleQuoteSourceHint(state.idleQuoteSource);
-        row->showHint = true;
-        row->minHeight = kRowTallH;
-        row->height = kRowTallH;
+        row->showHint = !row->hint.empty();
+        row->minHeight = row->showHint ? kRowTallH : kRowH;
+        row->height = row->minHeight;
     }
 }
 
 void SettingsSections::updateCacheCleanupRow() {
     if (auto* row = findRow(kIdCacheCleanup)) {
         row->hint = state.cacheCleanupStatus.empty()
-                        ? L"选择要清除的歌词缓存、AI 结果和历史日志等内容，当前显示的歌词不受影响。"
+                        ? L"清除歌词缓存、AI 结果和历史日志，不影响当前歌词。"
                         : state.cacheCleanupStatus;
         row->showHint = true;
         row->minHeight = kRowTallH;
@@ -359,9 +356,8 @@ void SettingsSections::updateEmbeddedLengthRow() {
     row->value = std::clamp(vertical ? state.embeddedVerticalLengthPercent
                                      : state.embeddedWidthPercent,
                             row->minValue, row->maxValue);
-    row->hint = vertical
-                    ? L"调整侧边任务栏中歌词区的高度。空间不足时仍会自动压缩、换到更大的空白区或隐藏，不会遮挡应用图标。"
-                    : L"调整任务栏中歌词区的宽度，频谱与常驻播放控件另外计算。空间不足时仍会自动压缩、换到更大的空白区或隐藏，不会遮挡应用图标。";
+    row->hint = vertical ? L"空间不足时仍会自动压缩、换位或隐藏，不会遮挡应用图标。"
+                         : L"不含频谱与常驻控件；空间不足时仍会自动压缩、换位或隐藏。";
     row->showHint = true;
     row->minHeight = kRowTallH;
     row->height = row->minHeight;
@@ -622,8 +618,8 @@ void SettingsSections::syncPlayerRows(const SettingsState& s) {
             mode == 1
                 ? L"仅识别列表中的通用 SMTC 应用。"
             : mode == 2
-                ? L"忽略列表中的通用 SMTC 应用，其余支持的软件正常识别。"
-                : L"切换为“仅白名单”或“排除黑名单”后可管理需要指定识别或排除的软件。";
+                ? L"忽略列表中的应用，其余应用正常识别。"
+                : L"选择「仅白名单」或「排除黑名单」后可编辑。";
         row->showHint = true;
         const size_t visibleCount = mode == 0 ? 0 : s.genericSmtcRules.size();
         const size_t slots = std::max<size_t>(1, visibleCount);

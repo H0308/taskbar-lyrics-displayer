@@ -16,7 +16,7 @@ float playerListHeight(size_t count) {
 }
 
 constexpr const wchar_t* kAiEasterEggsHint =
-    L"由 AI 结合歌词语境，在唱到相应景象时显示背景彩蛋。需要逐字歌词或开启「逐行歌词模拟逐字效果」，竖向任务栏、小任务栏、悬浮胶囊和极简模式下不显示；会发送歌名、歌手和歌词原文。";
+    L"唱到相应景象时显示背景彩蛋，需要逐字或模拟逐字歌词；竖向、小任务栏和极简模式下不显示。会发送歌名、歌手和歌词原文。";
 
 // 当前配置的显示器为悬浮胶囊时，胶囊高度放不下背景彩蛋，开关置灰并保留偏好。
 bool editingFloatingCapsule(const SettingsState& state) {
@@ -25,10 +25,9 @@ bool editingFloatingCapsule(const SettingsState& state) {
 
 std::wstring aiEasterEggsCapsuleHint(const SettingsState& state) {
     if (!state.multiMonitorConnected)
-        return L"悬浮胶囊模式下暂时停用，切换到透明歌词条或其他展示模式后自动恢复；已保留开关偏好。";
+        return L"悬浮胶囊中暂停，切换到其他展示模式后恢复。";
     return L"当前配置的显示器（" + state.taskbarMonitorLabel +
-           L"）为悬浮胶囊模式，暂时停用；已保留开关偏好。如需调整其他显示器，"
-           L"可在页面标题右侧切换当前配置显示器。";
+           L"）为悬浮胶囊模式，暂停使用；可在标题右侧切换显示器。";
 }
 
 } // namespace
@@ -36,9 +35,9 @@ std::wstring aiEasterEggsCapsuleHint(const SettingsState& state) {
 std::vector<Row> createAiRows(const SettingsState& state) {
     std::vector<Row> rows;
     RowBuilder builder(rows);
-    builder.addHeader(L"AI 服务");
+    builder.addHeader(L"接口配置");
     builder.addRow(kIdAiServiceEnabled, ControlKind::Toggle, L"启用 AI 辅助服务",
-                   L"关闭后停用全部 AI 功能，接口配置和各项开关会保留，再次开启即可直接使用。",
+                   L"关闭后停用全部 AI 功能，配置会保留。",
                    40.0f, kRowTallH);
     builder.addButton(kIdAiBaseUrl, L"接口地址", L"未配置", L"编辑…", kRowTallH);
     builder.addButton(kIdAiApiKey, L"API Key", L"保存在 Windows 凭据管理器，不写入设置文件。",
@@ -48,18 +47,18 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addHeader(L"翻译与罗马音");
     builder.addRow(
         kIdAiSecondaryEnabled, ControlKind::Toggle, L"AI 生成翻译/罗马音",
-        L"歌词正文以外文为主时，可在右键菜单「辅助歌词」或手动搜索中选择 AI 生成的版本，行首显示 AI 标识；会发送歌名、歌手和歌词原文。",
+        L"外文歌词可选用 AI 生成的版本，行首显示 AI 标识。会发送歌名、歌手和歌词原文。",
         40.0f, kRowTallH);
     builder.addRow(kIdAiAlwaysTranslate, ControlKind::Toggle, L"始终使用 AI 翻译",
-                   L"自动获取的歌词默认使用所选版本的 AI 翻译，接口自带翻译时也替换；关闭时默认使用接口翻译。手动搜索的歌词和罗马音不受影响。",
+                   L"自动获取的歌词也优先使用 AI 翻译；手动搜索的歌词和罗马音不受影响。",
                    40.0f, kRowTallH);
     builder.addButton(kIdAiTranslationStyle, L"翻译版本",
-                      L"AI 翻译使用简体中文：标准、诗意为普通话译文，方言版本输出对应方言。以中文为主的歌词不提供 AI 翻译。",
+                      L"译为简体中文或所选方言；以中文为主的歌词不提供。",
                       L"标准", kRowTallH);
     builder.addHeader(L"逐字模拟");
     Row& syllableTiming = builder.addRow(
         kIdAiSyllableTimingEnabled, ControlKind::Toggle, L"AI 估算逐字节奏",
-        L"开启「逐行歌词模拟逐字效果」后，含英文、日文等外文的逐行歌词由 AI 估算每个词的音节数来分配逐字时长；会发送歌词原文。",
+        L"模拟逐字时，由 AI 估算外文歌词的音节来分配时长。会发送歌词原文。",
         40.0f, kRowTallH);
     syllableTiming.requiresId = kIdSimulateWordByWord;
     builder.addHeader(L"歌词彩蛋");
@@ -68,11 +67,11 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
-        L"常规匹配找不到歌词时，由 AI 从播放信息中识别实际歌名后在线重试一次；会发送歌名、歌手、专辑和来源应用标识。",
+        L"找不到歌词时由 AI 识别歌名后重试一次。会发送歌名、歌手、专辑和来源应用标识。",
         40.0f, kRowTallH);
     builder.addRow(
         kIdAiTrackMatchFirstPlayers, ControlKind::AppList, L"优先使用 AI 识别的播放器",
-        L"列表中的播放器每首歌先由 AI 识别歌名再检索，识别失败或未命中时回退到常规匹配；结果会缓存。",
+        L"这些播放器先由 AI 识别歌名再检索，失败时回退到常规匹配。",
         0.0f, playerListHeight(state.aiTrackMatchFirstPlayers.size()));
     updateAiRows(rows, state);
     return rows;
@@ -90,10 +89,10 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
     const bool on = s.aiServiceEnabled;
     if (auto* row = findRow(kIdAiServiceEnabled)) {
         row->checked = on;
-        setHint(*row, !on ? std::wstring(L"已停用全部 AI 功能；接口配置和各项开关已保留，开启后直接恢复。")
+        setHint(*row, !on ? std::wstring(L"已停用全部 AI 功能，配置已保留。")
                       : aiServiceConfigured(s)
-                          ? std::wstring(L"关闭后停用全部 AI 功能，接口配置和各项开关会保留。")
-                          : std::wstring(L"请先配置接口地址、API Key 和模型，配置完成后各项 AI 功能才会生效。"));
+                          ? std::wstring(L"关闭后停用全部 AI 功能，配置会保留。")
+                          : std::wstring(L"请先在下方配置接口地址、API Key 和模型。"));
     }
     if (auto* row = findRow(kIdAiSecondaryEnabled)) {
         row->checked = s.aiSecondaryEnabled;
@@ -147,7 +146,7 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
     if (auto* row = findRow(kIdAiTestConnection)) {
         const bool configured = aiServiceConfigured(s);
         setHint(*row, !s.aiConnectionStatus.empty() ? s.aiConnectionStatus
-                      : configured ? std::wstring(L"发送一条简短请求，确认接口地址、模型和 API Key 可用。")
+                      : configured ? std::wstring(L"发送一条简短请求确认配置可用。")
                                    : std::wstring(L"请先配置接口地址、模型和 API Key。"));
         row->controlText = s.aiConnectionTesting ? L"测试中…" : L"测试";
         row->enabled = on && configured && !s.aiConnectionTesting;

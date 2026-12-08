@@ -1,6 +1,7 @@
 #include "app/application_internal.h"
 #include "lyric/custom_local_lyric_index.h"
 #include "media/player_source.h"
+#include "ui/fluent_chrome.h"
 #include "ui/font_sizes.h"
 namespace lyrics_app {
 void App::refreshSettingsDialog(bool onlyWhenOpen) {
@@ -1087,7 +1088,7 @@ void App::showUpdatePrompt(const std::wstring& latestVersion, bool preview) {
     const UINT dpi = GetDpiForSystem();
     const float s = fluent::dipScale(dpi);
     RECT rc{0, 0, static_cast<LONG>(std::lround(560.0f * s)),
-            static_cast<LONG>(std::lround(320.0f * s))};
+            static_cast<LONG>(std::lround(290.0f * s))};
     constexpr DWORD style = WS_CAPTION | WS_SYSMENU;
     constexpr DWORD exStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
     AdjustWindowRectExForDpi(&rc, style, FALSE, exStyle, dpi);
@@ -1122,18 +1123,16 @@ void App::layoutUpdatePrompt() {
     const float w = std::max(0.0f, static_cast<float>(rc.right - rc.left) / s);
     const float h = std::max(0.0f, static_cast<float>(rc.bottom - rc.top) / s);
     const float pad = fluent::metrics::pagePadding;
-    const float titleH = 30.0f;
+    // 窗口名称显示在标题栏；内容首行左侧为说明，右侧为更新源。
+    const float top = updatePromptCaption_.contentTop(pad);
     const float subtitleH = 20.0f;
-    const float titleW = 112.0f;
-    const float sourceX = pad + titleW + fluent::metrics::compactGap;
-    const float sourceY = pad + 8.0f;
-    updatePromptTitleRect_ = D2D1::RectF(pad, pad, pad + titleW, pad + titleH);
-    updatePromptSourceRect_ =
-        D2D1::RectF(sourceX, sourceY, std::max(sourceX, w - pad), pad + titleH);
-    updatePromptSubtitleRect_ =
-        D2D1::RectF(pad, pad + titleH, std::max(pad, w - pad), pad + titleH + subtitleH);
+    const float sourceW = 110.0f;
+    const float sourceX = std::max(pad, w - pad - sourceW);
+    updatePromptSubtitleRect_ = D2D1::RectF(
+        pad, top, std::max(pad, sourceX - fluent::metrics::compactGap), top + subtitleH);
+    updatePromptSourceRect_ = D2D1::RectF(sourceX, top, std::max(sourceX, w - pad), top + subtitleH);
 
-    const float cardY = pad + titleH + subtitleH + fluent::metrics::compactGap;
+    const float cardY = top + subtitleH + fluent::metrics::compactGap;
     const float cardH = 102.0f;
     updatePromptVersionCardRect_ = D2D1::RectF(pad, cardY, std::max(pad, w - pad), cardY + cardH);
     const float contentX = pad + 16.0f;
@@ -1167,25 +1166,9 @@ void App::layoutUpdatePrompt() {
 void App::drawUpdatePromptButton(fluent::FluentDialogSurface::Painter& painter,
                                  const D2D1_RECT_F& rect, const wchar_t* text, bool accent,
                                  int id) {
-    const auto& p = fluent::palette();
-    const bool hovered = updatePromptHoverId_ == id;
-    const bool pressed = updatePromptPressedId_ == id;
-    const D2D1_COLOR_F fill = accent    ? pressed   ? p.accentPressed
-                                          : hovered ? p.accentHover
-                                                    : p.accent
-                              : pressed ? p.controlPressed
-                              : hovered ? p.controlHover
-                                        : p.controlFill;
-    const D2D1_COLOR_F textColor = accent ? p.textOnAccent : p.text;
-    painter.fillRoundRect(fill, rect);
-    if (!accent)
-        painter.strokeRoundRect(p.controlStroke, rect);
-    if (updatePromptFocusedId_ == id && updatePromptFocusVisible_) {
-        painter.strokeRoundRect(
-            accent ? p.textOnAccent : p.accent,
-            D2D1::RectF(rect.left + 1.5f, rect.top + 1.5f, rect.right - 1.5f, rect.bottom - 1.5f),
-            1.5f, std::max(1.0f, fluent::metrics::controlRadius - 1.0f));
-    }
+    const D2D1_COLOR_F textColor = fluent::drawButtonFace(
+        painter, rect, accent, true, updatePromptHoverId_ == id ? 1.0f : 0.0f,
+        updatePromptPressedId_ == id, updatePromptFocusedId_ == id && updatePromptFocusVisible_);
     painter.drawText(std::wstring(text), painter.textFormat(14.0f, 400, true, true),
                      D2D1::RectF(rect.left + 4.0f, rect.top, rect.right - 4.0f, rect.bottom),
                      textColor);
@@ -1193,14 +1176,20 @@ void App::drawUpdatePromptButton(fluent::FluentDialogSurface::Painter& painter,
 
 void App::paintUpdatePrompt(fluent::FluentDialogSurface::Painter& painter, float, float) {
     const auto& p = fluent::palette();
-    painter.drawText(L"发现新版本", painter.textFormat(21.0f, 600), updatePromptTitleRect_, p.text);
-    painter.drawText(std::wstring(L"更新源：") +
-                         (updatePromptUseGiteeSource_ ? L"Gitee" : L"GitHub"),
-                     painter.textFormat(13.0f, 400), updatePromptSourceRect_, p.textSecondary);
-    painter.drawText(
+    painter.drawTrimmedText(
         updatePromptPreview_ ? L"当前为软件弹窗预览，跳过操作不会保存为真实的忽略版本"
                              : L"检测到新的正式版本，可选择查看详情或立即更新",
-        painter.textFormat(13.0f, 400), updatePromptSubtitleRect_, p.textSecondary);
+        painter.textFormat(13.0f, 400, false, true), updatePromptSubtitleRect_, p.textSecondary);
+    if (auto* source = painter.textLayout(
+            std::wstring(L"更新源：") + (updatePromptUseGiteeSource_ ? L"Gitee" : L"GitHub"),
+            painter.textFormat(13.0f, 400, false, true),
+            updatePromptSourceRect_.right - updatePromptSourceRect_.left,
+            updatePromptSourceRect_.bottom - updatePromptSourceRect_.top)) {
+        source->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+        painter.drawTextLayout(
+            source, D2D1::Point2F(updatePromptSourceRect_.left, updatePromptSourceRect_.top),
+            p.textSecondary);
+    }
 
     painter.fillRoundRect(p.cardFill, updatePromptVersionCardRect_, fluent::metrics::cardRadius);
     painter.strokeRoundRect(p.cardStroke, updatePromptVersionCardRect_, 1.0f,
@@ -1218,6 +1207,7 @@ void App::paintUpdatePrompt(fluent::FluentDialogSurface::Painter& painter, float
                            kUpdatePromptDownload);
     drawUpdatePromptButton(painter, updatePromptAboutRect_, L"进入关于页面", false,
                            kUpdatePromptAbout);
+    updatePromptCaption_.paint(painter);
 }
 
 int App::hitTestUpdatePrompt(float x, float y) const {

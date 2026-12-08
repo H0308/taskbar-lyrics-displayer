@@ -11,13 +11,10 @@ std::wstring spectrumHostHint(const SettingsState& s) {
     if (!s.multiMonitorConnected)
         return s.spectrumHostAvailable
                    ? std::wstring{}
-                   : L"悬浮模式不显示频谱，以下配置均已保留，切换到其他展示模式后恢复。";
+                   : L"悬浮模式不显示频谱，配置已保留。";
     if (s.spectrumHostAvailable)
-        return L"当前配置的显示器（" + s.taskbarMonitorLabel +
-               L"）可显示频谱；悬浮模式的显示器不显示频谱。";
-    return L"当前配置的显示器（" + s.taskbarMonitorLabel +
-           L"）为悬浮模式，不显示频谱，以下配置均已保留。如需调整其他显示器的频谱，"
-           L"可在页面标题右侧切换当前配置显示器。";
+        return L"正在配置 " + s.taskbarMonitorLabel + L"，悬浮模式的显示器不显示频谱。";
+    return s.taskbarMonitorLabel + L" 为悬浮模式，不显示频谱；可在标题右侧切换显示器。";
 }
 } // namespace
 std::vector<Row> createSpectrumRows(const SettingsState& state) {
@@ -29,21 +26,21 @@ std::vector<Row> createSpectrumRows(const SettingsState& state) {
     const bool vertical = editingVerticalNonAppBar && state.spectrumHostAvailable;
     const bool minimal = state.renderMode == kRenderModeMinimal;
     const bool spectrumEnabled = !minimal && !vertical;
-    builder.addHeader(L"启用与配色");
+    builder.addHeader(L"配色");
     Row& spectrum =
         builder.addToggle(kIdSpectrum, L"频谱", spectrumEnabled ? state.spectrumOn : false);
     spectrum.enabled = spectrumEnabled;
     builder.addRadio(
         kIdSpectrumColorMode, L"频谱颜色",
-        L"跟随已播放色恢复原有配色；跟随专辑主题色与歌词设置行为一致；自定义颜色作为频谱基色。",
+        L"",
         {L"跟随已播放色", L"跟随专辑主题色", L"自定义颜色"},
         state.spectrumCustomColor   ? 2
         : state.spectrumFollowAlbum ? 1
                                     : 0,
-        state.spectrumOn && spectrumEnabled, kRowTallH);
+        state.spectrumOn && spectrumEnabled, kRowH);
     Row& spectrumColor =
-        builder.addButton(kIdSpectrumColor, L"自定义频谱颜色", L"只在上面选择“自定义颜色”时生效。",
-                          colorText(state.spectrumColor).c_str(), kRowTallH);
+        builder.addButton(kIdSpectrumColor, L"自定义频谱颜色", L"",
+                          colorText(state.spectrumColor).c_str(), kRowH);
     spectrumColor.enabled = state.spectrumOn && state.spectrumCustomColor && spectrumEnabled;
     builder.addHeader(L"频谱样式");
     builder.addRadio(kIdSpectrumStyle, L"选择样式", nullptr,
@@ -64,7 +61,7 @@ std::vector<Row> createSpectrumRows(const SettingsState& state) {
     spectrumGradient.enabled = state.spectrumOn && spectrumEnabled;
     Row& spectrumBackground =
         builder.addRow(kIdSpectrumBackground, ControlKind::Toggle, L"背景波浪",
-                       L"仅在选择“梦幻波浪”样式时可开启。", 40.0f, kRowTallH);
+                       L"仅「梦幻波浪」样式可用。", 40.0f, kRowTallH);
     spectrumBackground.checked = spectrumEnabled ? state.spectrumBackground : false;
     spectrumBackground.enabled = state.spectrumOn && state.spectrumStyle == 2 && spectrumEnabled;
     builder.addSlider(kIdSpectrumOpacity, L"背景波浪不透明度", state.spectrumOpacity,

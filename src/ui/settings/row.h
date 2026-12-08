@@ -50,6 +50,7 @@ struct Row {
     std::vector<bool> optionEnabled;
     bool showHint = false;
     bool choiceInline = false;
+    bool nested = false; // 依赖上一项的子设置：缩进排在父项下方，与父项之间不画分隔线
     bool checked = false;
     bool enabled = true;
     int requiresId = 0; // 开启后还需此开关开启才会生效，用于操作后的提示

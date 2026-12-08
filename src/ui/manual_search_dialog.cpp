@@ -4,6 +4,7 @@
 
 #include "ui/app_icon.h"
 #include "ui/dialog_notify.h"
+#include "ui/fluent_chrome.h"
 #include "ui/fluent_dialog_surface.h"
 #include "ui/fluent_menu.h"
 #include "ui/fluent_theme.h"
@@ -50,7 +51,7 @@ constexpr DWORD kDialogExStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
 
 constexpr float kMinClientWidthDip = 520.0f;
 constexpr float kMinClientHeightDip = 504.0f;
-constexpr float kMinClientAspectRatio = kMinClientWidthDip / kMinClientHeightDip;
+constexpr UINT_PTR kMotionTimer = 0x4C02;
 
 constexpr float kCandidateHeaderHeight = 28.0f;
 constexpr float kCandidateRowHeight = 48.0f;
@@ -203,6 +204,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
     bool candidateScrollDragging = false;
     float candidateScrollGrabDy = 0.0f;
 
+    fluent::CaptionBar caption;
+    fluent::ControlMotion motion{kMotionTimer};
     D2D1_RECT_F titleEditRect{};
     D2D1_RECT_F artistEditRect{};
     D2D1_RECT_F aiFillRect{};
@@ -789,7 +792,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
         const float gap = fluent::metrics::controlGap;
         const float controlH = fluent::metrics::controlHeight;
 
-        const float inputY = pad + 22.0f;
+        // 输入框上方留出字段标签的高度。
+        const float inputY = caption.contentTop(pad) + 22.0f;
         const float searchW = 104.0f;
         const float aiFillW = aiFillVisible() ? 96.0f : 0.0f;
         const float aiFillSpace = aiFillW > 0.0f ? aiFillW + gap : 0.0f;
@@ -1054,32 +1058,11 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
 
     void drawButton(fluent::FluentDialogSurface::Painter& painter, const D2D1_RECT_F& rect,
                     const wchar_t* text, bool accent, int id) {
-        const auto& p = fluent::palette();
         const bool enabled = isEnabled(id);
-        const bool hovered = enabled && hoverId == id;
         const bool pressed = enabled && pressedId == id;
-        D2D1_COLOR_F fill{};
-        D2D1_COLOR_F textColor{};
-        if (!enabled) {
-            fill = p.listHover;
-            textColor = p.disabled;
-        } else if (accent) {
-            fill = pressed ? p.accentPressed : hovered ? p.accentHover : p.accent;
-            textColor = p.textOnAccent;
-        } else {
-            fill = pressed ? p.controlPressed : hovered ? p.controlHover : p.controlFill;
-            textColor = p.text;
-        }
-        painter.fillRoundRect(fill, rect);
-        if (!accent || !enabled)
-            painter.strokeRoundRect(p.controlStroke, rect);
-        if (focusedId == id && focusVisible && enabled) {
-            painter.strokeRoundRect(
-                accent ? p.textOnAccent : p.accent,
-                D2D1::RectF(rect.left + 1.5f, rect.top + 1.5f, rect.right - 1.5f,
-                            rect.bottom - 1.5f),
-                1.5f, fluent::metrics::controlRadius - 1.0f);
-        }
+        const D2D1_COLOR_F textColor =
+            fluent::drawButtonFace(painter, rect, accent, enabled, motion.hover(id), pressed,
+                                   focusedId == id && focusVisible);
         painter.drawText(text, painter.textFormat(fluent::font_sizes::button, 400, true, true),
                          D2D1::RectF(rect.left + 4.0f, rect.top, rect.right - 4.0f, rect.bottom),
                          textColor);
@@ -1255,6 +1238,7 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
                     p.textSecondary);
         }
         drawButton(painter, cancelRect, L"取消", false, kIdCancelButton);
+        caption.paint(painter);
     }
 
     int hitTest(float x, float y) const {
@@ -1575,6 +1559,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
     }
 
     LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        if (LRESULT result = 0; caption.handle(msg, wp, lp, result))
+            return result;
         switch (msg) {
         case WM_CREATE:
             backdrop = fluent::styleDialogWindow(hwnd);
@@ -1592,10 +1578,15 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
                 }) ||
                 !preview.create(hwnd, [this]() { surface.invalidate(); }))
                 return -1;
+            motion.attach(hwnd, [this] { surface.invalidate(); });
+            caption.attach(hwnd, surface, kDialogStyle, kDialogExStyle,
+                           [this](float x, float y) { return hitTest(x, y) != 0; });
+            caption.setTitle(settings_icon::Kind::Search, L"手动搜索歌词");
             createControls();
             preview.refreshAnimations(hwnd);
             layout();
             SetTimer(hwnd, ManualSearchPreview::kTimerId, 100, nullptr);
+            caption.update(backdrop);
             return 0;
         case WM_SIZE:
             preview.updateLoadingTimer(hwnd);
@@ -1621,7 +1612,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
             return 0;
         case WM_SIZING:
             fluent::enforceDialogMinimumAspectRatio(hwnd, wp, reinterpret_cast<RECT*>(lp),
-                                                     kMinClientAspectRatio);
+                                                     caption.minClientAspectRatio(
+                                                         kMinClientWidthDip, kMinClientHeightDip));
             return TRUE;
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
@@ -1632,6 +1624,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
             candidateScrollView.stop();
             backdrop = fluent::restyleDialogWindow(hwnd, backdrop);
             surface.setBackdrop(backdrop);
+            caption.update(backdrop);
+            layout();
             surface.invalidate();
             return 0;
         case WM_PAINT: {
@@ -1648,6 +1642,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
             surface.eraseBackground(reinterpret_cast<HDC>(wp), backdrop);
             return 1;
         case WM_TIMER:
+            if (motion.onTimer(wp))
+                return 0;
             if (wp == ManualSearchPreview::kLoadingTimerId) {
                 if (preview.state() == ManualSearchPreviewState::Loading &&
                     preview.animationsEnabled())
@@ -1727,6 +1723,11 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
             const float y = GET_Y_LPARAM(lp) / scale;
             const int id = hitTest(x, y);
             const int row = id == kIdCandidateList ? candidateRowAt(y) : -1;
+            // 只有按钮使用悬停淡入淡出，候选列表与预览保持原有的即时悬停。
+            const bool button = id == kIdAiFillButton || id == kIdSearchButton ||
+                                id == kIdAdvanceButton || id == kIdDelayButton ||
+                                id == kIdApplyButton || id == kIdCancelButton;
+            motion.setHover(button ? id : 0);
             if (id != hoverId || row != hoverItemRow) {
                 if (row != hoverItemRow)
                     candidateContentDirty = true;
@@ -1738,6 +1739,7 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
         }
         case WM_MOUSELEAVE:
             if (!candidateScrollDragging) {
+                motion.setHover(0);
                 if (hoverItemRow != -1)
                     candidateContentDirty = true;
                 hoverId = 0;
@@ -1899,6 +1901,7 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
             destroy();
             return 0;
         case WM_DESTROY:
+            motion.stop();
             alive->store(false);
             dismissSecondaryMenu();
             cancelAiSecondary();

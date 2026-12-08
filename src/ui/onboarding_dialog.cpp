@@ -2,6 +2,7 @@
 
 #include "ui/app_icon.h"
 #include "ui/dialog_notify.h"
+#include "ui/fluent_chrome.h"
 #include "ui/fluent_controls.h"
 #include "ui/fluent_dialog_surface.h"
 #include "ui/fluent_theme.h"
@@ -23,6 +24,7 @@ constexpr DWORD kWindowExStyle = WS_EX_WINDOWEDGE;
 constexpr float kClientWidthDip = 600.0f;
 constexpr float kClientHeightDip = 560.0f;
 constexpr float kPaddingDip = 28.0f;
+constexpr float kStepLabelTopDip = 22.0f;
 constexpr float kCardsTopDip = 150.0f;
 constexpr float kCardHeightDip = 76.0f;
 constexpr float kCardGapDip = 8.0f;
@@ -113,6 +115,7 @@ struct OnboardingDialog::Impl {
     bool trackingMouse = false;
 
     fluent::FluentDialogSurface surface;
+    fluent::CaptionBar caption;
     bool backdrop = false;
     fluent::FluentButton backButton;
     fluent::FluentButton nextButton;
@@ -137,6 +140,11 @@ struct OnboardingDialog::Impl {
     float scale() const {
         const UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 0;
         return fluent::dipScale(dpi ? dpi : 96);
+    }
+
+    // 启用自定义标题栏时，步骤信息、标题、说明和卡片整体下移到标题栏下方。
+    float contentOffset() const {
+        return caption.contentTop(kStepLabelTopDip) - kStepLabelTopDip;
     }
 
     bool create() {
@@ -287,7 +295,7 @@ struct OnboardingDialog::Impl {
         RECT rc{};
         GetClientRect(hwnd, &rc);
         const float widthDip = static_cast<float>(rc.right - rc.left) / scale();
-        float top = kCardsTopDip;
+        float top = kCardsTopDip + contentOffset();
         for (auto& card : cards) {
             card.rect = D2D1::RectF(kPaddingDip, top, widthDip - kPaddingDip, top + kCardHeightDip);
             top += kCardHeightDip + kCardGapDip;
@@ -409,23 +417,30 @@ struct OnboardingDialog::Impl {
     void paint(fluent::FluentDialogSurface::Painter& painter, float widthDip) {
         const auto& p = painter.colors();
         const bool dark = fluent::isDarkMode();
+        const float offset = contentOffset();
         painter.drawText(L"第 " + std::to_wstring(step + 1) + L" 步，共 " +
                              std::to_wstring(kStepCount) + L" 步",
                          painter.textFormat(fluent::font_sizes::caption, 400, false, true),
-                         D2D1::RectF(kPaddingDip, 22.0f, widthDip - kPaddingDip, 40.0f),
+                         D2D1::RectF(kPaddingDip, kStepLabelTopDip + offset,
+                                     widthDip - kPaddingDip, 40.0f + offset),
                          p.textSecondary);
         float dotRight = widthDip - kPaddingDip;
         for (int i = kStepCount - 1; i >= 0; --i) {
             const float dotW = i == step ? 20.0f : 8.0f;
             painter.fillRoundRect(i <= step ? p.accent : withAlpha(p.textSecondary, 0.35f),
-                                  D2D1::RectF(dotRight - dotW, 27.0f, dotRight, 35.0f), 4.0f);
+                                  D2D1::RectF(dotRight - dotW, 27.0f + offset, dotRight,
+                                              35.0f + offset),
+                                  4.0f);
             dotRight -= dotW + 6.0f;
         }
         painter.drawText(kStepTitles[static_cast<size_t>(step)],
                          painter.textFormat(fluent::font_sizes::title, 600, false, true),
-                         D2D1::RectF(kPaddingDip, 44.0f, widthDip - kPaddingDip, 80.0f), p.text);
+                         D2D1::RectF(kPaddingDip, 44.0f + offset, widthDip - kPaddingDip,
+                                     80.0f + offset),
+                         p.text);
         drawWrapped(painter, stepDescription(), fluent::font_sizes::label, 400,
-                    D2D1::RectF(kPaddingDip, 86.0f, widthDip - kPaddingDip, kCardsTopDip - 8.0f),
+                    D2D1::RectF(kPaddingDip, 86.0f + offset, widthDip - kPaddingDip,
+                                kCardsTopDip - 8.0f + offset),
                     p.textSecondary);
 
         for (const auto& card : cards) {
@@ -455,6 +470,7 @@ struct OnboardingDialog::Impl {
                         card.enabled ? p.textSecondary : p.disabled);
             drawIndicator(painter, card);
         }
+        caption.paint(painter);
     }
 
     void refreshTheme() {
@@ -464,13 +480,18 @@ struct OnboardingDialog::Impl {
     }
 
     LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        if (LRESULT result = 0; caption.handle(msg, wp, lp, result))
+            return result;
         switch (msg) {
         case WM_CREATE:
             backdrop = fluent::styleDialogWindow(hwnd);
             surface.initialize(hwnd, backdrop);
+            caption.attach(hwnd, surface, kWindowStyle, kWindowExStyle, {});
+            caption.setTitle(settings_icon::Kind::Guide, L"新手引导");
             createControls();
             buildCards();
             layoutButtons();
+            caption.update(backdrop);
             return 0;
         case WM_SIZE:
             buildCards();
@@ -491,6 +512,9 @@ struct OnboardingDialog::Impl {
         case WM_THEMECHANGED:
             backdrop = fluent::restyleDialogWindow(hwnd, backdrop);
             surface.setBackdrop(backdrop);
+            caption.update(backdrop);
+            buildCards();
+            layoutButtons();
             refreshTheme();
             return 0;
         case WM_PAINT: {

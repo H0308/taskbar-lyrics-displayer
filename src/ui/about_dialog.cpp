@@ -4,6 +4,7 @@
 #include "logging/runtime_logger.h"
 #include "ui/app_icon.h"
 #include "ui/dialog_notify.h"
+#include "ui/fluent_chrome.h"
 #include "ui/fluent_dialog_surface.h"
 #include "ui/fluent_theme.h"
 #include "ui/font_sizes.h"
@@ -48,9 +49,11 @@ constexpr UINT kMsgDownloadFinished = WM_APP + 32;
 constexpr float kMinClientWidthDip = 440.0f;
 constexpr float kMinClientHeightDip = 460.0f;
 // 关于页为竖向布局，比例下限保留原设计比例，不按最小宽高直接相除。
-constexpr float kMinClientAspectRatio = 520.0f / 620.0f;
+constexpr float kAspectWidthDip = 520.0f;
+constexpr float kAspectHeightDip = 620.0f;
 constexpr DWORD kDialogStyle = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME;
 constexpr DWORD kDialogExStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
+constexpr UINT_PTR kMotionTimer = 0x4C02;
 
 struct DownloadProgressPayload {
     uint64_t requestId = 0;
@@ -205,6 +208,8 @@ struct AboutDialog::Impl {
     std::wstring downloadedInstallerPath;
 
     fluent::FluentDialogSurface surface;
+    fluent::CaptionBar caption;
+    fluent::ControlMotion motion{kMotionTimer};
     ReleaseNotesView releaseNotes;
     std::wstring versionText;
     std::wstring statusText;
@@ -214,9 +219,8 @@ struct AboutDialog::Impl {
     std::wstring releaseButtonText = L"打开发布页";
 
     D2D1_RECT_F autoSwitchRect{};
-    D2D1_RECT_F titleRect{};
-    D2D1_RECT_F subtitleRect{};
     D2D1_RECT_F infoCardRect{};
+    D2D1_RECT_F appNameRect{};
     D2D1_RECT_F versionRect{};
     D2D1_RECT_F autoCheckLabelRect{};
     D2D1_RECT_F notifyModeLabelRect{};
@@ -317,31 +321,11 @@ struct AboutDialog::Impl {
     void drawButton(fluent::FluentDialogSurface::Painter& painter, const D2D1_RECT_F& rect,
                     const std::wstring& text, bool accent, int id,
                     AboutButtonIcon icon = AboutButtonIcon::None) {
-        const auto& p = fluent::palette();
         const bool enabled = isEnabled(id);
-        const bool hovered = enabled && hoverId == id;
         const bool pressed = enabled && pressedId == id;
-        D2D1_COLOR_F fill{};
-        D2D1_COLOR_F textColor{};
-        if (!enabled) {
-            fill = p.listHover;
-            textColor = p.disabled;
-        } else if (accent) {
-            fill = pressed ? p.accentPressed : hovered ? p.accentHover : p.accent;
-            textColor = p.textOnAccent;
-        } else {
-            fill = pressed ? p.controlPressed : hovered ? p.controlHover : p.controlFill;
-            textColor = p.text;
-        }
-        painter.fillRoundRect(fill, rect);
-        if (!accent || !enabled)
-            painter.strokeRoundRect(p.controlStroke, rect);
-        if (focusedId == id && focusVisible && enabled) {
-            painter.strokeRoundRect(accent ? p.textOnAccent : p.accent,
-                                    D2D1::RectF(rect.left + 1.5f, rect.top + 1.5f,
-                                                rect.right - 1.5f, rect.bottom - 1.5f),
-                                    1.5f, std::max(1.0f, fluent::metrics::controlRadius - 1.0f));
-        }
+        const D2D1_COLOR_F textColor =
+            fluent::drawButtonFace(painter, rect, accent, enabled, motion.hover(id), pressed,
+                                   focusedId == id && focusVisible);
         if (icon != AboutButtonIcon::None) {
             auto* leftFormat = painter.textFormat(fluent::font_sizes::button, 400, false, true);
             constexpr float kIconSize = 14.0f;
@@ -370,81 +354,22 @@ struct AboutDialog::Impl {
                          textColor);
     }
 
-    void drawUpdateSourceRadio(fluent::FluentDialogSurface::Painter& painter,
-                               const D2D1_RECT_F& rect, const wchar_t* text, bool selected,
-                               int id) {
-        const auto& p = fluent::palette();
-        const bool enabled = isEnabled(id);
-        const bool hovered = enabled && hoverId == id;
-        const bool pressed = enabled && pressedId == id;
-        const float centerY = (rect.top + rect.bottom) * 0.5f;
-        const D2D1_ELLIPSE circle{D2D1::Point2F(rect.left + 8.0f, centerY), 8.0f, 8.0f};
-
-        if (!enabled) {
-            if (auto* br = painter.brush(p.disabled)) {
-                painter.target()->DrawEllipse(circle, br, 1.0f);
-                if (selected)
-                    painter.target()->FillEllipse(D2D1::Ellipse(circle.point, 4.0f, 4.0f), br);
-            }
-        } else if (selected) {
-            if (auto* br = painter.brush(pressed || hovered ? p.accentHover : p.accent))
-                painter.target()->FillEllipse(circle, br);
-            if (auto* br = painter.brush(p.textOnAccent))
-                painter.target()->FillEllipse(D2D1::Ellipse(circle.point, 4.0f, 4.0f), br);
-        } else {
-            if (hovered) {
-                if (auto* br = painter.brush(p.listHover))
-                    painter.target()->FillEllipse(circle, br);
-            }
-            if (auto* br = painter.brush(p.textSecondary))
-                painter.target()->DrawEllipse(circle, br, pressed ? 1.5f : 1.0f);
-        }
-
-        painter.drawText(text, painter.textFormat(fluent::font_sizes::label, 400),
-                         D2D1::RectF(rect.left + 24.0f, rect.top, rect.right, rect.bottom),
-                         enabled ? p.text : p.disabled);
-        if (focusedId == id && focusVisible && enabled) {
-            if (auto* br = painter.brush(p.accent))
-                painter.target()->DrawEllipse(
-                    D2D1::Ellipse(circle.point, 10.0f, 10.0f), br, 1.5f);
-        }
-    }
-
-    void drawToggle(fluent::FluentDialogSurface::Painter& painter, const D2D1_RECT_F& rect,
-                    bool checked) {
-        const auto& p = fluent::palette();
-        const bool enabled = true;
-        const bool hovered = hoverId == kIdAutoCheckSwitch;
-        const bool focused = focusedId == kIdAutoCheckSwitch && focusVisible;
-        const float trackH = std::min(20.0f, rect.bottom - rect.top);
-        const float centerY = (rect.top + rect.bottom) * 0.5f;
-        const D2D1_RECT_F track = D2D1::RectF(
-            rect.left + 0.5f, centerY - trackH * 0.5f, rect.right - 0.5f,
-            centerY + trackH * 0.5f);
-        const float radius = trackH * 0.5f;
-        const float knobR = trackH * 0.5f - 3.5f;
-        const float knobX = checked ? track.right - trackH * 0.5f : track.left + trackH * 0.5f;
-        if (checked) {
-            painter.fillRoundRect(hovered ? p.accentHover : p.accent, track, radius);
-            if (auto* br = painter.brush(p.textOnAccent))
-                painter.target()->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, centerY), knobR,
-                                                            knobR),
-                                             br);
-        } else {
-            painter.fillRoundRect(hovered ? p.controlHover : p.controlFill, track, radius);
-            painter.strokeRoundRect(p.textSecondary, track, 1.0f, radius);
-            if (auto* br = painter.brush(p.textSecondary))
-                painter.target()->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, centerY), knobR,
-                                                            knobR),
-                                             br);
-        }
-        if (focused && enabled) {
-            painter.strokeRoundRect(
-                p.accent,
-                D2D1::RectF(track.left + 1.5f, track.top + 1.5f,
-                            track.right - 1.5f, track.bottom - 1.5f),
-                1.5f, std::max(1.0f, radius - 1.5f));
-        }
+    // 两个选项各自保留独立的命中 ID，绘制时合成一个分段选择器；firstId 同时作为动效 ID。
+    void drawChoicePair(fluent::FluentDialogSurface::Painter& painter, const D2D1_RECT_F& first,
+                        const D2D1_RECT_F& second, const std::wstring& firstText,
+                        const std::wstring& secondText, int selected, int firstId,
+                        int secondId) {
+        const std::wstring options[] = {firstText, secondText};
+        fluent::SegmentedState state;
+        state.selected = selected;
+        state.position = motion.segmentPosition(firstId, selected);
+        state.pressed = pressedId == firstId ? 0 : pressedId == secondId ? 1 : -1;
+        state.enabled = isEnabled(firstId);
+        state.focused = focusVisible && (focusedId == firstId || focusedId == secondId);
+        fluent::drawSegmented(painter, D2D1::RectF(first.left, first.top, second.right, first.bottom),
+                              options, state, [&](int option) {
+                                  return motion.hover(option == 0 ? firstId : secondId);
+                              });
     }
 
     void drawPanelTab(fluent::FluentDialogSurface::Painter& painter, const D2D1_RECT_F& rect,
@@ -452,9 +377,11 @@ struct AboutDialog::Impl {
         const auto& p = fluent::palette();
         const bool hovered = hoverId == id;
         const bool pressed = pressedId == id;
+        const float hover = motion.hover(id);
         if (selected) {
-            painter.fillRoundRect(pressed ? p.controlPressed : hovered ? p.controlHover : p.controlFill,
-                                  rect);
+            painter.fillRoundRect(
+                pressed ? p.controlPressed : fluent::mixColor(p.controlFill, p.controlHover, hover),
+                rect);
             painter.strokeRoundRect(p.controlStroke, rect);
             const float indicatorW = std::min(16.0f, std::max(0.0f, rect.right - rect.left - 16.0f));
             const float centerX = (rect.left + rect.right) * 0.5f;
@@ -463,8 +390,12 @@ struct AboutDialog::Impl {
                 D2D1::RectF(centerX - indicatorW * 0.5f, rect.bottom - 2.5f,
                             centerX + indicatorW * 0.5f, rect.bottom - 0.5f),
                 1.0f);
-        } else if (pressed || hovered) {
-            painter.fillRoundRect(pressed ? p.controlPressed : p.listHover, rect);
+        } else if (pressed) {
+            painter.fillRoundRect(p.controlPressed, rect);
+        } else if (hover > 0.0f) {
+            D2D1_COLOR_F fill = p.listHover;
+            fill.a *= hover;
+            painter.fillRoundRect(fill, rect);
         }
         if (focusedId == id && focusVisible) {
             painter.strokeRoundRect(
@@ -478,28 +409,33 @@ struct AboutDialog::Impl {
 
     void paint(fluent::FluentDialogSurface::Painter& painter, float, float) {
         const auto& p = fluent::palette();
-        painter.drawText(app_info::kName, painter.textFormat(fluent::font_sizes::brandTitle, 600), titleRect,
-                         p.text);
-        painter.drawText(L"把歌词带到 Windows 任务栏 · Apache-2.0 开源项目",
-                         painter.textFormat(fluent::font_sizes::label, 400), subtitleRect,
-                         p.textSecondary);
-
         painter.fillRoundRect(p.cardFill, infoCardRect, fluent::metrics::cardRadius);
         painter.strokeRoundRect(p.cardStroke, infoCardRect, 1.0f, fluent::metrics::cardRadius);
-        painter.drawText(versionText, painter.textFormat(fluent::font_sizes::label, 400), versionRect, p.text);
+        painter.drawTrimmedText(app_info::kName,
+                                painter.textFormat(fluent::font_sizes::body, 600, false, true),
+                                appNameRect, p.text);
+        if (auto* version = painter.textLayout(
+                versionText, painter.textFormat(fluent::font_sizes::label, 400, false, true),
+                versionRect.right - versionRect.left, versionRect.bottom - versionRect.top)) {
+            version->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            painter.drawTextLayout(version, D2D1::Point2F(versionRect.left, versionRect.top),
+                                   p.textSecondary);
+        }
         painter.drawText(L"自动检查更新", painter.textFormat(fluent::font_sizes::label, 400),
                          autoCheckLabelRect, p.textSecondary);
-        drawToggle(painter, autoSwitchRect, autoCheckOnStartup);
+        fluent::drawToggleSwitch(painter, autoSwitchRect,
+                                 motion.togglePosition(kIdAutoCheckSwitch, autoCheckOnStartup), true,
+                                 motion.hover(kIdAutoCheckSwitch),
+                                 focusedId == kIdAutoCheckSwitch && focusVisible);
         drawButton(painter, projectRect, L"GitHub", false, kIdProjectButton,
                    AboutButtonIcon::GitHub);
         drawButton(painter, giteeProjectRect, L"Gitee", false, kIdGiteeProjectButton,
                    AboutButtonIcon::Gitee);
         painter.drawText(L"通知方式", painter.textFormat(fluent::font_sizes::label, 400),
                          notifyModeLabelRect, p.textSecondary);
-        drawUpdateSourceRadio(painter, dialogNotifyRect, L"软件弹窗", !useSystemUpdateNotification,
-                              kIdDialogNotifyButton);
-        drawUpdateSourceRadio(painter, systemNotifyRect, L"系统通知", useSystemUpdateNotification,
-                              kIdSystemNotifyButton);
+        drawChoicePair(painter, dialogNotifyRect, systemNotifyRect, L"软件弹窗", L"系统通知",
+                       useSystemUpdateNotification ? 1 : 0, kIdDialogNotifyButton,
+                       kIdSystemNotifyButton);
         drawButton(painter, previewNotifyRect, L"预览效果", false, kIdPreviewNotifyButton);
         if (useSystemUpdateNotification) {
             painter.drawText(
@@ -516,10 +452,8 @@ struct AboutDialog::Impl {
         painter.drawText(L"更新来源", painter.textFormat(fluent::font_sizes::label, 400), updateSourceLabelRect,
                          p.textSecondary);
         const int selectedSource = update_service::updateSourceIndex(updateSource);
-        drawUpdateSourceRadio(painter, githubSourceRect, L"GitHub",
-                              selectedSource == 0, kIdGithubSourceButton);
-        drawUpdateSourceRadio(painter, giteeSourceRect, L"Gitee",
-                              selectedSource == 1, kIdGiteeSourceButton);
+        drawChoicePair(painter, githubSourceRect, giteeSourceRect, L"GitHub", L"Gitee",
+                       selectedSource, kIdGithubSourceButton, kIdGiteeSourceButton);
         releaseNotes.paint(painter, notesRect, scrollbarRight);
         painter.drawText(statusText, painter.textFormat(fluent::font_sizes::label, 400), statusRect, p.textSecondary);
         painter.drawText(latestText, painter.textFormat(fluent::font_sizes::label, 400), latestRect, p.textSecondary);
@@ -527,6 +461,7 @@ struct AboutDialog::Impl {
         drawButton(painter, checkRect, L"检查更新", true, kIdCheckButton);
         drawButton(painter, releaseRect, releaseButtonText, releaseButtonAccent, kIdReleaseButton);
         drawButton(painter, closeRect, L"关闭", false, kIdCloseButton);
+        caption.paint(painter);
     }
 
     int hitTest(float x, float y) const {
@@ -591,6 +526,10 @@ struct AboutDialog::Impl {
     void selectUpdateSource(update_service::UpdateSource source) {
         if (source == updateSource || !canChangeUpdateSource())
             return;
+        const int previous = update_service::updateSourceIndex(updateSource);
+        motion.beginSegment(kIdGithubSourceButton,
+                            motion.segmentPosition(kIdGithubSourceButton, previous),
+                            update_service::updateSourceIndex(source));
         updateSource = source;
         releaseNotes.setActiveTab(AboutPanelTab::ReleaseNotes);
         runtime_log::writef(L"[action][update] source=%s",
@@ -604,6 +543,10 @@ struct AboutDialog::Impl {
     void selectNotifyStyle(bool useSystem) {
         if (useSystemUpdateNotification == useSystem)
             return;
+        motion.beginSegment(
+            kIdDialogNotifyButton,
+            motion.segmentPosition(kIdDialogNotifyButton, useSystemUpdateNotification ? 1 : 0),
+            useSystem ? 1 : 0);
         useSystemUpdateNotification = useSystem;
         runtime_log::writef(L"[action][update] notify-style=%s",
                             useSystem ? L"system" : L"dialog");
@@ -633,13 +576,16 @@ struct AboutDialog::Impl {
         case kIdGiteeSourceButton:
             selectUpdateSource(update_service::UpdateSource::Gitee);
             break;
-        case kIdAutoCheckSwitch:
+        case kIdAutoCheckSwitch: {
+            const float from = motion.togglePosition(kIdAutoCheckSwitch, autoCheckOnStartup);
             autoCheckOnStartup = !autoCheckOnStartup;
+            motion.beginToggle(kIdAutoCheckSwitch, from);
             runtime_log::writef(L"[action][update] auto-check=%s",
                                 autoCheckOnStartup ? L"on" : L"off");
             if (onAutoCheckChanged)
                 onAutoCheckChanged(autoCheckOnStartup);
             break;
+        }
         case kIdDialogNotifyButton:
             selectNotifyStyle(false);
             break;
@@ -675,8 +621,12 @@ struct AboutDialog::Impl {
     }
 
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
+        if (LRESULT result = 0; caption.handle(msg, wp, lp, result))
+            return result;
         switch (msg) {
         case WM_TIMER:
+            if (motion.onTimer(wp))
+                return 0;
             if (releaseNotes.tick(wp))
                 return 0;
             break;
@@ -685,8 +635,13 @@ struct AboutDialog::Impl {
             surface.initialize(hwnd, backdrop);
             if (!releaseNotes.create(hwnd))
                 return -1;
+            motion.attach(hwnd, [this] { surface.invalidate(); });
+            caption.attach(hwnd, surface, kDialogStyle, kDialogExStyle,
+                           [this](float x, float y) { return hitTest(x, y) != 0; });
+            caption.setTitle(settings_icon::Kind::Info, L"关于");
             createControls();
             layout();
+            caption.update(backdrop);
             return 0;
         case WM_SIZE:
             releaseNotes.stop();
@@ -700,7 +655,8 @@ struct AboutDialog::Impl {
             return 0;
         case WM_SIZING:
             fluent::enforceDialogMinimumAspectRatio(hwnd, wp, reinterpret_cast<RECT*>(lp),
-                                                     kMinClientAspectRatio);
+                                                     caption.minClientAspectRatio(
+                                                         kAspectWidthDip, kAspectHeightDip));
             return TRUE;
         case WM_DPICHANGED: {
             fluent::applyDialogDpiChange(hwnd, wp, reinterpret_cast<RECT*>(lp), kDialogStyle,
@@ -715,6 +671,8 @@ struct AboutDialog::Impl {
             releaseNotes.stop();
             backdrop = fluent::restyleDialogWindow(hwnd, backdrop);
             surface.setBackdrop(backdrop);
+            caption.update(backdrop);
+            layout();
             surface.invalidate();
             return 0;
         case WM_PAINT: {
@@ -742,6 +700,8 @@ struct AboutDialog::Impl {
             }
             const float s = surface.dipScale();
             const int id = hitTest(GET_X_LPARAM(lp) / s, GET_Y_LPARAM(lp) / s);
+            // 更新日志区域没有悬停效果，不为它启动淡入淡出重绘。
+            motion.setHover(id == kIdReleaseNotes ? 0 : id);
             if (id != hoverId) {
                 hoverId = id;
                 surface.invalidate();
@@ -749,6 +709,7 @@ struct AboutDialog::Impl {
             return 0;
         }
         case WM_MOUSELEAVE:
+            motion.setHover(0);
             if (hoverId != 0) {
                 hoverId = 0;
                 surface.invalidate();
@@ -962,6 +923,7 @@ struct AboutDialog::Impl {
             destroy();
             return 0;
         case WM_DESTROY:
+            motion.stop();
             releaseNotes.reset();
             discardPendingUpdateResults(hwnd);
             discardPendingDownloadMessages(hwnd);
@@ -997,17 +959,16 @@ struct AboutDialog::Impl {
         const float pad = fluent::metrics::pagePadding;
         const float gap = fluent::metrics::controlGap;
 
-        const float titleH = fluent::font_sizes::brandTitle + 9.0f;
-        const float subtitleH = fluent::metrics::subtitleHeight;
-        titleRect = D2D1::RectF(pad, pad, std::max(pad, w - pad), pad + titleH);
-        subtitleRect = D2D1::RectF(pad, pad + titleH, std::max(pad, w - pad),
-                                    pad + titleH + subtitleH);
-
-        const float cardY = pad + titleH + subtitleH + fluent::metrics::sectionGap;
+        const float cardY = caption.contentTop(pad);
         const float contentX = pad + 16.0f;
         const float contentW = std::max(20.0f, w - contentX - pad - 16.0f);
-        versionRect = D2D1::RectF(contentX, cardY + 14.0f, contentX + contentW,
-                                   cardY + 36.0f);
+        // 首行左侧为应用名称，右侧为当前版本。
+        const float versionW = std::min(150.0f, contentW * 0.5f);
+        const float versionLeft = contentX + contentW - versionW;
+        appNameRect = D2D1::RectF(contentX, cardY + 14.0f,
+                                  std::max(contentX, versionLeft - gap), cardY + 36.0f);
+        versionRect = D2D1::RectF(versionLeft, cardY + 14.0f, contentX + contentW,
+                                  cardY + 36.0f);
         const float projectW = 84.0f;
         const float projectGap = 8.0f;
         projectRect = D2D1::RectF(contentX, cardY + 50.0f, contentX + projectW,
@@ -1030,7 +991,7 @@ struct AboutDialog::Impl {
         const float notifyY = cardY + 90.0f;
         const float notifyH = 28.0f;
         const float notifyLabelW = 60.0f;
-        const float notifyOptionW = 86.0f;
+        const float notifyOptionW = 88.0f;
         const float notifyGap = 8.0f;
         const float previewW = 84.0f;
         notifyModeLabelRect =
@@ -1038,7 +999,8 @@ struct AboutDialog::Impl {
         const float dialogOptX = notifyModeLabelRect.right + notifyGap;
         dialogNotifyRect =
             D2D1::RectF(dialogOptX, notifyY, dialogOptX + notifyOptionW, notifyY + notifyH);
-        const float systemOptX = dialogNotifyRect.right + notifyGap;
+        // 两个选项紧邻排列，绘制为同一个分段选择器。
+        const float systemOptX = dialogNotifyRect.right;
         systemNotifyRect =
             D2D1::RectF(systemOptX, notifyY, systemOptX + notifyOptionW, notifyY + notifyH);
         const float previewX =
@@ -1078,10 +1040,9 @@ struct AboutDialog::Impl {
         const float statusY = latestY - statusH;
         const float notesBottom = statusY - gap;
         const float sourceLabelW = 56.0f;
-        const float sourceOptionW = 72.0f;
+        const float sourceOptionW = 76.0f;
         const float sourceGap = 8.0f;
-        const float sourceGroupW = sourceLabelW + sourceGap + sourceOptionW + sourceGap +
-                                   sourceOptionW;
+        const float sourceGroupW = sourceLabelW + sourceGap + sourceOptionW * 2.0f;
         const float sourceX = std::max(pad, w - pad - sourceGroupW);
         const float tabW = 74.0f;
         const float tabGap = 6.0f;
@@ -1097,7 +1058,7 @@ struct AboutDialog::Impl {
         const float githubX = sourceX + sourceLabelW + sourceGap;
         githubSourceRect = D2D1::RectF(githubX, releaseTitleY, githubX + sourceOptionW,
                                        releaseTitleY + tabH);
-        const float giteeX = githubX + sourceOptionW + sourceGap;
+        const float giteeX = githubX + sourceOptionW;
         giteeSourceRect = D2D1::RectF(giteeX, releaseTitleY, giteeX + sourceOptionW,
                                       releaseTitleY + tabH);
         notesRect = D2D1::RectF(pad, notesY, std::max(pad, w - pad),
@@ -1105,13 +1066,12 @@ struct AboutDialog::Impl {
         statusRect = D2D1::RectF(pad, statusY, std::max(pad, w - pad), statusY + statusH);
         latestRect = D2D1::RectF(pad, latestY, std::max(pad, w - pad), latestY + latestH);
         fluent::offsetDialogRects(content.offsetX, {
-            &autoSwitchRect, &titleRect, &subtitleRect, &infoCardRect,
+            &autoSwitchRect, &infoCardRect, &appNameRect,
             &versionRect, &autoCheckLabelRect, &notifyModeLabelRect, &dialogNotifyRect,
             &systemNotifyRect, &previewNotifyRect, &systemNotifyHintRect, &releaseNotesTabRect,
             &disclaimerTabRect, &statusRect, &latestRect, &projectRect, &giteeProjectRect,
             &updateSourceLabelRect, &githubSourceRect, &giteeSourceRect, &checkRect,
             &releaseRect, &closeRect, &notesRect});
-
     }
 
     void clearDownloadedInstaller() {

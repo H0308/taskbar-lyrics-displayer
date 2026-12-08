@@ -7,6 +7,7 @@ namespace lyrics_app {
 // 辅助歌词菜单：翻译、罗马音各自分为「接口提供」与「AI 生成」两组，勾选项为正在生成或当前显示的版本；
 // 选择任一版本即显示该类辅助歌词。接口未提供且正文没有外文时不显示该类入口。
 // AI 辅助歌词未开启或服务未配置时，翻译、罗马音为直接切换的单项，只列出接口提供的类别。
+// 子菜单中的选项不带图标，选中状态只由勾选标记表示。
 std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
     const auto& state = playback_.state();
     auto anyText = [](const std::vector<std::wstring>& texts) {
@@ -27,7 +28,7 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
 
     fluent::FluentMenuItem secondary;
     secondary.text = L"辅助歌词";
-    secondary.icon = settings_icon::Kind::Lyrics;
+    secondary.icon = settings_icon::Kind::Translate;
     const bool aiAvailable = aiSecondaryAvailable();
 
     auto addKind = [&](AiSecondaryKind kind) {
@@ -40,7 +41,6 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
             fluent::FluentMenuItem entry;
             entry.id = translation ? kCmdSecondaryTranslation : kCmdSecondaryRomanization;
             entry.text = translation ? L"翻译" : L"罗马音";
-            entry.icon = settings_icon::Kind::Language;
             entry.checked = settings_.secondaryLyricEnabled_ &&
                             settings_.preferRomanization_ == !translation;
             secondary.submenu.push_back(std::move(entry));
@@ -55,7 +55,6 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
 
         fluent::FluentMenuItem entry;
         entry.text = translation ? L"翻译" : L"罗马音";
-        entry.icon = settings_icon::Kind::Language;
         entry.checked = settings_.secondaryLyricEnabled_ &&
                         settings_.preferRomanization_ == !translation;
         entry.rightText = task.pending ? L"生成中…"
@@ -111,7 +110,6 @@ std::optional<fluent::FluentMenuItem> App::secondaryLyricMenuItem() const {
     fluent::FluentMenuItem secondaryOff;
     secondaryOff.id = kCmdSecondaryOff;
     secondaryOff.text = L"关闭显示辅助歌词";
-    secondaryOff.icon = settings_icon::Kind::Disconnect;
     secondaryOff.checked = !settings_.secondaryLyricEnabled_;
     secondary.submenu.push_back(std::move(secondaryOff));
     return secondary;
@@ -248,7 +246,6 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         fluent::FluentMenuItem it;
         it.id = id;
         it.text = text;
-        it.icon = settings_icon::Kind::RenderMode;
         it.checked = isRenderMode(mode);
         performance.submenu.push_back(std::move(it));
     };
@@ -298,7 +295,6 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                 sub.id =
                     kCmdTaskbarAnchorBase + static_cast<int>(activeTaskbarAnchorMenuSpecs_.size());
                 sub.text = label;
-                sub.icon = settings_icon::Kind::Position;
                 sub.checked = anchorOptions[i].active;
                 pos.submenu.push_back(std::move(sub));
                 activeTaskbarAnchorMenuSpecs_.push_back(anchorOptions[i].spec);
@@ -308,7 +304,7 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         }
         fluent::FluentMenuItem viewMode;
         viewMode.text = L"展示模式";
-        viewMode.icon = settings_icon::Kind::Display;
+        viewMode.icon = settings_icon::Kind::Layout;
         const auto displays = enumerateTaskbarDisplays();
         if (displays.size() > 1) {
             const auto compactDeviceName = [](std::wstring deviceName) {
@@ -335,7 +331,6 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             fluent::FluentMenuItem sub;
             sub.id = id;
             sub.text = text;
-            sub.icon = settings_icon::Kind::Display;
             sub.checked = targetProfile.viewMode == mode;
             sub.enabled = enabled;
             viewMode.submenu.push_back(std::move(sub));
@@ -349,11 +344,10 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         if (targetProfile.viewMode == TaskbarViewMode::AppBar) {
             fluent::FluentMenuItem edge;
             edge.text = L"Dock 位置";
-            edge.icon = settings_icon::Kind::Position;
+            edge.icon = settings_icon::Kind::DockEdge;
             fluent::FluentMenuItem sub;
             sub.id = kCmdAppBarTop;
             sub.text = L"顶部";
-            sub.icon = settings_icon::Kind::Position;
             sub.checked = targetProfile.appBarEdge == AppBarEdge::Top;
             edge.submenu.push_back(sub);
             sub.id = kCmdAppBarBottom;
@@ -366,11 +360,10 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             const FloatingLayout& floating = targetProfile.floating;
             fluent::FluentMenuItem style;
             style.text = L"悬浮样式";
-            style.icon = settings_icon::Kind::Display;
+            style.icon = settings_icon::Kind::FloatingBar;
             fluent::FluentMenuItem sub;
             sub.id = kCmdFloatingStyleBar;
             sub.text = L"透明歌词条";
-            sub.icon = settings_icon::Kind::Display;
             sub.checked = floating.style == FloatingStyle::LyricBar;
             style.submenu.push_back(sub);
             sub.id = kCmdFloatingStyleCapsule;
@@ -381,10 +374,9 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             if (floating.style == FloatingStyle::Capsule) {
                 fluent::FluentMenuItem orientation;
                 orientation.text = L"胶囊布局";
-                orientation.icon = settings_icon::Kind::Position;
+                orientation.icon = settings_icon::Kind::Orientation;
                 sub.id = kCmdFloatingCapsuleHorizontal;
                 sub.text = L"横向";
-                sub.icon = settings_icon::Kind::Position;
                 sub.checked = !floating.capsuleVertical;
                 orientation.submenu.push_back(sub);
                 sub.id = kCmdFloatingCapsuleVertical;
@@ -392,12 +384,12 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                 sub.checked = floating.capsuleVertical;
                 orientation.submenu.push_back(sub);
                 items.push_back(std::move(orientation));
-                addItem(kCmdFloatingCapsuleAutoHide, L"贴边自动折叠", settings_icon::Kind::Position,
+                addItem(kCmdFloatingCapsuleAutoHide, L"贴边自动折叠", settings_icon::Kind::Collapse,
                         floating.capsuleAutoHide);
             }
-            addItem(kCmdFloatingTopmost, L"悬浮窗口置顶", settings_icon::Kind::Persist,
+            addItem(kCmdFloatingTopmost, L"悬浮窗口置顶", settings_icon::Kind::Pin,
                     floating.topmost);
-            addItem(kCmdFloatingLocked, L"锁定悬浮歌词（鼠标穿透）", settings_icon::Kind::Persist,
+            addItem(kCmdFloatingLocked, L"锁定悬浮歌词（鼠标穿透）", settings_icon::Kind::Lock,
                     floating.locked);
         }
     }
@@ -406,7 +398,7 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
     if (!sourceSelection.available.empty()) {
         fluent::FluentMenuItem sources;
         sources.text = L"播放来源";
-        sources.icon = settings_icon::Kind::Media;
+        sources.icon = settings_icon::Kind::PlayerDetect;
         fluent::FluentMenuItem automatic;
         automatic.id = kCmdPlaybackSourceAuto;
         automatic.text = L"自动选择";
@@ -451,10 +443,9 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
     addItem(kCmdManualSearch, L"手动搜索歌词", settings_icon::Kind::Search);
     // 歌词来源切换与当前播放内容直接相关，托盘菜单和任务栏歌词右键菜单都应提供。
     if (canSwitchLyricSource) {
-        addItem(kCmdSwitchLyricSource,
-                playback_.state().currentLyricsFromLocal_ ? L"切换到在线版歌词"
-                                                          : L"切换到本地版歌词",
-                settings_icon::Kind::LocalLyrics);
+        const bool fromLocal = playback_.state().currentLyricsFromLocal_;
+        addItem(kCmdSwitchLyricSource, fromLocal ? L"切换到在线版歌词" : L"切换到本地版歌词",
+                fromLocal ? settings_icon::Kind::Globe : settings_icon::Kind::LocalLyrics);
     }
     if (std::optional<fluent::FluentMenuItem> secondary = secondaryLyricMenuItem())
         items.push_back(std::move(*secondary));
@@ -463,10 +454,10 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         addItem(kCmdRuntimeLog, L"运行日志", settings_icon::Kind::Log);
     addItem(kCmdSettings, L"设置…", settings_icon::Kind::Settings);
     if (fullTrayMenu) {
-        addItem(kCmdOnboarding, L"新手引导", settings_icon::Kind::Info);
-        addItem(kCmdGenericSmtc, L"通用 SMTC 识别", settings_icon::Kind::Platform,
+        addItem(kCmdOnboarding, L"新手引导", settings_icon::Kind::Guide);
+        addItem(kCmdGenericSmtc, L"通用 SMTC 识别", settings_icon::Kind::MediaSession,
                 settings_.genericSmtcEnabled_);
-        addItem(kCmdAutoStart, L"开机自启动", settings_icon::Kind::Trigger, autoStartEnabled());
+        addItem(kCmdAutoStart, L"开机自启动", settings_icon::Kind::Power, autoStartEnabled());
         addSeparator();
         addItem(kCmdAbout, L"检查更新…", settings_icon::Kind::Download);
         const update_service::UpdateSource updateSource =

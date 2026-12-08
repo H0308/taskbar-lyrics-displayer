@@ -2046,12 +2046,21 @@ LRESULT CALLBACK App::updatePromptWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp
     auto* app = reinterpret_cast<App*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!app)
         return DefWindowProcW(h, msg, wp, lp);
+    if (LRESULT result = 0;
+        h == app->updatePromptHwnd_ && app->updatePromptCaption_.handle(msg, wp, lp, result))
+        return result;
 
     switch (msg) {
     case WM_CREATE:
         app->updatePromptBackdrop_ = fluent::styleDialogWindow(h);
         app->updatePromptSurface_.initialize(h, app->updatePromptBackdrop_);
+        app->updatePromptCaption_.attach(h, app->updatePromptSurface_, WS_CAPTION | WS_SYSMENU,
+                                         WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE, {});
+        app->updatePromptCaption_.setTitle(settings_icon::Kind::Download,
+                                           app->updatePromptPreview_ ? L"发现新版本（预览）"
+                                                                     : L"发现新版本");
         app->layoutUpdatePrompt();
+        app->updatePromptCaption_.update(app->updatePromptBackdrop_);
         return 0;
     case WM_SIZE:
         app->layoutUpdatePrompt();
@@ -2068,6 +2077,8 @@ LRESULT CALLBACK App::updatePromptWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp
     case WM_THEMECHANGED:
         app->updatePromptBackdrop_ = fluent::restyleDialogWindow(h, app->updatePromptBackdrop_);
         app->updatePromptSurface_.setBackdrop(app->updatePromptBackdrop_);
+        app->updatePromptCaption_.update(app->updatePromptBackdrop_);
+        app->layoutUpdatePrompt();
         app->updatePromptSurface_.invalidate();
         return 0;
     case WM_PAINT: {
