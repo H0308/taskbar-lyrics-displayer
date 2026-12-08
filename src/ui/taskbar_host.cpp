@@ -2398,7 +2398,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             // 同为置顶的全屏播放器激活时会排到置顶层最前；前台窗口变化时重新提到最前，
             // 只比较句柄，不在帧定时器里做窗口枚举。
+            // 本进程的菜单、弹窗处于前台时不抢占其上方，只记录前台句柄，待其关闭后再按变化恢复。
             const HWND foreground = GetForegroundWindow();
+            DWORD foregroundProcess = 0;
+            if (foreground)
+                GetWindowThreadProcessId(foreground, &foregroundProcess);
+            const bool ownPopupForeground =
+                foreground && foreground != hwnd && foregroundProcess == GetCurrentProcessId();
+            if (selfTopmost && ownPopupForeground) {
+                floating_.setLastForeground(foreground);
+                return;
+            }
             if (bypassCooldown || !selfTopmost ||
                 (foreground != floating_.lastForeground() && foreground != hwnd)) {
                 floating_.setLastForeground(foreground);
@@ -6025,6 +6035,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     void prepareForExternalPopup() {
         cancelImmersiveYield();
+        hoverTip_.hide();
         volumeHover_ = false;
         immersiveControlHover_ = -1;
         volumePopup_.onAnchorLeave();
