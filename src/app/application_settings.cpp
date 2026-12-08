@@ -1596,7 +1596,7 @@ void App::editAiServiceField(int field) {
     if (field == 0) {
         created = dialog->create(GetModuleHandleW(nullptr), parent, settings_.aiBaseUrl_,
                                  L"设置 AI 接口地址",
-                                 L"填写服务商提供的 OpenAI 兼容接口 Base URL（通常以 /v1 结尾）",
+                                 L"填写服务商提供的 OpenAI 兼容接口 Base URL",
                                  L"输入接口地址", 512);
     } else {
         created = dialog->create(GetModuleHandleW(nullptr), parent, std::wstring(),
