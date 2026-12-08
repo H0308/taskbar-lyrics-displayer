@@ -30,10 +30,11 @@ bool SettingsSections::isScopeRow(int id) const {
 // 只在受当前配置显示器影响的页面显示；单显示器时没有可切换的对象，整条隐藏。
 bool SettingsSections::monitorScopeVisible(int page) const {
     return state.multiMonitorConnected &&
-           (page == kTaskbarModePage || page == kSpectrumPage || page == kLyricsPage);
+           (page == kTaskbarModePage || page == kSpectrumPage || page == kLyricsPage ||
+            page == kAiPage);
 }
 
-// 「在此显示器显示」和同步只属于展示模式；频谱与歌词页仅切换要按哪台显示器的模式配置。
+// 「在此显示器显示」和同步只属于展示模式；频谱、歌词与 AI 页仅切换要按哪台显示器的模式配置。
 bool SettingsSections::scopeRowOnPage(int page, int id) const {
     if (!monitorScopeVisible(page) || !isScopeRow(id))
         return false;

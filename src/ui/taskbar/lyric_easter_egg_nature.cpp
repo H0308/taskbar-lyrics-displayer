@@ -65,11 +65,11 @@ Geometry bezierShape(ID2D1Factory* factory, D2D1_POINT_2F start,
 // 在窗口 DIP 中采样三次曲线，描边粗细不随缩放变化。
 void strokeCubic(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush, D2D1_POINT_2F a,
                  D2D1_POINT_2F b, D2D1_POINT_2F c, D2D1_POINT_2F d, float width,
-                 int samples = 10) {
+                 int samples = 10, ID2D1StrokeStyle* style = nullptr) {
     D2D1_POINT_2F from = a;
     for (int sample = 1; sample <= samples; ++sample) {
         const auto to = cubic(a, b, c, d, static_cast<float>(sample) / samples);
-        target->DrawLine(from, to, brush, width);
+        target->DrawLine(from, to, brush, width, style);
         from = to;
     }
 }
@@ -105,9 +105,11 @@ bool LyricEasterEggs::ensureNatureShapes(ID2D1DeviceContext* target) {
         {{0.35f, -0.95f}, {1.00f, -0.75f}, {1.00f, -0.25f}},
         {{1.00f, 0.25f}, {0.10f, 0.80f}, {0.0f, 0.90f}},
     });
-    auto hull = bezierShape(factory.Get(), {-1.0f, -0.12f}, {
-        {{-0.55f, 0.30f}, {0.55f, 0.30f}, {1.0f, -0.12f}},
-        {{0.55f, 0.02f}, {-0.55f, 0.02f}, {-1.0f, -0.12f}},
+    // 龙舟船身：船沿略向中间下凹，船头船尾上翘，吃水线为 y = 0。
+    auto hull = bezierShape(factory.Get(), {-1.0f, -0.16f}, {
+        {{-0.80f, 0.10f}, {-0.40f, 0.14f}, {0.0f, 0.14f}},
+        {{0.45f, 0.14f}, {0.80f, 0.10f}, {0.95f, -0.12f}},
+        {{0.60f, -0.08f}, {-0.60f, -0.08f}, {-1.0f, -0.16f}},
     });
     auto beam = polygon(factory.Get(), {{0.0f, 0.0f}, {1.0f, -0.5f}, {1.0f, 0.5f}});
     auto arc = buildGeometry(factory.Get(), [](ID2D1GeometrySink* sink) {
@@ -605,53 +607,244 @@ void LyricEasterEggs::drawDragonBoat(ID2D1DeviceContext* target, ID2D1SolidColor
     const float w = viewport.right - viewport.left;
     const float unit = std::min(h, 72.0f);
     const float alpha = fade(age) * opacity;
-    const float s = unit * (compact ? 0.38f : 0.55f);
+    Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+    target->GetFactory(factory.GetAddressOf());
+    if (!factory || alpha <= 0.0f)
+        return;
+    ID2D1StrokeStyle* const round = roundStroke(target);
+    const float s = unit * (compact ? 0.40f : 0.56f);
     const float t = age / static_cast<float>(kDurationMs);
-    const float x = viewport.left - s * 1.3f + t * (w + s * 2.6f);
-    const float y = viewport.bottom - unit * (compact ? 0.13f : 0.16f) +
-                    std::sin(age / 260.0f + variation(seed, 3) * kPi) * unit * 0.015f;
-    const float tilt = std::sin(age / 340.0f) * 2.0f;
-    target->SetTransform(D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Rotation(tilt) *
-                         D2D1::Matrix3x2F::Translation(x, y) * previous);
-    const float stroke = 1.0f / s;
-    const auto gold = D2D1::ColorF(0.90f, 0.66f, 0.26f, alpha * 0.95f);
-    // 桨手随统一节拍划桨，船身在船底留下水花。
-    const int rowers = compact ? 3 : 5;
-    const float stroke1 = std::sin(age / 170.0f);
-    for (int k = 0; k < rowers; ++k) {
-        const float px = -0.55f + 1.1f * (rowers == 1 ? 0.5f : static_cast<float>(k) / (rowers - 1));
-        brush->SetColor(D2D1::ColorF(0.55f, 0.40f, 0.25f, alpha * 0.90f));
-        target->DrawLine({px, -0.12f}, {px - 0.18f + stroke1 * 0.10f, 0.30f}, brush, stroke);
-        brush->SetColor(D2D1::ColorF(0.28f, 0.24f, 0.22f, alpha * 0.95f));
-        target->FillEllipse(D2D1::Ellipse({px, -0.20f}, 0.055f, 0.055f), brush);
-    }
-    brush->SetColor(D2D1::ColorF(0.72f, 0.24f, 0.18f, alpha * 0.95f));
-    target->FillGeometry(boatHull_.Get(), brush);
-    brush->SetColor(D2D1::ColorF(0.45f, 0.12f, 0.10f, alpha * 0.80f));
-    target->DrawGeometry(boatHull_.Get(), brush, 0.8f * stroke);
-    brush->SetColor(gold);
-    target->DrawLine({-0.80f, 0.05f}, {0.80f, 0.05f}, brush, stroke);
-    target->DrawLine({0.92f, -0.08f}, {1.05f, -0.38f}, brush, 2.2f * stroke);
-    target->FillEllipse(D2D1::Ellipse({1.10f, -0.42f}, 0.12f, 0.08f), brush);
-    target->DrawLine({1.05f, -0.48f}, {0.98f, -0.60f}, brush, stroke);
-    target->DrawLine({-0.95f, -0.08f}, {-1.08f, -0.34f}, brush, 1.6f * stroke);
-    target->DrawLine({-1.08f, -0.34f}, {-0.98f, -0.42f}, brush, 1.4f * stroke);
-    brush->SetColor(D2D1::ColorF(0.20f, 0.16f, 0.14f, alpha));
-    target->FillEllipse(D2D1::Ellipse({1.13f, -0.44f}, 0.025f, 0.025f), brush);
+    const float x = viewport.left - s * 1.5f + t * (w + s * 3.0f);
+    const float waterY = viewport.bottom - unit * (compact ? 0.13f : 0.16f) +
+                         std::sin(age / 260.0f + variation(seed, 3) * kPi) * unit * 0.012f;
+    const float tilt = std::sin(age / 340.0f) * 1.5f;
+    const auto boat = D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Rotation(tilt) *
+                      D2D1::Matrix3x2F::Translation(x, waterY);
+    // 局部坐标中船长约 2，px 把屏幕像素换算为局部单位，保持细节线条粗细稳定。
+    const float px = 1.0f / s;
+    auto ink = [&](float r, float g, float b, float a = 1.0f) {
+        brush->SetColor(D2D1::ColorF(r, g, b, alpha * a));
+    };
+    auto goldInk = [&](float a = 0.95f) { ink(0.95f, 0.74f, 0.30f, a); };
+    auto darkRedInk = [&](float a = 0.85f) { ink(0.45f, 0.10f, 0.08f, a); };
+    // 全船统一划桨节拍：pull 为 -1 时入水、1 时出水。
+    const float beat = age / 160.0f;
+    const float pull = std::sin(beat);
+    target->SetTransform(boat * previous);
+
+    // 船身之后的内容会被船身遮住下半部分：舵桨、旗帜、桨、桨手和鼓。
     if (!compact) {
-        brush->SetColor(D2D1::ColorF(0.80f, 0.20f, 0.16f, alpha * 0.95f));
-        target->FillEllipse(D2D1::Ellipse({0.72f, -0.18f}, 0.06f, 0.05f), brush);
+        ink(0.52f, 0.34f, 0.18f, 0.95f);
+        target->DrawLine({-0.80f, -0.36f}, {-1.12f, 0.10f}, brush, 2.0f * px, round);
+    }
+    {
+        const float poleX = -0.86f;
+        ink(0.38f, 0.26f, 0.16f, 0.95f);
+        target->DrawLine({poleX, -0.12f}, {poleX, -0.70f}, brush, 1.2f * px, round);
+        const float flutter = std::sin(age / 150.0f) * 0.035f;
+        const float flutter2 = std::sin(age / 150.0f + 1.4f) * 0.03f;
+        Microsoft::WRL::ComPtr<ID2D1PathGeometry> flag;
+        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(factory->CreatePathGeometry(flag.GetAddressOf())) &&
+            SUCCEEDED(flag->Open(sink.GetAddressOf()))) {
+            sink->BeginFigure({poleX, -0.70f}, D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddBezier(D2D1::BezierSegment({poleX - 0.10f, -0.70f + flutter},
+                                                {poleX - 0.20f, -0.64f - flutter2},
+                                                {poleX - 0.30f, -0.61f + flutter}));
+            sink->AddBezier(D2D1::BezierSegment({poleX - 0.20f, -0.56f + flutter2},
+                                                {poleX - 0.10f, -0.53f - flutter},
+                                                {poleX, -0.52f}));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            if (SUCCEEDED(sink->Close())) {
+                ink(0.98f, 0.82f, 0.28f, 0.95f);
+                target->FillGeometry(flag.Get(), brush);
+                ink(0.82f, 0.22f, 0.16f, 0.90f);
+                target->DrawGeometry(flag.Get(), brush, 0.9f * px, round);
+            }
+        }
+    }
+    constexpr float fullRowers[] = {-0.50f, -0.22f, 0.06f, 0.34f};
+    constexpr float compactRowers[] = {-0.42f, -0.05f, 0.32f};
+    const float* rowerX = compact ? compactRowers : fullRowers;
+    const size_t rowerCount = compact ? std::size(compactRowers) : std::size(fullRowers);
+    auto drawFigure = [&](float cx, float lean, D2D1_COLOR_F shirt) {
+        const D2D1_POINT_2F hip{cx, -0.08f};
+        target->SetTransform(D2D1::Matrix3x2F::Rotation(lean, hip) * boat * previous);
+        const auto body = D2D1::RoundedRect(D2D1::RectF(cx - 0.05f, -0.27f, cx + 0.05f, -0.04f),
+                                            0.035f, 0.035f);
+        brush->SetColor(D2D1::ColorF(shirt.r, shirt.g, shirt.b, alpha * 0.97f));
+        target->FillRoundedRectangle(body, brush);
+        ink(shirt.r * 0.55f, shirt.g * 0.55f, shirt.b * 0.55f, 0.80f);
+        target->DrawRoundedRectangle(body, brush, 0.7f * px);
+        const D2D1_POINT_2F head{cx + 0.01f, -0.335f};
+        ink(0.96f, 0.80f, 0.64f, 0.97f);
+        target->FillEllipse(D2D1::Ellipse(head, 0.055f, 0.055f), brush);
+        ink(0.32f, 0.22f, 0.16f, 0.85f);
+        target->DrawEllipse(D2D1::Ellipse(head, 0.055f, 0.055f), brush, 0.7f * px);
+        ink(0.86f, 0.18f, 0.14f, 0.95f);
+        target->DrawLine({head.x - 0.052f, head.y - 0.018f}, {head.x + 0.052f, head.y - 0.018f},
+                         brush, 1.3f * px, round);
+    };
+    const auto shirt = D2D1::ColorF(0.98f, 0.80f, 0.26f);
+    for (size_t k = 0; k < rowerCount; ++k) {
+        const float rx = rowerX[k];
+        const float lean = -pull * 9.0f;
+        // 桨只露出船沿以上的部分，入水的一段被船身遮住，避免看起来像腿。
+        target->SetTransform(D2D1::Matrix3x2F::Rotation(lean, {rx, -0.08f}) * boat * previous);
+        const D2D1_POINT_2F grip{rx + 0.07f + pull * 0.03f, -0.30f};
+        const D2D1_POINT_2F blade{rx - 0.06f + pull * 0.12f, 0.08f};
+        ink(0.66f, 0.47f, 0.26f, 0.95f);
+        target->DrawLine(grip, blade, brush, 1.4f * px, round);
+        drawFigure(rx, lean, shirt);
+    }
+    if (!compact) {
+        // 船头鼓手面向桨手击鼓，鼓槌与划桨同一节拍。
+        const D2D1_POINT_2F drum{0.56f, -0.15f};
+        target->SetTransform(boat * previous);
+        ink(0.82f, 0.18f, 0.14f, 0.97f);
+        target->FillEllipse(D2D1::Ellipse(drum, 0.065f, 0.055f), brush);
+        goldInk();
+        target->DrawEllipse(D2D1::Ellipse(drum, 0.065f, 0.055f), brush, 1.0f * px);
+        drawFigure(0.70f, 4.0f, D2D1::ColorF(0.96f, 0.96f, 0.92f));
+        target->SetTransform(boat * previous);
+        const float hit = std::max(0.0f, std::sin(beat * 2.0f));
+        ink(0.52f, 0.34f, 0.18f, 0.95f);
+        target->DrawLine({0.66f, -0.20f}, {0.58f, -0.24f + hit * 0.05f}, brush, 1.1f * px, round);
+        drawFigure(-0.76f, -3.0f, D2D1::ColorF(0.86f, 0.24f, 0.18f));
+    }
+
+    target->SetTransform(boat * previous);
+    ink(0.80f, 0.20f, 0.16f, 0.97f);
+    target->FillGeometry(boatHull_.Get(), brush);
+    darkRedInk();
+    target->DrawGeometry(boatHull_.Get(), brush, 0.9f * px, round);
+    // 船侧金色鳞片纹与船沿金边。
+    goldInk(0.85f);
+    for (float sx = -0.74f; sx <= 0.70f; sx += 0.12f) {
+        target->SetTransform(D2D1::Matrix3x2F::Scale(0.055f, -0.045f) *
+                             D2D1::Matrix3x2F::Translation(sx, 0.0f) * boat * previous);
+        target->DrawGeometry(arc_.Get(), brush, 0.8f * px / 0.05f);
+    }
+    target->SetTransform(boat * previous);
+    goldInk();
+    strokeCubic(target, brush, {0.95f, -0.12f}, {0.60f, -0.08f}, {-0.60f, -0.08f},
+                {-1.0f, -0.16f}, 1.5f * px, 16, round);
+    strokeCubic(target, brush, {-0.88f, 0.06f}, {-0.40f, 0.12f}, {0.40f, 0.12f},
+                {0.84f, 0.05f}, 0.9f * px, 14, round);
+
+    // 船尾龙尾：由粗到细向上卷起，末端是金色尾鳍。
+    {
+        const D2D1_POINT_2F a{-0.98f, -0.15f}, b{-1.10f, -0.24f}, c{-1.18f, -0.40f},
+            d{-1.07f, -0.52f};
+        constexpr int segments = 12;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int k = 0; k < segments; ++k) {
+                const float u0 = static_cast<float>(k) / segments;
+                const float u1 = static_cast<float>(k + 1) / segments;
+                const float width = 0.085f * (1.0f - u0 * 0.75f);
+                if (pass == 0)
+                    darkRedInk(0.80f);
+                else
+                    ink(0.80f, 0.20f, 0.16f, 0.97f);
+                target->DrawLine(cubic(a, b, c, d, u0), cubic(a, b, c, d, u1), brush,
+                                 pass == 0 ? width + 1.4f * px : width, round);
+            }
+        }
+        goldInk();
+        target->DrawLine(d, {-0.99f, -0.61f}, brush, 1.3f * px, round);
+        target->DrawLine(d, {-1.15f, -0.59f}, brush, 1.3f * px, round);
+        target->DrawLine(d, {-1.06f, -0.64f}, brush, 1.3f * px, round);
+    }
+
+    // 船头龙颈与龙头：龙角、眼睛、张口、鬃毛和随风摆动的龙须。
+    {
+        const D2D1_POINT_2F a{0.86f, -0.10f}, b{0.99f, -0.18f}, c{0.98f, -0.40f},
+            d{1.06f, -0.50f};
+        goldInk(0.90f);
+        for (const float u : {0.30f, 0.52f, 0.74f}) {
+            const auto p = cubic(a, b, c, d, u);
+            target->DrawLine(p, {p.x - 0.09f, p.y - 0.02f}, brush, 1.2f * px, round);
+        }
+        darkRedInk(0.80f);
+        strokeCubic(target, brush, a, b, c, d, 0.10f + 1.4f * px, 12, round);
+        ink(0.80f, 0.20f, 0.16f, 0.97f);
+        strokeCubic(target, brush, a, b, c, d, 0.10f, 12, round);
+        goldInk();
+        target->DrawLine({1.04f, -0.58f}, {0.95f, -0.72f}, brush, 1.6f * px, round);
+        target->DrawLine({0.99f, -0.65f}, {1.03f, -0.72f}, brush, 1.2f * px, round);
+        const D2D1_POINT_2F headCenter{1.13f, -0.53f};
+        target->SetTransform(D2D1::Matrix3x2F::Rotation(-12.0f, headCenter) * boat * previous);
+        const auto head = D2D1::Ellipse(headCenter, 0.105f, 0.065f);
+        ink(0.82f, 0.21f, 0.16f, 0.97f);
+        target->FillEllipse(head, brush);
+        darkRedInk();
+        target->DrawEllipse(head, brush, 0.9f * px);
+        goldInk();
+        target->DrawLine({1.10f, -0.49f}, {1.25f, -0.46f}, brush, 1.5f * px, round);
+        target->FillEllipse(D2D1::Ellipse({1.235f, -0.535f}, 0.022f, 0.02f), brush);
+        ink(1.0f, 1.0f, 1.0f, 0.97f);
+        target->FillEllipse(D2D1::Ellipse({1.12f, -0.555f}, 0.024f, 0.024f), brush);
+        ink(0.10f, 0.08f, 0.08f, 1.0f);
+        target->FillEllipse(D2D1::Ellipse({1.127f, -0.555f}, 0.012f, 0.012f), brush);
+        target->SetTransform(boat * previous);
+        const float sway = std::sin(age / 210.0f) * 0.03f;
+        goldInk(0.85f);
+        strokeCubic(target, brush, {1.20f, -0.50f}, {1.27f, -0.49f + sway},
+                    {1.29f, -0.42f - sway}, {1.34f, -0.40f + sway}, 0.8f * px, 8, round);
+    }
+
+    // 水面：船头翻起的浪花、划桨溅起的水花和船尾拖出的尾迹。
+    target->SetTransform(previous);
+    const D2D1_POINT_2F bow{x + s * 0.96f, waterY};
+    for (int k = 0; k < 4; ++k) {
+        const float spray = std::sin(age / 120.0f + k * 1.6f) * 0.5f + 0.5f;
+        const D2D1_POINT_2F dot{bow.x + s * (0.02f + k * 0.05f),
+                                bow.y - s * (0.02f + 0.06f * spray) + k * s * 0.015f};
+        ink(0.93f, 0.98f, 1.0f, 0.85f * spray);
+        target->FillEllipse(D2D1::Ellipse(dot, 1.3f, 1.1f), brush);
+    }
+    const float splash = std::max(0.0f, -pull);
+    if (splash > 0.05f) {
+        for (size_t k = 0; k < rowerCount; ++k) {
+            const float sx = x + s * (rowerX[k] - 0.10f);
+            ink(0.93f, 0.98f, 1.0f, 0.80f * splash);
+            target->FillEllipse(D2D1::Ellipse({sx, waterY + s * 0.15f - splash * s * 0.06f},
+                                              1.4f * splash + 0.4f, 1.0f), brush);
+        }
+    }
+    for (int line = 0; line < 2; ++line) {
+        const float startX = x - s * 0.95f;
+        const float length = s * (0.9f + line * 0.5f);
+        const float y0 = waterY + s * (0.10f + line * 0.07f);
+        D2D1_POINT_2F from{startX, y0};
+        for (int k = 1; k <= 10; ++k) {
+            const float u = static_cast<float>(k) / 10.0f;
+            const D2D1_POINT_2F to{startX - length * u,
+                                   y0 + std::sin(u * kPi * 3.0f + age / 140.0f) * s * 0.02f +
+                                       u * s * 0.03f * (line == 0 ? -1.0f : 1.0f)};
+            ink(0.90f, 0.97f, 1.0f, 0.70f * (1.0f - u));
+            target->DrawLine(from, to, brush, 1.1f, round);
+            from = to;
+        }
+    }
+    if (!compact) {
+        // 单独触发时没有海面，在船下补两道水波作为水面参照。
+        for (int line = 0; line < 2; ++line) {
+            const float y0 = waterY + s * (0.16f + line * 0.09f);
+            const float half = s * (1.35f - line * 0.2f);
+            D2D1_POINT_2F from{x - half, y0};
+            for (int k = 1; k <= 16; ++k) {
+                const float u = static_cast<float>(k) / 16.0f;
+                const D2D1_POINT_2F to{x - half + half * 2.0f * u,
+                                       y0 + std::sin(u * kPi * 5.0f + age / 160.0f + line) * s * 0.025f};
+                const float edge = std::sin(kPi * u);
+                ink(0.32f, 0.58f, 0.76f, 0.70f * edge);
+                target->DrawLine(from, to, brush, 1.2f, round);
+                from = to;
+            }
+        }
     }
     target->SetTransform(previous);
-    brush->SetColor(D2D1::ColorF(0.40f, 0.62f, 0.78f, alpha * 0.60f));
-    D2D1_POINT_2F from{x - s * 0.9f, y + s * 0.26f};
-    for (int k = 1; k <= 12; ++k) {
-        const float u = static_cast<float>(k) / 12.0f;
-        const D2D1_POINT_2F to{x - s * 0.9f + s * 1.8f * u,
-                               y + s * 0.26f + std::sin(u * kPi * 4.0f + age / 120.0f) * s * 0.03f};
-        target->DrawLine(from, to, brush, 0.9f);
-        from = to;
-    }
 }
 
 void LyricEasterEggs::drawWillow(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush,

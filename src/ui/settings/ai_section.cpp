@@ -15,6 +15,22 @@ float playerListHeight(size_t count) {
     return kIdleAppsBaseH + static_cast<float>(std::max<size_t>(1, count)) * kIdleAppItemH;
 }
 
+constexpr const wchar_t* kAiEasterEggsHint =
+    L"由 AI 结合歌词语境，在唱到相应景象时显示背景彩蛋。需要逐字歌词或开启「逐行歌词模拟逐字效果」，竖向任务栏、小任务栏、悬浮胶囊和极简模式下不显示；会发送歌名、歌手和歌词原文。";
+
+// 当前配置的显示器为悬浮胶囊时，胶囊高度放不下背景彩蛋，开关置灰并保留偏好。
+bool editingFloatingCapsule(const SettingsState& state) {
+    return state.taskbarViewMode == 3 && state.floatingStyle == 1;
+}
+
+std::wstring aiEasterEggsCapsuleHint(const SettingsState& state) {
+    if (!state.multiMonitorConnected)
+        return L"悬浮胶囊模式下暂时停用，切换到透明歌词条或其他展示模式后自动恢复；已保留开关偏好。";
+    return L"当前配置的显示器（" + state.taskbarMonitorLabel +
+           L"）为悬浮胶囊模式，暂时停用；已保留开关偏好。如需调整其他显示器，"
+           L"可在页面标题右侧切换当前配置显示器。";
+}
+
 } // namespace
 
 std::vector<Row> createAiRows(const SettingsState& state) {
@@ -47,10 +63,8 @@ std::vector<Row> createAiRows(const SettingsState& state) {
         40.0f, kRowTallH);
     syllableTiming.requiresId = kIdSimulateWordByWord;
     builder.addHeader(L"歌词彩蛋");
-    builder.addRow(
-        kIdAiEasterEggsEnabled, ControlKind::Toggle, L"AI 歌词彩蛋",
-        L"由 AI 结合整首歌词的语境，在唱到云、花、雨、雪、月亮、彩虹、落叶、流星、烟花、灯笼或城市地标等景象时显示背景彩蛋，法定节假日期间部分彩蛋换上节日外观；判定完成前不显示。需要逐字歌词或开启「逐行歌词模拟逐字效果」，竖向任务栏、小任务栏、悬浮胶囊和极简模式下不显示；会发送歌名、歌手和歌词原文。",
-        40.0f, kRowTallH);
+    builder.addRow(kIdAiEasterEggsEnabled, ControlKind::Toggle, L"AI 歌词彩蛋",
+                   kAiEasterEggsHint, 40.0f, kRowTallH);
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
@@ -120,8 +134,10 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->enabled = on && (s.aiSyllableTimingEnabled || aiServiceConfigured(s));
     }
     if (auto* row = findRow(kIdAiEasterEggsEnabled)) {
+        const bool capsule = editingFloatingCapsule(s);
         row->checked = s.aiEasterEggsEnabled;
-        row->enabled = on && (s.aiEasterEggsEnabled || aiServiceConfigured(s));
+        row->enabled = on && !capsule && (s.aiEasterEggsEnabled || aiServiceConfigured(s));
+        setHint(*row, capsule ? aiEasterEggsCapsuleHint(s) : std::wstring(kAiEasterEggsHint));
     }
     if (auto* row = findRow(kIdAiTrackMatchFirstPlayers)) {
         row->minHeight = playerListHeight(s.aiTrackMatchFirstPlayers.size());

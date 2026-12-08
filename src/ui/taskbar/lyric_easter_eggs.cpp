@@ -43,7 +43,6 @@ void LyricEasterEggs::clear() {
     petal_.Reset();
     tulip_.Reset();
     sparkle_.Reset();
-    wave_.Reset();
     butterflyWing_.Reset();
     flagStar_.Reset();
     bauhiniaPetal_.Reset();
@@ -56,6 +55,7 @@ void LyricEasterEggs::clear() {
     boatHull_.Reset();
     beam_.Reset();
     arc_.Reset();
+    roundStroke_.Reset();
     edgeFadeLayer_.Reset();
     edgeFadeBrush_.Reset();
     edgeFadeStop_ = -1.0f;
@@ -100,7 +100,7 @@ bool LyricEasterEggs::ensureEdgeFade(ID2D1DeviceContext* target, D2D1_RECT_F vie
 }
 
 bool LyricEasterEggs::ensureShapes(ID2D1DeviceContext* target) {
-    if (cloud_ && stem_ && leaf_ && petal_ && tulip_ && sparkle_ && wave_ && butterflyWing_ &&
+    if (cloud_ && stem_ && leaf_ && petal_ && tulip_ && sparkle_ && butterflyWing_ &&
         flagStar_ && bauhiniaPetal_ && bauhiniaVein_ && lotusPetal_ && macauBridge_)
         return true;
     Microsoft::WRL::ComPtr<ID2D1Factory> factory;
@@ -140,19 +140,6 @@ bool LyricEasterEggs::ensureShapes(ID2D1DeviceContext* target) {
         {{0.18f, 0.12f}, {0.12f, 0.18f}, {0, 1}},
         {{-0.12f, 0.18f}, {-0.18f, 0.12f}, {-0.68f, 0}},
         {{-0.18f, -0.12f}, {-0.12f, -0.18f}, {0, -1}},
-    });
-    auto wave = makeShape(factory.Get(), {0, 0}, {
-        {{0.04f, -0.70f}, {0.08f, -0.70f}, {0.125f, 0}},
-        {{0.17f, 0.70f}, {0.21f, 0.70f}, {0.25f, 0}},
-        {{0.29f, -0.70f}, {0.33f, -0.70f}, {0.375f, 0}},
-        {{0.42f, 0.70f}, {0.46f, 0.70f}, {0.50f, 0}},
-        {{0.54f, -0.70f}, {0.58f, -0.70f}, {0.625f, 0}},
-        {{0.67f, 0.70f}, {0.71f, 0.70f}, {0.75f, 0}},
-        {{0.79f, -0.70f}, {0.83f, -0.70f}, {0.875f, 0}},
-        {{0.92f, 0.70f}, {0.96f, 0.70f}, {1, 0}},
-        {{1, 0.33f}, {1, 0.66f}, {1, 1}},
-        {{0.66f, 1}, {0.33f, 1}, {0, 1}},
-        {{0, 0.66f}, {0, 0.33f}, {0, 0}},
     });
     auto wing = makeShape(factory.Get(), {0, 0}, {
         {{0.18f, -0.72f}, {0.94f, -1.00f}, {1.13f, -0.58f}},
@@ -194,7 +181,7 @@ bool LyricEasterEggs::ensureShapes(ID2D1DeviceContext* target) {
         {{0.80f, 0.73f}, {0.82f, 0.68f}, {0.89f, 0.68f}},
         {{0.93f, 0.68f}, {0.96f, 0.72f}, {1.07f, 0.72f}},
     }, false);
-    if (!cloud || !stem || !leaf || !petal || !tulip || !sparkle || !wave || !wing ||
+    if (!cloud || !stem || !leaf || !petal || !tulip || !sparkle || !wing ||
         !bauhiniaPetal || !bauhiniaVein || !lotusPetal || !macauBridge)
         return false;
     cloud_ = std::move(cloud);
@@ -203,7 +190,6 @@ bool LyricEasterEggs::ensureShapes(ID2D1DeviceContext* target) {
     petal_ = std::move(petal);
     tulip_ = std::move(tulip);
     sparkle_ = std::move(sparkle);
-    wave_ = std::move(wave);
     butterflyWing_ = std::move(wing);
     flagStar_ = std::move(flagStar);
     bauhiniaPetal_ = std::move(bauhiniaPetal);

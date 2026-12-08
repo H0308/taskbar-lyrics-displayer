@@ -83,7 +83,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return requireOn(kIdAiSecondaryEnabled);
         case kIdAiTrackMatchEnabled:
         case kIdAiSyllableTimingEnabled:
+            return say(kAiNotConfigured);
         case kIdAiEasterEggsEnabled:
+            if (state.taskbarViewMode == 3 && state.floatingStyle == 1)
+                return say(L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
             return say(kAiNotConfigured);
         case kIdAiTrackMatchFirstPlayers:
             return requireOn(kIdAiTrackMatchEnabled);

@@ -41,6 +41,8 @@ private:
     const std::vector<Cue>& cues(const LyricLine& line, int lineIndex);
     bool ensureShapes(ID2D1DeviceContext* target);
     bool ensureNatureShapes(ID2D1DeviceContext* target);
+    // 圆头描边样式；创建失败时返回空，调用方退回默认方头描边。
+    ID2D1StrokeStyle* roundStroke(ID2D1DeviceContext* target);
     bool ensureEdgeFade(ID2D1DeviceContext* target, D2D1_RECT_F viewport);
     bool ensureFlagBitmaps(ID2D1DeviceContext* target);
     void drawClouds(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush,
@@ -107,10 +109,12 @@ private:
         return positions;
     }();
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> cloud_, stem_, leaf_, petal_, tulip_;
-    Microsoft::WRL::ComPtr<ID2D1PathGeometry> sparkle_, wave_, butterflyWing_;
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> sparkle_, butterflyWing_;
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> flagStar_, bauhiniaPetal_, bauhiniaVein_;
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> lotusPetal_, macauBridge_;
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> crescent_, maple_, heart_, boatHull_, beam_, arc_;
+    // 风线分段描边使用圆头，粗细渐变的相邻线段之间不留缝隙。
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> roundStroke_;
     Microsoft::WRL::ComPtr<ID2D1Layer> edgeFadeLayer_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> edgeFadeBrush_;
     float edgeFadeStop_ = -1.0f;
