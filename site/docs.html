@@ -462,6 +462,26 @@
             <div><dt>模型</dt><dd>填写接口地址和 API Key 后，点击「选择…」从接口返回的模型列表中选择。</dd></div>
             <div><dt>测试连接</dt><dd>发送一条简短请求，确认接口地址、API Key 和模型可用。</dd></div>
           </dl>
+          <h4 id="settings-ai-deepseek">配置示例：DeepSeek</h4>
+          <p>任何支持 OpenAI 兼容 Chat Completions 接口的服务都可以使用，下面以 DeepSeek 为例。软件本身不提供 AI 服务，调用费用按 DeepSeek 的计费规则从你的账户余额扣除。</p>
+          <ol class="doc-steps">
+            <li><strong>注册账号。</strong>打开 <a href="https://platform.deepseek.com" target="_blank" rel="noopener">DeepSeek 开放平台</a>，注册并登录。</li>
+            <li><strong>申请 API Key。</strong>进入 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">API keys</a> 页面，点击「创建 API key」并复制生成的 Key。Key 只在创建时可见，请妥善保存，不要分享给他人。在软件「设置 → AI 辅助服务」中点击「API Key」旁的「编辑…」，粘贴后保存。
+              <figure class="doc-figure">
+                <button type="button" class="doc-figure-zoom" aria-label="放大查看图片"><img src="assets/img/deepseek-api-apply.png" alt="DeepSeek 开放平台 API keys 页面，右上角的「创建 API key」按钮" width="2560" height="1272" loading="lazy"></button>
+                <figcaption>在 API keys 页面点击「创建 API key」。点击图片可放大查看。</figcaption>
+              </figure>
+            </li>
+            <li><strong>填写接口地址。</strong>打开 <a href="https://api-docs.deepseek.com/zh-cn/" target="_blank" rel="noopener">DeepSeek API 文档</a>，在「首次调用 API」的参数表中复制 <code>base_url (OpenAI)</code> 的值 <code>https://api.deepseek.com</code>，填入软件的「接口地址」。不要使用下一行 Anthropic 格式的地址。
+              <figure class="doc-figure">
+                <button type="button" class="doc-figure-zoom" aria-label="放大查看图片"><img src="assets/img/deepseek-docs.png" alt="DeepSeek API 文档的「首次调用 API」参数表，base_url (OpenAI) 的值为 https://api.deepseek.com" width="2560" height="1272" loading="lazy"></button>
+                <figcaption>复制 base_url (OpenAI) 一行的值。点击图片可放大查看。</figcaption>
+              </figure>
+            </li>
+            <li><strong>选择模型并测试。</strong>点击「模型」旁的「选择…」，从接口返回的列表中选择模型，例如文档中列出的 <code>deepseek-flash</code>；再点击「测试连接」，提示成功后即可开启下方的各项 AI 功能。</li>
+          </ol>
+          <div class="doc-callout doc-callout-warning"><strong>API Key 不可用时先检查余额</strong><p>DeepSeek 按用量从账户余额扣费，余额不足时 API Key 无法使用，测试连接和各项 AI 功能都会请求失败。遇到这种情况，先检查账户里是否还有余额，没有余额时到开放平台的<a href="https://platform.deepseek.com/top_up" target="_blank" rel="noopener">「充值」页面</a>充值，再回到软件点击「测试连接」。</p></div>
+          <div class="doc-callout"><strong>费用参考</strong><p>软件的单个 AI 功能处理一首歌通常只需一次请求，每次请求一般消耗几分钱左右；歌词越长、选用的模型越贵，消耗越多。同一份歌词的结果会缓存在本地，再次播放不会重复请求。实际费用以 DeepSeek 的计费为准。</p></div>
           <h4>翻译与罗马音</h4>
           <dl class="doc-settings">
             <div><dt>AI 生成翻译/罗马音</dt><dd>开启后，外文歌词可选用 AI 生成的简体中文翻译，日语、韩语歌词还可选用 AI 罗马音；以中文为主的歌词不提供 AI 翻译。AI 生成的辅助歌词在行首显示星形标识。</dd></div>
@@ -619,6 +639,11 @@
   </button>
 
   <script src="assets/js/main.js"></script>
+  <dialog class="doc-image-dialog" id="docImageDialog" aria-label="图片预览">
+    <form method="dialog"><button type="submit" aria-label="关闭图片预览">关闭</button></form>
+    <img id="docImageDialogImg" alt="">
+  </dialog>
+
   <script src="assets/js/pet.js"></script>
   <script src="assets/js/docs.js"></script>
 </body>
