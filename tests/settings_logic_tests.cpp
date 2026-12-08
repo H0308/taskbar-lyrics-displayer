@@ -1,5 +1,6 @@
 #include "test_support.h"
 
+#include "idle/holiday_festival.h"
 #include "model/taskbar_appearance.h"
 #include "settings/app_settings.h"
 #include "settings/display_rules.h"
@@ -451,4 +452,70 @@ TEST_CASE("app_settings.update_check_state_persistence_and_sanitization") {
     EXPECT_FALSE(sanitized.useSystemUpdateNotification_);
     EXPECT_EQ(sanitized.updateLastCheckUnixSec_, 0);
     EXPECT_TRUE(sanitized.updateGithubEtag_.empty());
+}
+
+TEST_CASE("taskbar_appearance.ai_easter_eggs_gating_and_retired_bit") {
+    AppSettings original;
+    EXPECT_FALSE(original.aiEasterEggsEnabled_);
+    original.aiEasterEggsEnabled_ = true;
+    original.lyricEffects_ = lyricEffectBit(LyricEffect::FollowLight);
+
+    nlohmann::json serialized = original.toJson();
+    serialized["lyricEffects"] =
+        lyricEffectBit(LyricEffect::FollowLight) | lyricEffectBit(LyricEffect::RetiredEasterEggs);
+    AppSettings loaded;
+    bool migrateLog = false;
+    loaded.readJson(serialized, false, migrateLog);
+    EXPECT_TRUE(loaded.aiEasterEggsEnabled_);
+    EXPECT_EQ(loaded.lyricEffects_, lyricEffectBit(LyricEffect::FollowLight));
+
+    MonitorTaskbarSettings monitor;
+    monitor.viewMode = TaskbarViewMode::Embedded;
+    AppearanceContext context;
+    context.monitorSettings = &monitor;
+    context.festival = LyricEggFestival::MidAutumn;
+
+    loaded.aiServiceEnabled_ = true;
+    const auto enabled = resolveTaskbarAppearance(loaded, context);
+    EXPECT_TRUE(enabled.lyricEasterEggs);
+    EXPECT_EQ(enabled.lyricEggFestival, LyricEggFestival::MidAutumn);
+
+    // 关闭 AI 总开关后有效外观立即停用彩蛋与节日外观，但保留子开关偏好
+    loaded.aiServiceEnabled_ = false;
+    const auto serviceOff = resolveTaskbarAppearance(loaded, context);
+    EXPECT_FALSE(serviceOff.lyricEasterEggs);
+    EXPECT_EQ(serviceOff.lyricEggFestival, LyricEggFestival::None);
+    EXPECT_TRUE(loaded.aiEasterEggsEnabled_);
+
+    // 恢复总开关后，悬浮胶囊仍临时停用彩蛋；切回透明歌词条后自动恢复
+    loaded.aiServiceEnabled_ = true;
+    monitor.viewMode = TaskbarViewMode::Floating;
+    monitor.floating.style = FloatingStyle::Capsule;
+    const auto capsule = resolveTaskbarAppearance(loaded, context);
+    EXPECT_FALSE(capsule.lyricEasterEggs);
+    EXPECT_EQ(capsule.lyricEggFestival, LyricEggFestival::None);
+
+    monitor.floating.style = FloatingStyle::LyricBar;
+    const auto lyricBar = resolveTaskbarAppearance(loaded, context);
+    EXPECT_TRUE(lyricBar.lyricEasterEggs);
+    EXPECT_EQ(lyricBar.lyricEggFestival, LyricEggFestival::MidAutumn);
+}
+
+TEST_CASE("holiday_festival.continuous_holiday_resolution") {
+    const int holiday = static_cast<int>(IdleDayType::Holiday);
+    const int workday = static_cast<int>(IdleDayType::Workday);
+    const std::vector<HolidayDayInfo> days = {
+        {"2026-02-15", workday, L""},
+        {"2026-02-16", holiday, L"除夕"},
+        {"2026-02-17", holiday, L""},
+        {"2026-02-18", holiday, L"春节假期"},
+        {"2026-02-19", workday, L""},
+        {"2026-09-25", holiday, L""},
+        {"2026-09-26", holiday, L"中秋节"},
+    };
+    EXPECT_EQ(holiday_festival::festivalOn(days, "2026-02-15"), LyricEggFestival::None);
+    EXPECT_EQ(holiday_festival::festivalOn(days, "2026-02-16"), LyricEggFestival::SpringFestival);
+    EXPECT_EQ(holiday_festival::festivalOn(days, "2026-02-17"), LyricEggFestival::SpringFestival);
+    EXPECT_EQ(holiday_festival::festivalOn(days, "2026-09-25"), LyricEggFestival::MidAutumn);
+    EXPECT_EQ(holiday_festival::festivalOn(days, "2026-10-01"), LyricEggFestival::None);
 }

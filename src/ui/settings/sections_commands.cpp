@@ -397,6 +397,8 @@ void SettingsSections::handleCommand(int id, int option) {
         state.taskbarViewMode = std::clamp(row->selected, 0, 3);
         updateImmersiveRowsEnabled();
         updateIdleRowsEnabled();
+        settings_ui::updateLyricRows(rows[kLyricsPage], state);
+        settings_ui::updateAiRows(rows[kAiPage], state);
         if (actions.onTaskbarViewMode)
             actions.onTaskbarViewMode(state.taskbarViewMode);
         break;
@@ -435,6 +437,8 @@ void SettingsSections::handleCommand(int id, int option) {
     case kIdFloatingStyle:
         state.floatingStyle = std::clamp(row->selected, 0, 1);
         updateImmersiveRowsEnabled();
+        settings_ui::updateLyricRows(rows[kLyricsPage], state);
+        settings_ui::updateAiRows(rows[kAiPage], state);
         if (actions.onFloatingStyle)
             actions.onFloatingStyle(state.floatingStyle);
         break;

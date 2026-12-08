@@ -640,6 +640,7 @@ void App::syncTaskbarOrientation() {
     const bool compact = taskbarHost->isCompactTaskbar();
     if (compact != taskbarCompact_) {
         taskbarCompact_ = compact;
+        syncAiEasterEggs();
         refreshSettingsDialog(true);
     }
     const bool vertical = taskbarHost->isVerticalTaskbar();

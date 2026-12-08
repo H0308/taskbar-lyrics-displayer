@@ -86,7 +86,9 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(kAiNotConfigured);
         case kIdAiEasterEggsEnabled:
             if (state.taskbarViewMode == 3 && state.floatingStyle == 1)
-                return say(L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
+                return say(state.multiMonitorConnected
+                               ? L"当前配置的显示器为悬浮胶囊模式，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                               : L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
             return say(kAiNotConfigured);
         case kIdAiTrackMatchFirstPlayers:
             return requireOn(kIdAiTrackMatchEnabled);
@@ -143,8 +145,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     const bool anyMetric = state.dockResourceCpuUsage || state.dockResourceMemoryUsage ||
                            state.dockResourceDownload || state.dockResourceUpload ||
                            state.dockResourceGpuUsage || state.dockResourceCpuFrequency;
-    if (rowOnPage(kTaskbarModePage, id) && !monitorActive && id != kIdTaskbarMonitor &&
-        id != kIdMonitorEnabled && id != kIdApplyMonitorToAll)
+    if (rowOnPage(kTaskbarModePage, id) && !monitorActive)
         return requireOn(kIdMonitorEnabled);
 
     switch (id) {

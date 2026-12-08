@@ -34,7 +34,8 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     result.lyricEffects =
         floatingCapsule ? settings.lyricEffects_ & ~lyricEffectBit(LyricEffect::Stardust)
                         : settings.lyricEffects_;
-    result.lyricEasterEggs = !floatingCapsule && settings.aiEasterEggsEnabled_;
+    result.lyricEasterEggs =
+        !floatingCapsule && settings.aiServiceEnabled_ && settings.aiEasterEggsEnabled_;
     result.lyricEggFestival = result.lyricEasterEggs ? context.festival : LyricEggFestival::None;
     result.lyricPlayedGradient = settings.lyricPlayedGradient_;
     result.simulateWordByWordLyrics = minimal ? false : settings.simulateWordByWordLyrics_;

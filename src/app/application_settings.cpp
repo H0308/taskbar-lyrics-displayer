@@ -263,6 +263,8 @@ void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
     if (next.style != before.floating.style ||
         next.capsuleVertical != before.floating.capsuleVertical)
         syncTaskbarOrientation();
+    if (next.style != before.floating.style)
+        syncAiEasterEggs();
     if (next.ignoreFullscreenRenderMode != before.floating.ignoreFullscreenRenderMode)
         syncFullscreenRenderMode(true);
     if (continuous) {
@@ -684,6 +686,7 @@ void App::syncLyricEggFestival() {
 void App::applyEffectiveTaskbarSettings() {
     publishTaskbarAppearance();
     syncTaskbarView(monitor.snapshot());
+    syncAiEasterEggs();
 }
 
 bool App::hostIgnoresFullscreenRenderMode(const TaskbarHost* host) const {
@@ -1239,7 +1242,9 @@ void App::applyAiServiceEnabled(bool on) {
     settings_.aiServiceEnabled_ = on;
     logSettingBool(L"ai-service", on);
     saveSettings();
-    // 关闭时撤下 AI 辅助歌词并作废在途识别；开启时按保留的各项开关恢复。
+    // 关闭时立即更新有效外观撤下正在播放的彩蛋动画，并撤下 AI 辅助歌词与在途识别；
+    // 开启时按保留的各项开关恢复。
+    publishTaskbarAppearance();
     syncAiSecondary();
     syncAiSyllables();
     syncAiEasterEggs();
@@ -1314,12 +1319,28 @@ void App::applyAiEasterEggsEnabled(bool on) {
     syncAiEasterEggs();
 }
 
+bool App::anyHostDisplaysLyricEasterEggs() const {
+    bool supported = false;
+    forEachHost([&](const TaskbarHost* host) {
+        if (supported)
+            return;
+        const RenderMode mode = effectiveRenderModeForHost(host);
+        if (mode == RenderMode::Minimal || mode == RenderMode::Stopped)
+            return;
+        if (host->isVerticalTaskbar() || host->isCompactTaskbar())
+            return;
+        if (appearanceForHost(host).lyricEasterEggs)
+            supported = true;
+    });
+    return supported;
+}
+
 void App::syncAiEasterEggs() {
     if (!settings_.aiEasterEggsEnabled_ || !aiServiceActive()) {
         playback_.clearAiEasterEggs();
         return;
     }
-    if (!playback_.aiEasterEggsRequestable())
+    if (!anyHostDisplaysLyricEasterEggs() || !playback_.aiEasterEggsRequestable())
         return;
     // 彩蛋按逐字时间触发，逐行歌词未开启模拟逐字时不请求。
     const auto& lines = playback_.state().currentLyrics_;

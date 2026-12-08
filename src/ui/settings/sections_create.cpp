@@ -93,7 +93,7 @@ void SettingsSections::createMonitorScopeRows() {
     RowBuilder builder(scopeRows);
     Row& taskbarMonitor = builder.addButton(
         kIdTaskbarMonitor, L"当前配置显示器",
-        L"展示模式、频谱与歌词特效中按显示器区分的设置，均对这里选中的显示器生效。",
+        L"展示模式、频谱、歌词特效与 AI 歌词彩蛋中按显示器区分的设置，均对这里选中的显示器生效。",
         monitorScopeText(state, monitorActive).c_str());
     taskbarMonitor.enabled = state.multiMonitorConnected;
     Row& monitorEnabled = builder.addToggle(kIdMonitorEnabled, L"在此显示器显示", monitorActive);

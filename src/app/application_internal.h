@@ -408,6 +408,15 @@ private:
         }
     }
 
+    template <typename Fn> void forEachHost(Fn&& fn) const {
+        if (taskbarHost)
+            fn(taskbarHost.get());
+        for (const auto& host : additionalTaskbarHosts_) {
+            if (host)
+                fn(host.get());
+        }
+    }
+
     std::vector<TaskbarDisplayInfo> desiredTaskbarDisplaysFrom(
         const std::vector<TaskbarDisplayInfo>& displays) const;
     std::vector<TaskbarDisplayInfo> desiredTaskbarDisplays(const SmtcSnapshot& snap) const;
@@ -726,8 +735,9 @@ private:
     void syncAiSecondary(bool userInitiated = false);
     // 模拟逐字与 AI 音节估算均开启且服务可用时为当前歌词请求估算，否则撤下已应用的结果。
     void syncAiSyllables();
-    // AI 歌词彩蛋开启、服务可用且当前歌词有逐字或模拟逐字时间轴时请求判定；
+    // AI 歌词彩蛋开启、服务可用、存在可显示彩蛋的活跃宿主且当前歌词有逐字或模拟逐字时间轴时请求判定；
     // 功能关闭或服务不可用时撤下已应用的结果。
+    bool anyHostDisplaysLyricEasterEggs() const;
     void syncAiEasterEggs();
     // 菜单中选择版本：「始终」生效时 AI 翻译版本写入设置，其余记为本首歌的选择；同时显示该类。
     void chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& version);

@@ -74,6 +74,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/app/presentation_model.cpp
     src/graphics/gdiplus_runtime.cpp
     src/graphics/pixel_luminance.cpp
+    src/idle/holiday_festival.cpp
     src/logging/runtime_logger.cpp
     src/lyric/ai_chat_client.cpp
     src/lyric/ai_easter_eggs.cpp
@@ -194,7 +195,6 @@ add_executable(WindowsTaskbarLyrics
     src/app/application_taskbar.cpp
     src/app/application_tray.cpp
     src/idle/idle_controller.cpp
-    src/idle/holiday_festival.cpp
     src/ui/settings/artwork.cpp
     src/ui/taskbar/platform.cpp
     src/ui/taskbar/text_effects_cache.cpp

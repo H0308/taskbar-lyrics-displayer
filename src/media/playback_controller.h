@@ -248,6 +248,11 @@ public:
     void onAiEasterEggsReady(std::unique_ptr<AiEasterEggPayload> payload);
     // 作废在途请求并撤下已应用的彩蛋判定，之后可重新请求。
     void clearAiEasterEggs();
+    // 清除 AI 翻译/罗马音/音节/彩蛋磁盘缓存前调用：取消在途请求防回写并重置尝试标记，
+    // 保留当前正在显示的歌词内容不受影响。
+    void invalidateAiSecondaryCacheState();
+    // 清除 AI 歌曲识别磁盘缓存前调用：作废在途识别并重置当前代次的尝试标记。
+    void invalidateAiTrackMatchCacheState();
 
 private:
     LyricProvider::ReadyCallback lyricResultPoster() const;

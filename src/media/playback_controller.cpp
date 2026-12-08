@@ -1146,6 +1146,23 @@ void PlaybackController::clearAiEasterEggs() {
         publish_(snapshot_(), {.lyricsChanged = true});
 }
 
+void PlaybackController::invalidateAiSecondaryCacheState() {
+    for (uint64_t& token : activeAiSecondaryToken_)
+        aiProvider_.cancelRequest(std::exchange(token, 0));
+    aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
+    aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
+    ++state_.aiGeneration_;
+    state_.aiTranslation_ = {};
+    state_.aiRomanization_ = {};
+    state_.aiSyllables_ = {};
+    state_.aiEasterEggs_ = {};
+}
+
+void PlaybackController::invalidateAiTrackMatchCacheState() {
+    discardAiTrackMatch();
+    state_.aiTrackMatch_.requestGeneration = 0;
+}
+
 uint64_t PlaybackController::requestManualAiSecondary(
     AiSecondaryRequest request, AiSecondaryLyricProvider::ResultCallback cb) {
     return aiProvider_.requestAsync(std::move(request), std::move(cb));

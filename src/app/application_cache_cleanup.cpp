@@ -196,6 +196,10 @@ void App::confirmCacheCleanup() {
         payload->idleData = idle_.hasCachedData();
         idle_.clearCachedData();
     }
+    if (selected(CacheKind::AiSecondary))
+        playback_.invalidateAiSecondaryCacheState();
+    if (selected(CacheKind::AiTrackMatch))
+        playback_.invalidateAiTrackMatchCacheState();
     for (const CacheKind kind :
          {CacheKind::AiSecondary, CacheKind::AiTrackMatch, CacheKind::RuntimeLogs}) {
         if (!selected(kind))

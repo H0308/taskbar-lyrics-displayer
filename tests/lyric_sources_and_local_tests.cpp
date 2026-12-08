@@ -1,5 +1,6 @@
 #include "test_support.h"
 
+#include "lyric/ai_easter_eggs.h"
 #include "lyric/ai_syllable_timing.h"
 #include "lyric/custom_local_lyric_index.h"
 #include "lyric/local_lyric_index.h"
@@ -370,4 +371,46 @@ TEST_CASE("custom_local_lyric_index.single_level_matching_embedded_audio_and_ord
     EXPECT_TRUE(provider.isCustomLocalEnabledFor(SmtcPlayerType::SaltPlayer,
                                                  L"Salt Player for Windows.exe"));
     EXPECT_FALSE(provider.isCustomLocalEnabledFor(SmtcPlayerType::QQMusic, L"QQMusic.exe"));
+}
+
+TEST_CASE("ai_easter_eggs.candidates_and_response_parsing") {
+    // 排除词不生成候选，常规意象与城市地标正常生成候选
+    const auto excluded = ai_easter_eggs::keywordCandidates(L"花费太多时间看明星");
+    EXPECT_TRUE(excluded.empty());
+
+    const auto candidates = ai_easter_eggs::keywordCandidates(L"东方明珠下的花朵");
+    EXPECT_EQ(candidates.size(), 2u);
+    EXPECT_EQ(candidates[0].kind, LyricEggKind::City);
+    EXPECT_EQ(candidates[0].city, LyricEggCity::Shanghai);
+    EXPECT_EQ(candidates[1].kind, LyricEggKind::Flowers);
+
+    // 解析模型回复：支持重复片段顺次定位、以“花”结尾地标附带花朵，并丢弃非法条目
+    const std::vector<std::wstring> lines = {
+        L"风吹过风筝也起飞",
+        L"紫荆花盛开在东方明珠旁",
+    };
+    const std::string reply =
+        "{\"eggs\":["
+        "{\"i\":0,\"text\":\"风\",\"kind\":\"wind\"},"
+        "{\"i\":0,\"text\":\"风\",\"kind\":\"wind\"},"
+        "{\"i\":1,\"text\":\"东方明珠\",\"kind\":\"city\",\"city\":\"shanghai\"},"
+        "{\"i\":1,\"text\":\"紫荆花\",\"kind\":\"hongkong\"},"
+        "{\"i\":1,\"text\":\"东方明珠\",\"kind\":\"city\",\"city\":\"unknown\"},"
+        "{\"i\":9,\"text\":\"风\",\"kind\":\"wind\"},"
+        "{\"i\":0,\"text\":\"不存在\",\"kind\":\"snow\"}"
+        "]}";
+    std::vector<std::vector<LyricEggCue>> parsed;
+    EXPECT_TRUE(ai_easter_eggs::parseResponse(reply, lines, parsed));
+    EXPECT_EQ(parsed.size(), 2u);
+    EXPECT_EQ(parsed[0].size(), 2u);
+    EXPECT_EQ(parsed[0][0].offset, 0u);
+    EXPECT_EQ(parsed[0][1].offset, 3u);
+    EXPECT_EQ(parsed[1].size(), 3u);
+    EXPECT_EQ(parsed[1][0].offset, 0u);
+    EXPECT_EQ(parsed[1][0].kind, LyricEggKind::ChinaHongKongFlags);
+    EXPECT_EQ(parsed[1][1].offset, 2u);
+    EXPECT_EQ(parsed[1][1].kind, LyricEggKind::Flowers);
+    EXPECT_EQ(parsed[1][2].offset, 6u);
+    EXPECT_EQ(parsed[1][2].kind, LyricEggKind::City);
+    EXPECT_EQ(parsed[1][2].city, LyricEggCity::Shanghai);
 }

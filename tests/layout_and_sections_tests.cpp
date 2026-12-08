@@ -538,3 +538,82 @@ TEST_CASE("lyric_section.dynamic_source_order_preview") {
     EXPECT_EQ(preview->infoLines[5].steps.size(), 3u); // 通用：手动 -> 自定义本地（已指定） -> 在线
     EXPECT_EQ(preview->infoLines[5].steps[1].text, L"自定义本地（已指定）");
 }
+
+TEST_CASE("settings_sections.monitor_scope_and_ai_easter_eggs_sync") {
+    SettingsSections sections;
+    sections.state.multiMonitorConnected = false;
+    sections.state.taskbarMonitorLabel = L"显示器 1";
+    sections.state.taskbarViewMode = 0;
+    sections.state.floatingStyle = 0;
+    sections.state.aiServiceEnabled = true;
+    sections.state.aiBaseUrl = L"https://api.example.com/v1";
+    sections.state.aiModel = L"gpt-4o-mini";
+    sections.state.aiApiKeyConfigured = true;
+    sections.state.aiEasterEggsEnabled = true;
+    sections.state.lyricEffects = lyricEffectBit(LyricEffect::Stardust);
+    sections.create();
+
+    // 单显示器下作用域栏在所有页面均隐藏
+    for (int page = 0; page < settings_ui::kSettingsPageCount; ++page) {
+        EXPECT_FALSE(sections.monitorScopeVisible(page));
+        EXPECT_FALSE(sections.scopeRowOnPage(page, settings_ui::kIdTaskbarMonitor));
+    }
+
+    // 多显示器下在展示模式、频谱、歌词与 AI 页可见，且仅展示模式页显示开关与同步按钮
+    auto multi = sections.state;
+    multi.multiMonitorConnected = true;
+    multi.monitorEnabled = true;
+    sections.update(multi);
+    EXPECT_TRUE(sections.monitorScopeVisible(settings_ui::kTaskbarModePage));
+    EXPECT_TRUE(sections.monitorScopeVisible(settings_ui::kSpectrumPage));
+    EXPECT_TRUE(sections.monitorScopeVisible(settings_ui::kLyricsPage));
+    EXPECT_TRUE(sections.monitorScopeVisible(settings_ui::kAiPage));
+    EXPECT_FALSE(sections.monitorScopeVisible(settings_ui::kPerformancePage));
+    EXPECT_TRUE(sections.scopeRowOnPage(settings_ui::kTaskbarModePage, settings_ui::kIdMonitorEnabled));
+    EXPECT_TRUE(
+        sections.scopeRowOnPage(settings_ui::kTaskbarModePage, settings_ui::kIdApplyMonitorToAll));
+    EXPECT_TRUE(sections.scopeRowOnPage(settings_ui::kAiPage, settings_ui::kIdTaskbarMonitor));
+    EXPECT_FALSE(sections.scopeRowOnPage(settings_ui::kAiPage, settings_ui::kIdMonitorEnabled));
+
+    // 通过命令直接切到悬浮胶囊：AI 歌词彩蛋与星尘跟唱应立即置灰并保留勾选偏好
+    const auto* easterEggs = sections.findRow(settings_ui::kIdAiEasterEggsEnabled);
+    const auto* stardust = sections.findRow(settings_ui::kIdLyricEffectFirst);
+    auto* viewMode = sections.findRow(settings_ui::kIdTaskbarViewMode);
+    auto* floatingStyle = sections.findRow(settings_ui::kIdFloatingStyle);
+    EXPECT_TRUE(easterEggs != nullptr && stardust != nullptr && viewMode != nullptr &&
+                floatingStyle != nullptr);
+    EXPECT_TRUE(easterEggs->enabled);
+    EXPECT_TRUE(easterEggs->checked);
+    viewMode->selected = 3;
+    sections.onCommand(settings_ui::kIdTaskbarViewMode);
+    EXPECT_TRUE(easterEggs->enabled);
+    floatingStyle->selected = 1;
+    sections.onCommand(settings_ui::kIdFloatingStyle);
+    EXPECT_FALSE(easterEggs->enabled);
+    EXPECT_TRUE(easterEggs->checked);
+    EXPECT_FALSE(stardust->enabled);
+    const auto multiReason = sections.disabledReason(settings_ui::kIdAiEasterEggsEnabled);
+    EXPECT_EQ(multiReason.size(), 1u);
+    EXPECT_TRUE(multiReason[0].text.find(L"页面标题右侧") != std::wstring::npos);
+
+    // 单显示器胶囊下禁用提示不包含切换显示器引导；切回透明条后恢复可用
+    auto singleCapsule = sections.state;
+    singleCapsule.multiMonitorConnected = false;
+    sections.update(singleCapsule);
+    const auto singleReason = sections.disabledReason(settings_ui::kIdAiEasterEggsEnabled);
+    EXPECT_EQ(singleReason.size(), 1u);
+    EXPECT_TRUE(singleReason[0].text.find(L"页面标题右侧") == std::wstring::npos);
+
+    floatingStyle->selected = 0;
+    sections.onCommand(settings_ui::kIdFloatingStyle);
+    EXPECT_TRUE(easterEggs->enabled);
+
+    // 关闭 AI 总开关时禁用原因指向总开关行
+    auto aiOff = sections.state;
+    aiOff.aiServiceEnabled = false;
+    sections.update(aiOff);
+    EXPECT_FALSE(easterEggs->enabled);
+    const auto offReason = sections.disabledReason(settings_ui::kIdAiEasterEggsEnabled);
+    EXPECT_EQ(offReason.size(), 2u);
+    EXPECT_EQ(offReason[1].rowId, settings_ui::kIdAiServiceEnabled);
+}
