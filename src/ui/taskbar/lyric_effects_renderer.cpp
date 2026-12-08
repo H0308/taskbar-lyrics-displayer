@@ -63,12 +63,28 @@ void LyricEffectsRenderer::createBrushes() {
             D2D1::RadialGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 0), 1, 1),
             spotlightCollection.Get(), brushSpotlight_.ReleaseAndGetAddressOf());
     }
+    const D2D1_GRADIENT_STOP glowFadeStops[] = {{0.0f, D2D1::ColorF(1, 1, 1, 0)},
+                                                {1.0f, D2D1::ColorF(1, 1, 1, 1)}};
+    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> glowFadeCollection;
+    brushGlowFadeIn_.Reset();
+    brushGlowFadeOut_.Reset();
+    if (SUCCEEDED(rt->CreateGradientStopCollection(glowFadeStops, _countof(glowFadeStops),
+                                                   glowFadeCollection.GetAddressOf()))) {
+        const auto fadeProperties =
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(1, 0));
+        rt->CreateLinearGradientBrush(fadeProperties, glowFadeCollection.Get(),
+                                      brushGlowFadeIn_.ReleaseAndGetAddressOf());
+        rt->CreateLinearGradientBrush(fadeProperties, glowFadeCollection.Get(),
+                                      brushGlowFadeOut_.ReleaseAndGetAddressOf());
+    }
 }
 void LyricEffectsRenderer::discardDeviceResources() {
     clearLyricEffectGeometry();
     brushLyricFx_.Reset();
     brushLyricFollow_.Reset();
     brushSpotlight_.Reset();
+    brushGlowFadeIn_.Reset();
+    brushGlowFadeOut_.Reset();
     lyricStar_.reset();
     context_ = {};
 }
@@ -642,11 +658,35 @@ void LyricEffectsRenderer::drawLyricOverlay(IDWriteTextLayout* layout, int lineI
         const auto clip = tokenClip(static_cast<size_t>(it - tokens.begin()), 4.0f);
         if (intensity <= 0.01f || !clip)
             continue;
+        // 演唱方向两端从扩展区外缘透明渐变到字框内侧不透明，相邻字被照到的笔画尾部柔和淡出。
+        const bool fadeEdges = brushGlowFadeIn_ && brushGlowFadeOut_;
+        if (fadeEdges) {
+            const float start = vertical ? clip->top : clip->left;
+            const float end = vertical ? clip->bottom : clip->right;
+            const float ramp = std::min(4.0f + std::clamp((end - start - 8.0f) * 0.25f, 2.0f, 5.0f),
+                                        (end - start) * 0.5f);
+            auto axisPoint = [&](float along) {
+                return vertical ? D2D1::Point2F(x, along) : D2D1::Point2F(along, y);
+            };
+            brushGlowFadeIn_->SetStartPoint(axisPoint(start));
+            brushGlowFadeIn_->SetEndPoint(axisPoint(start + ramp));
+            brushGlowFadeOut_->SetStartPoint(axisPoint(end));
+            brushGlowFadeOut_->SetEndPoint(axisPoint(end - ramp));
+            for (auto* mask : {brushGlowFadeIn_.Get(), brushGlowFadeOut_.Get()})
+                rt->PushLayer(D2D1::LayerParameters1(*clip, nullptr,
+                                                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                     D2D1::Matrix3x2F::Identity(), 1.0f, mask),
+                              nullptr);
+        }
         color(0.16f * intensity, true);
         for (const auto& d : kGlowDirs)
             drawGlyphs(layout, geometry, wave, D2D1::Point2F(x + d[0] * 1.8f, y + d[1] * 1.8f),
                        *clip, brushLyricFx_.Get());
         color(0.5f * intensity, true);
         drawGlyphs(layout, geometry, wave, D2D1::Point2F(x, y), *clip, brushLyricFx_.Get());
+        if (fadeEdges) {
+            rt->PopLayer();
+            rt->PopLayer();
+        }
     }
 }

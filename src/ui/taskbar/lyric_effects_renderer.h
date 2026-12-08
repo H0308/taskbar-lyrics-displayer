@@ -128,4 +128,6 @@ private:
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushLyricFx_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushLyricFollow_;
     Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> brushSpotlight_;
+    // 长音辉光沿演唱方向两端的透明度渐隐，起止点每次绘制按字框设置。
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushGlowFadeIn_, brushGlowFadeOut_;
 };
