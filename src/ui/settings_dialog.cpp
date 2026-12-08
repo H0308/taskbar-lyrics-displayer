@@ -101,6 +101,12 @@ constexpr float kPageTitleIconTextGap = 10.0f;
 constexpr float kIdleAppActionW = 58.0f;
 constexpr float kIdleAppActionGap = 8.0f;
 constexpr float kIdleAppDragThreshold = 5.0f;
+constexpr float kScopeSelectorMinW = 96.0f;
+constexpr float kScopeGap = 12.0f;
+constexpr float kScopeButtonPadX = 10.0f;
+constexpr float kScopeIconTextGap = 8.0f;
+constexpr float kScopeChevronW = 8.0f;
+constexpr float kNoticeMinBesideW = 160.0f;
 
 constexpr DWORD kDialogStyle = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
 constexpr DWORD kDialogExStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
@@ -274,6 +280,14 @@ struct SettingsDialog::Impl {
     std::array<D2D1_RECT_F, kSettingsPageCount> pageTitleIconRects{};
     std::array<D2D1_RECT_F, kSettingsPageCount> pageTitleRects{};
     D2D1_RECT_F contentViewportRect{};
+    D2D1_RECT_F monitorScopeRect{};
+    float monitorScopeSeparatorX = 0.0f;
+    // 作用域控件按文字实测宽度排布；首次绘制前使用估算值。
+    float scopeTitleTextW = 0.0f;
+    float scopeSelectorW = 168.0f;
+    float scopeToggleLabelW = 104.0f;
+    float scopeSyncW = 112.0f;
+    bool noticeCoversScope = false;
     D2D1_RECT_F scrollTrackRect{};
     D2D1_RECT_F scrollThumbRect{};
     float contentHeight = 0.0f;
@@ -327,14 +341,20 @@ struct SettingsDialog::Impl {
                                       showPage(result.page);
                                       surface.invalidate();
                                       UpdateWindow(hwnd);
-                                      if (auto* row = findRow(result.id)) {
+                                      bool scopeFocus = false;
+                                      if (auto* row = findRow(result.id);
+                                          row && sections_.isScopeRow(result.id)) {
+                                          // 作用域栏不在滚动内容中，直接以焦点框标出。
+                                          scopeFocus = row->enabled;
+                                          focusedId = row->enabled ? result.id : kIdNav;
+                                      } else if (row) {
                                           setContentScroll(contentScroll + row->cardRect.top -
                                                            contentViewportRect.top - 12.0f);
                                           startSearchLocateHighlight(result.id);
                                           focusedId = row->enabled ? result.id : kIdNav;
                                       }
                                       SetFocus(hwnd);
-                                      focusVisible = false;
+                                      focusVisible = scopeFocus;
                                       surface.invalidate();
                                   }};
     bool searching() const { return search_.searching(); }
@@ -708,22 +728,30 @@ struct SettingsDialog::Impl {
 
     // 提示中的设置名：去掉开头的「开启」「启用」；不在当前页且与上一处引用不同页时带上页面名。
     std::wstring noticeRowName(int id, int& lastPage) const {
+        const auto format = [&](const Row& row, int page) {
+            std::wstring name = row.text;
+            for (const wchar_t* prefix : {L"开启", L"启用"}) {
+                if (name.size() > 2 && name.starts_with(prefix)) {
+                    name.erase(0, 2);
+                    name.erase(0, name.find_first_not_of(L' '));
+                }
+            }
+            name = L"「" + name + L"」";
+            const bool showPage = page != activePage && page != lastPage;
+            lastPage = page;
+            return showPage ? pageTitles[page] + L"页的" + name : name;
+        };
         for (int page = 0; page < kSettingsPageCount; ++page) {
             for (const auto& row : sections_.rows[page]) {
-                if (row.id != id)
-                    continue;
-                std::wstring name = row.text;
-                for (const wchar_t* prefix : {L"开启", L"启用"}) {
-                    if (name.size() > 2 && name.starts_with(prefix)) {
-                        name.erase(0, 2);
-                        name.erase(0, name.find_first_not_of(L' '));
-                    }
-                }
-                name = L"「" + name + L"」";
-                const bool showPage = page != activePage && page != lastPage;
-                lastPage = page;
-                return showPage ? pageTitles[page] + L"页的" + name : name;
+                if (row.id == id)
+                    return format(row, page);
             }
+        }
+        // 作用域栏在当前页可见时按当前页引用，否则指向其完整入口「展示模式」页。
+        for (const auto& row : sections_.scopeRows) {
+            if (row.id == id)
+                return format(row, sections_.scopeRowOnPage(activePage, id) ? activePage
+                                                                           : kTaskbarModePage);
         }
         return {};
     }
@@ -782,6 +810,11 @@ struct SettingsDialog::Impl {
     // 命中不可用的设置卡片，或可用单选项中被禁用的选项。
     int disabledTargetAt(float x, float y, int& option) const {
         option = -1;
+        for (const auto& row : sections_.scopeRows) {
+            if (!noticeCoversScope && !row.enabled &&
+                sections_.scopeRowOnPage(activePage, row.id) && contains(row.cardRect, x, y))
+                return row.id;
+        }
         if (!contains(contentViewportRect, x, y))
             return 0;
         for (const auto& row : sections_.rows[activePage]) {
@@ -814,6 +847,7 @@ struct SettingsDialog::Impl {
     void hideNotice() {
         if (hwnd)
             KillTimer(hwnd, kNoticeTimer);
+        noticeCoversScope = false;
         if (noticeText.empty())
             return;
         noticeText.clear();
@@ -830,8 +864,10 @@ struct SettingsDialog::Impl {
     }
 
     // 提示放在页面标题行右侧，不遮挡设置内容；放不下一行时最多换成两行。
+    // 标题行有显示器控件时排在控件右侧，空间不足两行时临时覆盖控件，点击提示即可关闭。
     void drawNotice(fluent::FluentDialogSurface::Painter& painter) {
         noticeRect = {};
+        noticeCoversScope = false;
         if (noticeText.empty())
             return;
         const auto& p = painter.colors();
@@ -839,15 +875,29 @@ struct SettingsDialog::Impl {
         auto* format = painter.textFormat(fluent::font_sizes::caption, 400);
         const float titleW = painter.measureTextWidth(
             pageTitles[activePage], painter.textFormat(fluent::font_sizes::title, 600));
-        const float available = title.right - (title.left + titleW + 24.0f) - 24.0f;
-        if (!format || available < 80.0f)
+        if (!format)
             return;
         constexpr float kPadX = 12.0f;
         constexpr float kPadY = 6.0f;
+        float noticeLeft = title.left + titleW + 24.0f;
+        const float fullTextW = std::ceil(painter.measureTextWidth(noticeText, format)) + 1.0f;
+        const float noticeRight = title.right;
+        if (monitorScopeRect.right > monitorScopeRect.left) {
+            const float besideLeft = monitorScopeRect.right + 16.0f;
+            const float besideW = noticeRight - besideLeft - kPadX * 2.0f;
+            if (besideW >= kNoticeMinBesideW && fullTextW <= besideW * 2.0f)
+                noticeLeft = besideLeft;
+            else
+                noticeCoversScope = true;
+        }
+        const float available = noticeRight - noticeLeft - 24.0f;
+        if (available < 80.0f) {
+            noticeCoversScope = false;
+            return;
+        }
         const float maxTop = 6.0f;
         const float maxBottom = contentViewportRect.top - 4.0f;
-        const float textW =
-            std::min(std::ceil(painter.measureTextWidth(noticeText, format)) + 1.0f, available);
+        const float textW = std::min(fullTextW, available);
         auto* layout = painter.textLayout(noticeText, format, textW,
                                           std::max(1.0f, maxBottom - maxTop - kPadY * 2.0f));
         if (!layout)
@@ -858,17 +908,22 @@ struct SettingsDialog::Impl {
         const float boxH = std::min(std::max(30.0f, metrics.height + kPadY * 2.0f),
                                     maxBottom - maxTop);
         const float top = std::clamp(centerY - boxH * 0.5f, maxTop, maxBottom - boxH);
-        noticeRect = D2D1::RectF(title.right - textW - kPadX * 2.0f, top, title.right, top + boxH);
+        noticeRect = D2D1::RectF(noticeRight - textW - kPadX * 2.0f, top, noticeRight, top + boxH);
+        if (noticeCoversScope)
+            noticeRect.left = std::min(noticeRect.left, monitorScopeRect.left - 4.0f);
         layout->SetMaxHeight(boxH - kPadY * 2.0f);
         layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         const bool dark = fluent::isDarkMode();
+        if (noticeCoversScope)
+            painter.fillRoundRect(p.windowBg, noticeRect, 6.0f);
         painter.fillRoundRect(
             D2D1::ColorF(p.accent.r, p.accent.g, p.accent.b, dark ? 0.18f : 0.10f), noticeRect,
             6.0f);
         painter.strokeRoundRect(
             D2D1::ColorF(p.accent.r, p.accent.g, p.accent.b, dark ? 0.36f : 0.26f), noticeRect,
             1.0f, 6.0f);
-        painter.drawTextLayout(layout, D2D1::Point2F(noticeRect.left + kPadX, top + kPadY), p.text,
+        painter.drawTextLayout(layout, D2D1::Point2F(noticeRight - kPadX - textW, top + kPadY),
+                               p.text,
                                static_cast<D2D1_DRAW_TEXT_OPTIONS>(
                                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT |
                                    D2D1_DRAW_TEXT_OPTIONS_CLIP));
@@ -1088,6 +1143,90 @@ struct SettingsDialog::Impl {
             layout();
     }
 
+    // 显示器控件紧跟页面标题文字，从左向右依次为显示器选择、显示开关和同步按钮；
+    // 空间不足时只压缩选择按钮并省略文字。各行 cardRect 即其可点击区域。
+    void layoutMonitorScope() {
+        monitorScopeRect = D2D1::RectF(0, 0, 0, 0);
+        monitorScopeSeparatorX = 0.0f;
+        if (!sections_.monitorScopeVisible(activePage))
+            return;
+        const D2D1_RECT_F& title = pageTitleRects[activePage];
+        const float centerY = (title.top + title.bottom) * 0.5f;
+        const float top = centerY - fluent::metrics::controlHeight * 0.5f;
+        const float bottom = top + fluent::metrics::controlHeight;
+        Row* selector = findRow(kIdTaskbarMonitor);
+        Row* toggle = findRow(kIdMonitorEnabled);
+        Row* sync = findRow(kIdApplyMonitorToAll);
+        if (selector && !sections_.scopeRowOnPage(activePage, selector->id))
+            selector = nullptr;
+        if (toggle && !sections_.scopeRowOnPage(activePage, toggle->id))
+            toggle = nullptr;
+        if (sync && !sections_.scopeRowOnPage(activePage, sync->id))
+            sync = nullptr;
+        const float left = title.left + scopeTitleTextW + 16.0f;
+        float trailingW = 0.0f;
+        if (toggle)
+            trailingW += kScopeGap * 2.0f + scopeToggleLabelW + kScopeIconTextGap + toggle->controlW;
+        if (sync)
+            trailingW += kScopeGap + scopeSyncW;
+        float x = left;
+        if (selector) {
+            const float width = std::max(kScopeSelectorMinW,
+                                         std::min(scopeSelectorW, title.right - left - trailingW));
+            selector->controlRect = D2D1::RectF(x, top, x + width, bottom);
+            selector->cardRect = selector->controlRect;
+            x = selector->controlRect.right;
+        }
+        if (toggle) {
+            monitorScopeSeparatorX = std::round(x + kScopeGap);
+            const float labelLeft = monitorScopeSeparatorX + kScopeGap;
+            toggle->labelRect =
+                D2D1::RectF(labelLeft, top, labelLeft + scopeToggleLabelW, bottom);
+            const float toggleLeft = toggle->labelRect.right + kScopeIconTextGap;
+            toggle->controlRect = D2D1::RectF(toggleLeft, centerY - 10.0f,
+                                              toggleLeft + toggle->controlW, centerY + 10.0f);
+            toggle->cardRect = D2D1::RectF(labelLeft, top, toggle->controlRect.right, bottom);
+            x = toggle->controlRect.right;
+        }
+        if (sync) {
+            const float syncLeft = x + kScopeGap;
+            sync->controlRect = D2D1::RectF(syncLeft, top, syncLeft + scopeSyncW, bottom);
+            sync->cardRect = sync->controlRect;
+            x = sync->controlRect.right;
+        }
+        monitorScopeRect = D2D1::RectF(left, top, x, bottom);
+    }
+
+    // 按实测文字宽度更新控件尺寸；宽度变化时只重排标题行，不影响内容区布局。
+    void measureMonitorScope(fluent::FluentDialogSurface::Painter& painter) {
+        auto* format = painter.textFormat(fluent::font_sizes::label, 400, false, true);
+        if (!format)
+            return;
+        const auto measure = [&](int id) {
+            const Row* row = findRow(id);
+            if (!row)
+                return 0.0f;
+            return std::ceil(painter.measureTextWidth(
+                id == kIdMonitorEnabled ? row->text : row->controlText, format));
+        };
+        const float titleW = std::ceil(painter.measureTextWidth(
+            pageTitles[activePage], painter.textFormat(fluent::font_sizes::title, 600)));
+        const float selectorW = kScopeButtonPadX * 2.0f + kRowIconSize + kScopeIconTextGap +
+                                measure(kIdTaskbarMonitor) + kScopeIconTextGap + kScopeChevronW;
+        const float toggleLabelW = measure(kIdMonitorEnabled);
+        const float syncW = kScopeButtonPadX * 2.0f + kRowIconSize + kScopeIconTextGap +
+                            measure(kIdApplyMonitorToAll);
+        const auto differs = [](float a, float b) { return std::fabs(a - b) > 0.5f; };
+        if (!differs(titleW, scopeTitleTextW) && !differs(selectorW, scopeSelectorW) &&
+            !differs(toggleLabelW, scopeToggleLabelW) && !differs(syncW, scopeSyncW))
+            return;
+        scopeTitleTextW = titleW;
+        scopeSelectorW = selectorW;
+        scopeToggleLabelW = toggleLabelW;
+        scopeSyncW = syncW;
+        layoutMonitorScope();
+    }
+
     void layout() {
         hintHeightsDirty = true;
         contentTextCache.clear();
@@ -1125,7 +1264,24 @@ struct SettingsDialog::Impl {
         pageTitleRects[activePage] =
             D2D1::RectF(contentX + kPageTitleIconSize + kPageTitleIconTextGap, 14.0f,
                         contentX + contentW, 14.0f + fluent::metrics::titleHeight);
+        const auto clearGeometry = [](Row& row) {
+            row.cardRect = D2D1::RectF(0, 0, 0, 0);
+            row.iconRect = D2D1::RectF(0, 0, 0, 0);
+            row.labelRect = D2D1::RectF(0, 0, 0, 0);
+            row.valueRect = D2D1::RectF(0, 0, 0, 0);
+            row.hintRect = D2D1::RectF(0, 0, 0, 0);
+            row.controlRect = D2D1::RectF(0, 0, 0, 0);
+            row.artworkRect = D2D1::RectF(0, 0, 0, 0);
+            row.addAppRect = D2D1::RectF(0, 0, 0, 0);
+            row.appItemRects.clear();
+            row.appEditRects.clear();
+            row.appDeleteRects.clear();
+            row.optionRects.clear();
+        };
         const float contentTop = 14.0f + fluent::metrics::titleHeight + 16.0f;
+        for (auto& row : sections_.scopeRows)
+            clearGeometry(row);
+        layoutMonitorScope();
         const float contentBottom = std::max(contentTop, h - 12.0f);
         contentViewportRect =
             D2D1::RectF(contentX, contentTop, contentX + contentW, contentBottom);
@@ -1161,20 +1317,8 @@ struct SettingsDialog::Impl {
 
         float y = contentTop - contentPaintScroll;
         for (auto& page : sections_.rows) {
-            for (auto& row : page) {
-                row.cardRect = D2D1::RectF(0, 0, 0, 0);
-                row.iconRect = D2D1::RectF(0, 0, 0, 0);
-                row.labelRect = D2D1::RectF(0, 0, 0, 0);
-                row.valueRect = D2D1::RectF(0, 0, 0, 0);
-                row.hintRect = D2D1::RectF(0, 0, 0, 0);
-                row.controlRect = D2D1::RectF(0, 0, 0, 0);
-                row.artworkRect = D2D1::RectF(0, 0, 0, 0);
-                row.addAppRect = D2D1::RectF(0, 0, 0, 0);
-                row.appItemRects.clear();
-                row.appEditRects.clear();
-                row.appDeleteRects.clear();
-                row.optionRects.clear();
-            }
+            for (auto& row : page)
+                clearGeometry(row);
         }
 
         for (auto& row : sections_.rows[activePage]) {
@@ -1778,11 +1922,88 @@ struct SettingsDialog::Impl {
             }
             painter.drawText(pageTitles[activePage], painter.textFormat(fluent::font_sizes::title, 600),
                              pageTitleRects[activePage], p.text);
+            drawMonitorScope(painter);
             drawNotice(painter);
         }
 
         renderContentLayer();
         drawScrollBar(painter);
+    }
+
+    void drawMonitorScope(fluent::FluentDialogSurface::Painter& painter) {
+        if (!sections_.monitorScopeVisible(activePage))
+            return;
+        measureMonitorScope(painter);
+        const auto& p = painter.colors();
+        auto* format = painter.textFormat(fluent::font_sizes::label, 400, false, true);
+        if (monitorScopeSeparatorX > 0.0f) {
+            if (auto* brush = painter.brush(p.separator)) {
+                const float centerY = (monitorScopeRect.top + monitorScopeRect.bottom) * 0.5f;
+                painter.target()->DrawLine(D2D1::Point2F(monitorScopeSeparatorX + 0.5f, centerY - 8.0f),
+                                           D2D1::Point2F(monitorScopeSeparatorX + 0.5f, centerY + 8.0f),
+                                           brush, 1.0f);
+            }
+        }
+        for (const auto& row : sections_.scopeRows) {
+            if (!sections_.scopeRowOnPage(activePage, row.id) ||
+                row.cardRect.right <= row.cardRect.left)
+                continue;
+            const D2D1_COLOR_F textColor = row.enabled ? p.text : p.disabled;
+            const D2D1_COLOR_F mutedColor = row.enabled ? p.textSecondary : p.disabled;
+            if (row.kind == ControlKind::Toggle) {
+                if (format)
+                    painter.drawTrimmedText(row.text, format, row.labelRect, mutedColor);
+                row_painters::drawToggle(painter, row, hoverId == row.id,
+                                         focusedId == row.id && focusVisible);
+                continue;
+            }
+            drawScopeButton(painter, row, format, textColor, mutedColor);
+        }
+    }
+
+    // 轻量按钮：静止时无底色，悬停和按下时才显示填充；选择按钮带下拉箭头。
+    void drawScopeButton(fluent::FluentDialogSurface::Painter& painter, const Row& row,
+                         IDWriteTextFormat* format, D2D1_COLOR_F textColor,
+                         D2D1_COLOR_F mutedColor) {
+        const auto& p = painter.colors();
+        const D2D1_RECT_F& rect = row.controlRect;
+        if (row.enabled && pressedId == row.id && hoverId == row.id)
+            painter.fillRoundRect(p.controlPressed, rect);
+        else if (row.enabled && hoverId == row.id)
+            painter.fillRoundRect(p.listHover, rect);
+        if (row.enabled && focusedId == row.id && focusVisible)
+            painter.strokeRoundRect(p.accent,
+                                    D2D1::RectF(rect.left + 1.0f, rect.top + 1.0f,
+                                                rect.right - 1.0f, rect.bottom - 1.0f),
+                                    1.5f, fluent::metrics::controlRadius - 1.0f);
+        const float centerY = (rect.top + rect.bottom) * 0.5f;
+        const float iconLeft = rect.left + kScopeButtonPadX;
+        const auto icon = row.id == kIdApplyMonitorToAll ? settings_icon::Kind::Sync
+                                                         : settings_icon::Kind::Display;
+        if (auto* iconBrush = painter.brush(mutedColor))
+            settings_icon::draw(painter.target(), icon,
+                                D2D1::RectF(iconLeft, centerY - kRowIconSize * 0.5f,
+                                            iconLeft + kRowIconSize, centerY + kRowIconSize * 0.5f),
+                                iconBrush);
+        const bool chevron = row.id == kIdTaskbarMonitor;
+        const float textRight = rect.right - kScopeButtonPadX -
+                                (chevron ? kScopeChevronW + kScopeIconTextGap : 0.0f);
+        const float textLeft = iconLeft + kRowIconSize + kScopeIconTextGap;
+        if (format && textRight > textLeft)
+            painter.drawTrimmedText(row.controlText, format,
+                                    D2D1::RectF(textLeft, rect.top, textRight, rect.bottom),
+                                    textColor);
+        if (!chevron)
+            return;
+        if (auto* brush = painter.brush(mutedColor)) {
+            const float right = rect.right - kScopeButtonPadX;
+            const float left = right - kScopeChevronW;
+            const float mid = (left + right) * 0.5f;
+            painter.target()->DrawLine(D2D1::Point2F(left, centerY - 2.0f),
+                                       D2D1::Point2F(mid, centerY + 2.0f), brush, 1.25f);
+            painter.target()->DrawLine(D2D1::Point2F(mid, centerY + 2.0f),
+                                       D2D1::Point2F(right, centerY - 2.0f), brush, 1.25f);
+        }
     }
 
     void paintContent(fluent::FluentDialogSurface::Painter& painter,
@@ -1972,6 +2193,11 @@ struct SettingsDialog::Impl {
         }
         if (contains(scrollBarHitRect(), x, y))
             return kIdContentScrollBar;
+        for (const auto& row : sections_.scopeRows) {
+            if (!noticeCoversScope && row.enabled &&
+                sections_.scopeRowOnPage(activePage, row.id) && contains(row.cardRect, x, y))
+                return row.id;
+        }
         if (!contains(contentViewportRect, x, y))
             return 0;
         for (const auto& row : sections_.rows[activePage]) {
@@ -2055,6 +2281,10 @@ struct SettingsDialog::Impl {
     std::vector<int> focusOrder() const {
         std::vector<int> order{kIdSettingsSearch, kIdNav};
         order.insert(order.end(), std::begin(kFooterItemIds), std::end(kFooterItemIds));
+        for (const auto& row : sections_.scopeRows) {
+            if (row.enabled && sections_.scopeRowOnPage(activePage, row.id))
+                order.push_back(row.id);
+        }
         for (const auto& row : sections_.rows[activePage]) {
             if (row.enabled && row.id == kIdIdleApps) {
                 order.push_back(kIdIdleAppNames);
@@ -2080,7 +2310,9 @@ struct SettingsDialog::Impl {
         focusedId = order[index];
         focusVisible = true;
         // 焦点跟随分组后的真实行位置，避免 Tab 导航停在可视区域之外。
-        if (const Row* row = findRow(focusedId == kIdIdleAppNames ? kIdIdleApps : focusedId)) {
+        // 显示器作用域栏固定在滚动区域之外，聚焦时不滚动内容。
+        if (const Row* row = findRow(focusedId == kIdIdleAppNames ? kIdIdleApps : focusedId);
+            row && !sections_.isScopeRow(row->id)) {
             const float viewHeight = contentViewportRect.bottom - contentViewportRect.top;
             if (row->cardRect.top < contentViewportRect.top || row->height > viewHeight)
                 setContentScroll(contentScroll + row->cardRect.top - contentViewportRect.top);
@@ -2342,6 +2574,12 @@ struct SettingsDialog::Impl {
             int option = -1;
             const float pointerX = GET_X_LPARAM(lp) / s;
             const float pointerY = GET_Y_LPARAM(lp) / s;
+            if (noticeCoversScope && contains(noticeRect, pointerX, pointerY)) {
+                hideNotice();
+                pressedId = 0;
+                pressedOption = -1;
+                return 0;
+            }
             if (pointerOverLocatedRow(pointerX, pointerY))
                 beginSearchLocateFade();
             pressedId = hitTest(pointerX, pointerY, &option);

@@ -30,8 +30,13 @@ public:
     SettingsState state;
     SettingsActions actions;
     std::array<std::vector<Row>, kSettingsPageCount> rows;
+    // 显示器作用域行不属于任何页面，由窗口显示在受当前配置显示器影响的页面标题右侧。
+    std::vector<Row> scopeRows;
     Row* findRow(int id);
     const Row* findRow(int id) const;
+    bool isScopeRow(int id) const;
+    bool monitorScopeVisible(int page) const;
+    bool scopeRowOnPage(int page, int id) const;
     bool minimalModeActive() const;
     bool backgroundWaveActive() const;
     bool spectrumBackgroundAvailable() const;
@@ -74,6 +79,7 @@ private:
                    const wchar_t* controlText, float height = kRowH);
     Row& addHeader(int page, const wchar_t* text);
     void createDisplayRows();
+    void createMonitorScopeRows();
     void createTaskbarModeRows();
     void createIdleRows();
     void createBackgroundRows();

@@ -2,8 +2,19 @@
 #include "ui/settings_dialog.h"
 #include "ui/settings_icons.h"
 #include "ui/settings/ids.h"
+#include <algorithm>
+#include <string>
 
 namespace settings_ui {
+// 显示器选择按钮同时带出该显示器的展示模式，便于在其他页面确认当前按哪种模式配置。
+inline std::wstring monitorScopeText(const SettingsState& state, bool monitorActive) {
+    static constexpr const wchar_t* kModeNames[] = {L"内嵌", L"沉浸", L"Dock 模式", L"悬浮"};
+    if (!state.multiMonitorConnected)
+        return state.taskbarMonitorLabel;
+    return state.taskbarMonitorLabel + L" · " +
+           (monitorActive ? kModeNames[std::clamp(state.taskbarViewMode, 0, 3)] : L"未启用");
+}
+
 inline fluent::ThemeMode themeModeFromIndex(int index) {
     switch (index) {
     case 1:

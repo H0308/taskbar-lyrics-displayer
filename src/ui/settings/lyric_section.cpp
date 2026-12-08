@@ -63,7 +63,7 @@ std::wstring lyricEffectCapsuleHint(const SettingsState& state) {
         return L"胶囊模式下暂时停用，切换到歌词条或其他展示模式后自动恢复；已保留开关偏好。";
     return L"当前配置的显示器（" + state.taskbarMonitorLabel +
            L"）为胶囊模式，暂时停用；已保留开关偏好。如需调整其他显示器，"
-           L"请先在「展示模式」中切换当前配置显示器。";
+           L"可在页面标题右侧切换当前配置显示器。";
 }
 
 std::wstring secondaryTypeHint(const SettingsState& state) {

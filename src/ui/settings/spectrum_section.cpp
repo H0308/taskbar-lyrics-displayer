@@ -17,7 +17,7 @@ std::wstring spectrumHostHint(const SettingsState& s) {
                L"）可显示频谱；悬浮模式的显示器不显示频谱。";
     return L"当前配置的显示器（" + s.taskbarMonitorLabel +
            L"）为悬浮模式，不显示频谱，以下配置均已保留。如需调整其他显示器的频谱，"
-           L"请先在「展示模式」中切换当前配置显示器。";
+           L"可在页面标题右侧切换当前配置显示器。";
 }
 } // namespace
 std::vector<Row> createSpectrumRows(const SettingsState& state) {

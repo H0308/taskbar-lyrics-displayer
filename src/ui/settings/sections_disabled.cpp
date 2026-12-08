@@ -101,7 +101,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(kVerticalTaskbar);
         if (!state.spectrumHostAvailable)
             return say(state.multiMonitorConnected
-                           ? L"当前配置的显示器为悬浮模式，不显示频谱；如需调整其他显示器的频谱，请先在「展示模式」中切换当前配置显示器"
+                           ? L"当前配置的显示器为悬浮模式，不显示频谱；如需调整其他显示器的频谱，可在页面标题右侧切换当前配置显示器"
                            : L"当前配置的显示器为悬浮模式，不显示频谱；切换到其他展示模式后恢复");
         if (id == kIdSpectrum)
             return {};

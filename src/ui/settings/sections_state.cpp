@@ -15,7 +15,29 @@ Row* SettingsSections::findRow(int id) {
                 return &row;
         }
     }
+    for (auto& row : scopeRows) {
+        if (row.id == id)
+            return &row;
+    }
     return nullptr;
+}
+
+bool SettingsSections::isScopeRow(int id) const {
+    return std::any_of(scopeRows.begin(), scopeRows.end(),
+                       [id](const Row& row) { return row.id == id; });
+}
+
+// 只在受当前配置显示器影响的页面显示；单显示器时没有可切换的对象，整条隐藏。
+bool SettingsSections::monitorScopeVisible(int page) const {
+    return state.multiMonitorConnected &&
+           (page == kTaskbarModePage || page == kSpectrumPage || page == kLyricsPage);
+}
+
+// 「在此显示器显示」和同步只属于展示模式；频谱与歌词页仅切换要按哪台显示器的模式配置。
+bool SettingsSections::scopeRowOnPage(int page, int id) const {
+    if (!monitorScopeVisible(page) || !isScopeRow(id))
+        return false;
+    return id == kIdTaskbarMonitor || page == kTaskbarModePage;
 }
 
 bool SettingsSections::minimalModeActive() const {
@@ -93,20 +115,11 @@ void SettingsSections::updateImmersiveRowsEnabled() {
     const bool floatingEnabled = monitorActive && selectedMode == 3;
     if (auto* row = findRow(kIdTaskbarMonitor)) {
         row->enabled = state.multiMonitorConnected;
-        row->hint = state.multiMonitorConnected
-                        ? L"以下展示模式、背景与资源监视配置均仅对当前选中的显示器生效。"
-                        : L"当前仅连接一台显示器；连接多台显示器后可分别为每台显示器设置不同模式与效果。";
-        row->showHint = true;
+        row->controlText = monitorScopeText(state, monitorActive);
     }
     if (auto* row = findRow(kIdMonitorEnabled)) {
         row->checked = monitorActive;
         row->enabled = state.multiMonitorConnected && (!monitorActive || state.monitorDisableAllowed);
-        row->hint = state.multiMonitorConnected
-                        ? (state.monitorDisableAllowed
-                               ? L"关闭后仅隐藏该显示器，并保留它当前的模式与效果设置。"
-                               : L"至少保留一台显示器显示；如需全部关闭，请使用右键菜单中的「关闭任务栏歌词」。")
-                        : L"单显示器下如需关闭，请使用右键菜单中的「关闭任务栏歌词」。";
-        row->showHint = true;
     }
     if (auto* row = findRow(kIdApplyMonitorToAll))
         row->enabled = state.multiMonitorConnected;
@@ -436,7 +449,7 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
     if (auto* row = findRow(kIdTaskbarViewMode))
         row->selected = std::clamp(s.taskbarViewMode, 0, 3);
     if (auto* row = findRow(kIdTaskbarMonitor)) {
-        row->controlText = s.taskbarMonitorLabel;
+        row->controlText = monitorScopeText(s, monitorActive);
         row->enabled = s.multiMonitorConnected;
     }
     if (auto* row = findRow(kIdMonitorEnabled))
@@ -641,6 +654,10 @@ const Row* SettingsSections::findRow(int id) const {
             if (row.id == id)
                 return &row;
         }
+    }
+    for (const auto& row : scopeRows) {
+        if (row.id == id)
+            return &row;
     }
     return nullptr;
 }

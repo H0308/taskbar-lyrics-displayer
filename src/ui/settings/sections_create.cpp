@@ -87,33 +87,29 @@ void SettingsSections::createDisplayRows() {
     taskbarContextMenu.checked = state.taskbarContextMenu;
 }
 
+void SettingsSections::createMonitorScopeRows() {
+    const bool monitorActive = !state.multiMonitorConnected || state.monitorEnabled;
+    scopeRows.clear();
+    RowBuilder builder(scopeRows);
+    Row& taskbarMonitor = builder.addButton(
+        kIdTaskbarMonitor, L"当前配置显示器",
+        L"展示模式、频谱与歌词特效中按显示器区分的设置，均对这里选中的显示器生效。",
+        monitorScopeText(state, monitorActive).c_str());
+    taskbarMonitor.enabled = state.multiMonitorConnected;
+    Row& monitorEnabled = builder.addToggle(kIdMonitorEnabled, L"在此显示器显示", monitorActive);
+    monitorEnabled.hint = L"关闭后仅隐藏该显示器，并保留它当前的模式与效果设置。";
+    monitorEnabled.enabled =
+        state.multiMonitorConnected && (!monitorActive || state.monitorDisableAllowed);
+    Row& applyAll = builder.addButton(
+        kIdApplyMonitorToAll, L"同步到全部显示器",
+        L"将当前显示器的模式、内嵌歌词长度、背景、Dock 位置与资源监视配置应用到全部已连接显示器。",
+        L"同步到全部");
+    applyAll.enabled = state.multiMonitorConnected;
+}
+
 void SettingsSections::createTaskbarModeRows() {
     const bool vertical = state.editingMonitorVertical;
     const bool monitorActive = !state.multiMonitorConnected || state.monitorEnabled;
-    addHeader(kTaskbarModePage, L"显示器配置");
-    Row& taskbarMonitor = addButton(
-        kTaskbarModePage, kIdTaskbarMonitor, L"当前配置显示器",
-        state.multiMonitorConnected
-            ? L"以下展示模式、背景与资源监视配置均仅对当前选中的显示器生效。"
-            : L"当前仅连接一台显示器；连接多台显示器后可分别为每台显示器设置不同模式与效果。",
-        state.taskbarMonitorLabel.c_str(), kRowTallH);
-    taskbarMonitor.enabled = state.multiMonitorConnected;
-    Row& monitorEnabled = addRow(
-        kTaskbarModePage, kIdMonitorEnabled, ControlKind::Toggle, L"在此显示器显示",
-        state.multiMonitorConnected
-            ? (state.monitorDisableAllowed
-                   ? L"关闭后仅隐藏该显示器，并保留它当前的模式与效果设置。"
-                   : L"至少保留一台显示器显示；如需全部关闭，请使用右键菜单中的「关闭任务栏歌词」。")
-            : L"单显示器下如需关闭，请使用右键菜单中的「关闭任务栏歌词」。",
-        40.0f, kRowTallH);
-    monitorEnabled.checked = monitorActive;
-    monitorEnabled.enabled =
-        state.multiMonitorConnected && (!monitorActive || state.monitorDisableAllowed);
-    Row& applyAll = addButton(
-        kTaskbarModePage, kIdApplyMonitorToAll, L"同步到全部显示器",
-        L"将当前显示器的模式、内嵌歌词长度、背景、Dock 位置与资源监视配置应用到全部已连接显示器。",
-        L"应用到全部", kRowTallH);
-    applyAll.enabled = state.multiMonitorConnected;
     addHeader(kTaskbarModePage, L"展示模式");
     addRadio(kTaskbarModePage, kIdTaskbarViewMode, L"任务栏歌词展示模式", nullptr,
              {L"内嵌", L"沉浸", L"Dock 模式", L"悬浮"}, std::clamp(state.taskbarViewMode, 0, 3),
@@ -465,6 +461,7 @@ void SettingsSections::createPerformanceRows() {
 
 void SettingsSections::create() {
     createDisplayRows();
+    createMonitorScopeRows();
     createTaskbarModeRows();
     createIdleRows();
     createBackgroundRows();
