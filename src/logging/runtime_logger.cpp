@@ -45,6 +45,7 @@ constexpr auto kCleanupInterval = std::chrono::hours(1);
 constexpr uint64_t kResourceMemoryDeltaBytes = 1024ull * 1024ull;
 
 std::atomic<RuntimeLogger*> g_activeLogger{nullptr};
+std::atomic<ForwardSink> g_forwardSink{nullptr};
 struct FrameSample {
     TaskbarFrameRate rate;
     uint64_t frames = 0;
@@ -892,6 +893,8 @@ void writef(const wchar_t* format, ...) {
         va_end(args);
         if (RuntimeLogger* logger = g_activeLogger.load(std::memory_order_acquire)) {
             logger->write(message);
+        } else if (ForwardSink sink = g_forwardSink.load(std::memory_order_acquire)) {
+            sink(message);
         } else {
             OutputDebugStringW(message.c_str());
             OutputDebugStringW(L"\n");
@@ -899,6 +902,10 @@ void writef(const wchar_t* format, ...) {
     } catch (...) {
         OutputDebugStringW(L"[logger] format failed\n");
     }
+}
+
+void setForwardSink(ForwardSink sink) {
+    g_forwardSink.store(sink, std::memory_order_release);
 }
 
 } // namespace runtime_log

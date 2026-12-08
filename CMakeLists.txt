@@ -97,6 +97,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/lyric/sources/soda_lyric_source.cpp
     src/media/playback_controller.cpp
     src/media/player_source.cpp
+    src/media/smtc_ipc.cpp
     src/media/track_identity.cpp
     src/settings/app_settings.cpp
     src/settings/display_rules.cpp
@@ -196,6 +197,8 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/text_effects_cache.cpp
     src/ui/taskbar/window_attachment.cpp
     src/media/smtc_monitor.cpp
+    src/media/smtc_host.cpp
+    src/media/smtc_host_process.cpp
     src/media/smtc/smtc_common.cpp
     src/media/smtc/qq_music_smtc_adapter.cpp
     src/media/smtc/netease_smtc_adapter.cpp
@@ -272,6 +275,7 @@ if(BUILD_TESTING)
         tests/lrc_parser_tests.cpp
         tests/lyric_sources_and_local_tests.cpp
         tests/settings_logic_tests.cpp
+        tests/smtc_ipc_tests.cpp
         tests/transition_and_state_tests.cpp
         tests/layout_and_sections_tests.cpp
         tests/playback_and_presentation_tests.cpp

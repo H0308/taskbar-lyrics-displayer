@@ -91,6 +91,10 @@ private:
 // 供已有模块把原来的控制台诊断输出统一写入当前运行日志。
 // logger 尚未启动时仍会输出到调试器，不会阻塞启动流程。
 void writef(const wchar_t* format, ...);
+// 本进程不启动日志器时的转发出口（SMTC 子进程把日志行交给主进程写入）。
+// 设置后，无活动日志器时 writef 改为调用该出口，不再输出到调试器。
+using ForwardSink = void (*)(const std::wstring& message);
+void setForwardSink(ForwardSink sink);
 void recordTaskbarFrame(uintptr_t window, const std::wstring& display, unsigned displayHz);
 void removeTaskbarFrameRate(uintptr_t window);
 

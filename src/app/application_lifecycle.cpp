@@ -2,6 +2,7 @@
 #include "app/application.h"
 #include "graphics/gdiplus_runtime.h"
 #include "logging/ui_timing.h"
+#include "media/smtc_host.h"
 #include "ui/dock_backdrop.h"
 #include <chrono>
 #include <condition_variable>
@@ -351,9 +352,6 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
             runtime_log::writef(L"[taskbar] started tray-only reason=taskbar-not-ready");
     }
 
-    monitor.setSourceTargetResolver([](const std::wstring& sourceId) {
-        return platform_icon::resolveSourceAudioTarget(SmtcPlayerType::Generic, sourceId);
-    });
     playback_.lyricProvider().setSourceTargetResolver([](const std::wstring& sourceId) {
         return platform_icon::resolveSourceAudioTarget(SmtcPlayerType::Generic, sourceId);
     });
@@ -457,7 +455,25 @@ struct StartupOptions {
     bool wantTaskbar = true;
     bool afterUiHang = false;
     DWORD restartParent = 0;
+    // SMTC 子进程：由主进程拉起，携带两条继承的匿名管道句柄。
+    bool smtcHost = false;
+    HANDLE smtcCommandPipe = nullptr;
+    HANDLE smtcEventPipe = nullptr;
 };
+
+bool parsePipeHandleArgument(const wchar_t* text, HANDLE& handle) {
+    try {
+        const std::wstring argument = text;
+        size_t parsed = 0;
+        const unsigned long long value = std::stoull(argument, &parsed);
+        if (parsed != argument.size() || value == 0)
+            return false;
+        handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(value));
+        return GetFileType(handle) == FILE_TYPE_PIPE;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
 
 StartupOptions parseStartupOptions() {
     StartupOptions options;
@@ -465,6 +481,13 @@ StartupOptions parseStartupOptions() {
     LPWSTR* verifyArgv = CommandLineToArgvW(GetCommandLineW(), &verifyArgc);
     if (verifyArgv) {
         for (int i = 1; i < verifyArgc; ++i) {
+            if (wcscmp(verifyArgv[i], L"--smtc-host") == 0) {
+                options.smtcHost = true;
+                options.valid = i + 2 < verifyArgc &&
+                                parsePipeHandleArgument(verifyArgv[i + 1], options.smtcCommandPipe) &&
+                                parsePipeHandleArgument(verifyArgv[i + 2], options.smtcEventPipe);
+                break;
+            }
             if (wcscmp(verifyArgv[i], L"--restart-parent") == 0 && i + 1 < verifyArgc) {
                 const std::wstring parentArgument = verifyArgv[++i];
                 try {
@@ -505,6 +528,13 @@ int runApplication() {
     const StartupOptions options = parseStartupOptions();
     if (!options.valid)
         return 1;
+    // SMTC 子进程不参与单实例检查，也不创建任何界面。
+    if (options.smtcHost) {
+        return smtc_host::run(options.smtcCommandPipe, options.smtcEventPipe,
+                              [](const std::wstring& sourceId) {
+            return platform_icon::resolveSourceAudioTarget(SmtcPlayerType::Generic, sourceId);
+        });
+    }
     if (options.verifyRelease) {
 #if defined(QQMUSICLYRIC_RELEASE_BUILD) && QQMUSICLYRIC_RELEASE_BUILD
         return 0;
