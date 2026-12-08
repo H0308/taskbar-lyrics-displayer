@@ -84,8 +84,7 @@ void saveCache(const std::wstring& path, const AiSyllableRequest& request,
         value["version"] = kCacheVersion;
         value["model"] = lyric_detail::toUtf8(request.service.model);
         value["lines"] = countsJson(result.counts);
-        std::ofstream file(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
-        file << value.dump(-1, ' ', false, json::error_handler_t::replace);
+        ai_chat::writeFileAtomic(path, value.dump(-1, ' ', false, json::error_handler_t::replace));
     } catch (...) {
     }
 }
@@ -100,7 +99,7 @@ constexpr char kSystemPrompt[] =
     "{\"lines\":[{\"i\":行号,\"counts\":[整数]}]}，不要输出 Markdown 代码块或其他说明。";
 
 void fetchFromService(const AiSyllableRequest& request, std::atomic<bool>& shutdown,
-                      AiSyllableResult& result) {
+                      const std::atomic<bool>& cancel, AiSyllableResult& result) {
     json lines = json::array();
     for (size_t i = 0; i < request.lines.size(); ++i) {
         if (request.lines[i].empty())
@@ -126,7 +125,7 @@ void fetchFromService(const AiSyllableRequest& request, std::atomic<bool>& shutd
     body["messages"].push_back(std::move(userMessage));
 
     const ai_chat::HttpResponse response =
-        ai_chat::postChatCompletion(request.service, body, shutdown, kRequestTimeoutMs);
+        ai_chat::postChatCompletion(request.service, body, shutdown, kRequestTimeoutMs, &cancel);
     result.httpStatus = response.statusCode;
     result.networkError = static_cast<int>(response.curlResult);
     std::string content;
@@ -192,18 +191,27 @@ bool parseResponse(const std::string& content,
 
 struct AiSyllableTimingProvider::Impl {
     struct Worker {
+        uint64_t id = 0;
         std::thread thread;
         std::shared_ptr<std::atomic<bool>> done = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     };
 
     std::atomic<bool> shutdown{false};
+    std::atomic<uint64_t> nextId{0};
     std::mutex mutex;
     std::vector<Worker> workers;
 
     ~Impl() {
         shutdown.store(true);
-        std::lock_guard<std::mutex> lock(mutex);
-        for (auto& worker : workers) {
+        std::vector<Worker> toJoin;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (auto& worker : workers)
+                worker.cancel->store(true);
+            toJoin = std::move(workers);
+        }
+        for (auto& worker : toJoin) {
             if (worker.thread.joinable())
                 worker.thread.join();
         }
@@ -220,6 +228,18 @@ struct AiSyllableTimingProvider::Impl {
         });
         workers.push_back(std::move(worker));
     }
+
+    void cancel(uint64_t id) {
+        if (id == 0)
+            return;
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& worker : workers) {
+            if (worker.id == id) {
+                worker.cancel->store(true);
+                break;
+            }
+        }
+    }
 };
 
 AiSyllableTimingProvider::AiSyllableTimingProvider() : impl_(std::make_unique<Impl>()) {
@@ -228,12 +248,20 @@ AiSyllableTimingProvider::AiSyllableTimingProvider() : impl_(std::make_unique<Im
 
 AiSyllableTimingProvider::~AiSyllableTimingProvider() = default;
 
-void AiSyllableTimingProvider::requestAsync(AiSyllableRequest request, ResultCallback cb) {
+void AiSyllableTimingProvider::cancelRequest(uint64_t id) {
+    if (impl_)
+        impl_->cancel(id);
+}
+
+uint64_t AiSyllableTimingProvider::requestAsync(AiSyllableRequest request, ResultCallback cb) {
     Impl* impl = impl_.get();
     Impl::Worker worker;
+    worker.id = ++impl->nextId;
+    const uint64_t requestId = worker.id;
     auto done = worker.done;
+    auto cancel = worker.cancel;
     worker.thread = std::thread([impl, request = std::move(request), cb = std::move(cb),
-                                 done]() mutable {
+                                 done, cancel]() mutable {
         DoneFlag doneFlag{done};
         const auto started = std::chrono::steady_clock::now();
         AiSyllableResult result;
@@ -244,8 +272,8 @@ void AiSyllableTimingProvider::requestAsync(AiSyllableRequest request, ResultCal
                 result.fromCache = true;
             } else {
                 result = {};
-                fetchFromService(request, impl->shutdown, result);
-                if (result.ok && !path.empty())
+                fetchFromService(request, impl->shutdown, *cancel, result);
+                if (result.ok && !path.empty() && !impl->shutdown.load() && !cancel->load())
                     saveCache(path, request, result);
             }
         } catch (...) {
@@ -267,8 +295,9 @@ void AiSyllableTimingProvider::requestAsync(AiSyllableRequest request, ResultCal
                             result.fromCache ? L"cache" : L"service", filled, requested,
                             static_cast<long long>(result.elapsedMs), result.httpStatus,
                             result.networkError, result.error.c_str());
-        if (!impl->shutdown.load() && cb)
+        if (!impl->shutdown.load() && !cancel->load() && cb)
             cb(std::move(result));
     });
     impl_->push(std::move(worker));
+    return requestId;
 }

@@ -200,7 +200,8 @@ void LyricEffectsRenderer::drawWordWaveText(D2D1_POINT_2F origin, ID2D1Brush* br
 bool LyricEffectsRenderer::lyricStarEnabled(int lineIndex) const {
     const bool singleLine = lineIndex == context_.outgoingLine ? !context_.outgoingDoubleLine
                                                                : !context_.currentDoubleLine;
-    return lineIndex >= 0 && static_cast<size_t>(lineIndex) < (*context_.lines).size() &&
+    return lineIndex >= 0 && context_.lines &&
+           static_cast<size_t>(lineIndex) < context_.lines->size() &&
            !(*context_.lines)[lineIndex].chars.empty() && singleLine &&
            context_.compactHeight <= 0.0f && (!context_.doubleLineEnabled || context_.vertical) &&
            context_.animations && !context_.minimal && !context_.stopped &&
@@ -219,8 +220,8 @@ const std::vector<KaraokeSpan>& LyricEffectsRenderer::lyricEffectTokens(int line
     cache = {};
     cache.layout = layout;
     cache.line = lineIndex;
-    if (!layout || width <= 0 || lineIndex < 0 ||
-        static_cast<size_t>(lineIndex) >= (*context_.lines).size())
+    if (!layout || width <= 0 || lineIndex < 0 || !context_.lines ||
+        static_cast<size_t>(lineIndex) >= context_.lines->size())
         return cache.tokens;
     cache.tokens = karaoke_timeline::buildSpans((*context_.lines)[lineIndex], layout);
     for (auto& token : cache.tokens) {
@@ -232,7 +233,8 @@ const std::vector<KaraokeSpan>& LyricEffectsRenderer::lyricEffectTokens(int line
 
 float LyricEffectsRenderer::lyricEffectProgress(int lineIndex) {
     // 预览、翻译和歌曲信息没有演唱行，不得驱逐旧行的时间轴缓存。
-    if (lineIndex < 0 || static_cast<size_t>(lineIndex) >= (*context_.lines).size())
+    if (lineIndex < 0 || !context_.lines ||
+        static_cast<size_t>(lineIndex) >= context_.lines->size())
         return 0.0f;
     return karaoke_timeline::progressX(lyricEffectTokens(lineIndex), context_.positionMs);
 }

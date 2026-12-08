@@ -79,8 +79,7 @@ void saveCache(const std::wstring& path, const AiTrackMatchRequest& request,
         value["found"] = result.found;
         value["title"] = lyric_detail::toUtf8(result.title);
         value["artist"] = lyric_detail::toUtf8(result.artist);
-        std::ofstream file(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
-        file << value.dump(2, ' ', false, json::error_handler_t::replace);
+        ai_chat::writeFileAtomic(path, value.dump(2, ' ', false, json::error_handler_t::replace));
     } catch (...) {
     }
 }
@@ -95,7 +94,7 @@ constexpr char kSystemPrompt[] =
     "不要输出 Markdown 代码块或其他说明。";
 
 void fetchFromService(const AiTrackMatchRequest& request, std::atomic<bool>& shutdown,
-                      AiTrackMatchResult& result) {
+                      const std::atomic<bool>& cancel, AiTrackMatchResult& result) {
     json input;
     input["title"] = lyric_detail::toUtf8(request.title);
     input["artist"] = lyric_detail::toUtf8(request.artist);
@@ -117,7 +116,7 @@ void fetchFromService(const AiTrackMatchRequest& request, std::atomic<bool>& shu
     body["messages"].push_back(std::move(userMessage));
 
     const ai_chat::HttpResponse response =
-        ai_chat::postChatCompletion(request.service, body, shutdown, kRequestTimeoutMs);
+        ai_chat::postChatCompletion(request.service, body, shutdown, kRequestTimeoutMs, &cancel);
     result.httpStatus = response.statusCode;
     result.networkError = static_cast<int>(response.curlResult);
     std::string content;
@@ -183,18 +182,27 @@ bool parseResponse(const std::string& content, bool& found, std::wstring& title,
 
 struct AiTrackMatchProvider::Impl {
     struct Worker {
+        uint64_t id = 0;
         std::thread thread;
         std::shared_ptr<std::atomic<bool>> done = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     };
 
     std::atomic<bool> shutdown{false};
+    std::atomic<uint64_t> nextId{0};
     std::mutex mutex;
     std::vector<Worker> workers;
 
     ~Impl() {
         shutdown.store(true);
-        std::lock_guard<std::mutex> lock(mutex);
-        for (auto& worker : workers) {
+        std::vector<Worker> toJoin;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (auto& worker : workers)
+                worker.cancel->store(true);
+            toJoin = std::move(workers);
+        }
+        for (auto& worker : toJoin) {
             if (worker.thread.joinable())
                 worker.thread.join();
         }
@@ -211,6 +219,18 @@ struct AiTrackMatchProvider::Impl {
         });
         workers.push_back(std::move(worker));
     }
+
+    void cancel(uint64_t id) {
+        if (id == 0)
+            return;
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& worker : workers) {
+            if (worker.id == id) {
+                worker.cancel->store(true);
+                break;
+            }
+        }
+    }
 };
 
 AiTrackMatchProvider::AiTrackMatchProvider() : impl_(std::make_unique<Impl>()) {
@@ -219,12 +239,20 @@ AiTrackMatchProvider::AiTrackMatchProvider() : impl_(std::make_unique<Impl>()) {
 
 AiTrackMatchProvider::~AiTrackMatchProvider() = default;
 
-void AiTrackMatchProvider::requestAsync(AiTrackMatchRequest request, ResultCallback cb) {
+void AiTrackMatchProvider::cancelRequest(uint64_t id) {
+    if (impl_)
+        impl_->cancel(id);
+}
+
+uint64_t AiTrackMatchProvider::requestAsync(AiTrackMatchRequest request, ResultCallback cb) {
     Impl* impl = impl_.get();
     Impl::Worker worker;
+    worker.id = ++impl->nextId;
+    const uint64_t requestId = worker.id;
     auto done = worker.done;
+    auto cancel = worker.cancel;
     worker.thread = std::thread([impl, request = std::move(request), cb = std::move(cb),
-                                 done]() mutable {
+                                 done, cancel]() mutable {
         DoneFlag doneFlag{done};
         const auto started = std::chrono::steady_clock::now();
         AiTrackMatchResult result;
@@ -235,8 +263,8 @@ void AiTrackMatchProvider::requestAsync(AiTrackMatchRequest request, ResultCallb
                 result.fromCache = true;
             } else {
                 result = {};
-                fetchFromService(request, impl->shutdown, result);
-                if (result.ok && !path.empty())
+                fetchFromService(request, impl->shutdown, *cancel, result);
+                if (result.ok && !path.empty() && !impl->shutdown.load() && !cancel->load())
                     saveCache(path, request, result);
             }
             if (result.ok)
@@ -256,8 +284,9 @@ void AiTrackMatchProvider::requestAsync(AiTrackMatchRequest request, ResultCallb
                             request.title.c_str(), request.artist.c_str(), result.title.c_str(),
                             result.artist.c_str(), static_cast<long long>(result.elapsedMs),
                             result.httpStatus, result.networkError, result.error.c_str());
-        if (!impl->shutdown.load() && cb)
+        if (!impl->shutdown.load() && !cancel->load() && cb)
             cb(std::move(result));
     });
     impl_->push(std::move(worker));
+    return requestId;
 }

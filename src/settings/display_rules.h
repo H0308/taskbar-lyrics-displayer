@@ -31,7 +31,8 @@ struct DisplayConstraints {
     bool minimal;
     bool spectrumAllowed;
 };
-DisplayConstraints resolveConstraints(const AppSettings& settings, RenderMode mode, bool vertical);
+DisplayConstraints resolveConstraints(const AppSettings& settings, RenderMode mode, bool vertical,
+                                      TaskbarViewMode viewMode);
 // 悬浮窗口只承载歌词与歌曲信息，不显示频谱；频谱偏好保留，切回其他模式后恢复。
 bool spectrumRequested(const AppSettings& settings, RenderMode mode, bool vertical,
                        TaskbarViewMode viewMode);

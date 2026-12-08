@@ -196,8 +196,6 @@ void SettingsSections::updateImmersiveRowsEnabled() {
     if (auto* row = findRow(kIdDockResourceHideLabels))
         row->enabled = resourceExtrasEnabled && anyResourceMetric;
     updateMediaControlRowsEnabled();
-    if (auto* row = findRow(kIdAlignment))
-        row->enabled = state.anyHorizontalEmbeddedHostActive;
 }
 
 void SettingsSections::syncResourceMetricsRow(bool enabled, bool appBarEnabled) {
@@ -627,7 +625,6 @@ void SettingsSections::update(const SettingsState& s) {
     syncIdleRows(s);
     syncDisplayRows(s);
     syncTaskbarModeRows(s);
-    settings_ui::updateSpectrumRows(rows[kSpectrumPage], s);
     syncBackgroundRows(s);
     syncMediaControlRows(s);
     syncPlayerRows(s);
@@ -636,7 +633,6 @@ void SettingsSections::update(const SettingsState& s) {
     settings_ui::updateLyricRows(rows[kLyricsPage], s);
     settings_ui::updateAiRows(rows[kAiPage], s);
     updateCacheCleanupRow();
-    updateImmersiveRowsEnabled();
 }
 
 const Row* SettingsSections::findRow(int id) const {

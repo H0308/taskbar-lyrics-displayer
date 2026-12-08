@@ -17,16 +17,16 @@ TEST_CASE("display_rules.constraints_and_lyric_conflict_resolution") {
     settings.spectrumOn_ = true;
     settings.taskbarViewMode_ = TaskbarViewMode::Embedded;
 
-    const auto normalHorizontal =
-        display_rules::resolveConstraints(settings, RenderMode::Normal, false);
+    const auto normalHorizontal = display_rules::resolveConstraints(
+        settings, RenderMode::Normal, false, settings.taskbarViewMode_);
     EXPECT_FALSE(normalHorizontal.vertical);
     EXPECT_FALSE(normalHorizontal.minimal);
     EXPECT_TRUE(normalHorizontal.spectrumAllowed);
     EXPECT_TRUE(display_rules::spectrumRequested(settings, RenderMode::Normal, false,
                                                  settings.taskbarViewMode_));
 
-    const auto normalVertical =
-        display_rules::resolveConstraints(settings, RenderMode::Normal, true);
+    const auto normalVertical = display_rules::resolveConstraints(
+        settings, RenderMode::Normal, true, settings.taskbarViewMode_);
     EXPECT_TRUE(normalVertical.vertical);
     EXPECT_FALSE(normalVertical.minimal);
 
@@ -42,13 +42,25 @@ TEST_CASE("display_rules.constraints_and_lyric_conflict_resolution") {
 
     // AppBar 模式固定水平，不受原任务栏竖向影响
     settings.taskbarViewMode_ = TaskbarViewMode::AppBar;
-    const auto appBarOnVertical =
-        display_rules::resolveConstraints(settings, RenderMode::Normal, true);
+    const auto appBarOnVertical = display_rules::resolveConstraints(
+        settings, RenderMode::Normal, true, settings.taskbarViewMode_);
     EXPECT_FALSE(appBarOnVertical.vertical);
     EXPECT_TRUE(appBarOnVertical.spectrumAllowed);
 
-    const auto minimalMode =
-        display_rules::resolveConstraints(settings, RenderMode::Minimal, false);
+    // 多显示器：主屏为 AppBar 时，副屏的竖向任务栏依然应用竖向限制且不显示频谱
+    const auto secondaryVertical = display_rules::resolveConstraints(
+        settings, RenderMode::Normal, true, TaskbarViewMode::Embedded);
+    EXPECT_TRUE(secondaryVertical.vertical);
+    EXPECT_FALSE(secondaryVertical.spectrumAllowed);
+    EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Normal, true,
+                                                  TaskbarViewMode::Embedded));
+    // 悬浮模式（含透明条与胶囊）始终不显示频谱，但不覆盖用户偏好
+    EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Normal, false,
+                                                  TaskbarViewMode::Floating));
+    EXPECT_TRUE(settings.spectrumOn_);
+
+    const auto minimalMode = display_rules::resolveConstraints(
+        settings, RenderMode::Minimal, false, settings.taskbarViewMode_);
     EXPECT_TRUE(minimalMode.minimal);
     EXPECT_FALSE(minimalMode.spectrumAllowed);
     EXPECT_FALSE(display_rules::spectrumRequested(settings, RenderMode::Minimal, false,

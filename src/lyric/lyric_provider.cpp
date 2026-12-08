@@ -1641,10 +1641,10 @@ cache_cleanup::FileRule LyricProvider::manualOverrideFileRule() const {
     return {impl_->overrideDir, L"", L".json", L""};
 }
 
-cache_cleanup::RemovalResult LyricProvider::clearManualOverrides() {
+cache_cleanup::FileRule LyricProvider::clearManualOverridesMemory() {
     std::lock_guard<std::mutex> lk(impl_->mtx);
     impl_->manualOverrides.clear();
-    return cache_cleanup::removeFiles({{impl_->overrideDir, L"", L".json", L""}});
+    return {impl_->overrideDir, L"", L".json", L""};
 }
 
 void LyricProvider::setQqLocalLyricsConfig(bool enabled, const std::wstring& dir) {

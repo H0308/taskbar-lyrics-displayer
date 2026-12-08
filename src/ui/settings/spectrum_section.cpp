@@ -23,7 +23,10 @@ std::wstring spectrumHostHint(const SettingsState& s) {
 std::vector<Row> createSpectrumRows(const SettingsState& state) {
     std::vector<Row> rows;
     RowBuilder builder(rows);
-    const bool vertical = state.verticalTaskbar && state.spectrumHostAvailable;
+    const bool editingVerticalNonAppBar =
+        state.editingMonitorVertical &&
+        state.taskbarViewMode != static_cast<int>(TaskbarViewMode::AppBar);
+    const bool vertical = editingVerticalNonAppBar && state.spectrumHostAvailable;
     const bool minimal = state.renderMode == kRenderModeMinimal;
     const bool spectrumEnabled = !minimal && !vertical;
     builder.addHeader(L"启用与配色");
@@ -73,8 +76,11 @@ std::vector<Row> createSpectrumRows(const SettingsState& state) {
 }
 void updateSpectrumRows(std::vector<Row>& rows, const SettingsState& s) {
     auto findRow = [&](int id) { return settings_ui::findRow(rows, id); };
-    // 竖向胶囊同样属于悬浮模式：只按悬浮规则置灰并保留配置，不按竖向任务栏清空显示值。
-    const bool vertical = s.verticalTaskbar && s.spectrumHostAvailable;
+    // 竖向胶囊同样属于悬浮模式：只按悬浮规则置灰并保留配置，不按竖向任务栏清空显示值；
+    // 非悬浮显示器按当前配置显示器的方向（且排除 AppBar）判断是否支持频谱。
+    const bool editingVerticalNonAppBar =
+        s.editingMonitorVertical && s.taskbarViewMode != static_cast<int>(TaskbarViewMode::AppBar);
+    const bool vertical = editingVerticalNonAppBar && s.spectrumHostAvailable;
     const bool minimal = s.renderMode == kRenderModeMinimal;
     // 悬浮模式只置灰、不改显示值，让用户看到并保留已有配置。
     const bool available = !minimal && !vertical && s.spectrumHostAvailable;

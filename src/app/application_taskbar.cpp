@@ -135,9 +135,33 @@ bool App::anyHorizontalEmbeddedHostConfigured() const {
                !taskbarVertical_;
     for (const auto& display : displays) {
         const auto profile = monitorSettingsForDisplay(display);
-        // 悬浮模式不受系统任务栏方向影响，始终使用横向排版。
-        if (profile.viewMode == TaskbarViewMode::Floating)
+        if (profile.viewMode == TaskbarViewMode::Floating) {
+            if (!(profile.floating.style == FloatingStyle::Capsule &&
+                  profile.floating.capsuleVertical))
+                return true;
+            continue;
+        }
+        const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
+        if (!vertical &&
+            display_rules::effectiveTaskbarViewMode(profile.viewMode, false) ==
+                TaskbarViewMode::Embedded)
             return true;
+    }
+    return false;
+}
+
+bool App::anyAlignmentEditableHostConfigured() const {
+    const auto displays = desiredTaskbarDisplays(monitor.snapshot());
+    if (displays.empty())
+        return settings_.taskbarViewMode_ == TaskbarViewMode::Embedded && !taskbarVertical_;
+    for (const auto& display : displays) {
+        const auto profile = monitorSettingsForDisplay(display);
+        if (profile.viewMode == TaskbarViewMode::Floating) {
+            if (profile.floating.style == FloatingStyle::Capsule &&
+                !profile.floating.capsuleVertical)
+                return true;
+            continue;
+        }
         const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
         if (!vertical &&
             display_rules::effectiveTaskbarViewMode(profile.viewMode, false) ==
@@ -346,6 +370,9 @@ void App::applyMonitorSettingsToAll() {
             applyEffectiveTaskbarSettings();
             publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
         }
+        syncSpectrumWithMode();
+        if (fullscreenRenderModeActive_)
+            syncFullscreenRenderMode(true);
     }
     runtime_log::writef(L"[action][setting] apply-monitor-settings-to-all source=%s",
                         sourceId.c_str());
@@ -586,11 +613,17 @@ void App::syncSpectrumWithMode() {
 }
 
 void App::tryRestoreSpectrumAfterNoSpace() {
-    if (!taskbarSpectrumSuppressedForNoSpace_ || taskbarSpectrumRestoring_ ||
-        !display_rules::spectrumRequested(settings_, effectiveRenderModeForHost(taskbarHost.get()),
-                                          taskbarVertical_,
-                                          monitorSettingsForHost(taskbarHost.get()).viewMode) ||
-        !taskbarHost)
+    if (!taskbarSpectrumSuppressedForNoSpace_ || taskbarSpectrumRestoring_ || !taskbarHost)
+        return;
+    bool anyRequested = false;
+    forEachHost([&](TaskbarHost* host) {
+        if (display_rules::spectrumRequested(settings_, effectiveRenderModeForHost(host),
+                                             host->isVerticalTaskbar(),
+                                             monitorSettingsForHost(host).viewMode)) {
+            anyRequested = true;
+        }
+    });
+    if (!anyRequested)
         return;
 
     // 频谱本身会扩大任务栏歌词窗口；恢复空间时先试着恢复用户设置，

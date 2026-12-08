@@ -155,8 +155,16 @@ public:
                        std::function<void()> coverChanged);
     const PlaybackState& state() const { return state_; }
     LyricProvider& lyricProvider() { return provider; }
-    AiSecondaryLyricProvider& aiSecondaryProvider() { return aiProvider_; }
-    AiTrackMatchProvider& aiTrackMatchProvider() { return aiTrackMatchProvider_; }
+    uint64_t requestManualAiSecondary(AiSecondaryRequest request,
+                                      AiSecondaryLyricProvider::ResultCallback cb);
+    void cancelManualAiSecondary(uint64_t token);
+    uint64_t requestManualAiTrackMatch(AiTrackMatchRequest request,
+                                       AiTrackMatchProvider::ResultCallback cb);
+    void cancelManualAiTrackMatch(uint64_t token);
+    void listAiModelsAsync(AiServiceConfig service,
+                           AiSecondaryLyricProvider::ModelListCallback cb);
+    void testAiConnectionAsync(AiServiceConfig service,
+                               AiSecondaryLyricProvider::ConnectionCallback cb);
     void setTimerWindow(HWND window) { timerWindow_ = window; }
     void setAiTrackMatchSource(AiTrackMatchSource source) {
         aiTrackMatchSource_ = std::move(source);
@@ -208,7 +216,7 @@ public:
     // 改为显示接口内容并作废在途请求；返回显示内容是否变化。
     bool showSourceSecondary(AiSecondaryKind kind);
     // 作废在途请求，保留当前显示内容。
-    void cancelAiSecondary(AiSecondaryKind kind) { aiSecondaryTaskMutable(kind).pending = false; }
+    void cancelAiSecondary(AiSecondaryKind kind);
     // 当前歌词已加载且本份歌词未请求过 AI 音节估算。
     bool aiSyllablesRequestable() const;
     // 为未带逐字时间轴且含外文的行请求音节估算；没有需要估算的行时不发起。返回是否已发起请求。
@@ -251,4 +259,7 @@ private:
     AiSecondaryLyricProvider aiProvider_;
     AiTrackMatchProvider aiTrackMatchProvider_;
     AiSyllableTimingProvider aiSyllableProvider_;
+    uint64_t activeAiSecondaryToken_[2]{};
+    uint64_t activeAiTrackMatchToken_ = 0;
+    uint64_t activeAiSyllablesToken_ = 0;
 };

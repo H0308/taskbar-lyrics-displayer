@@ -67,8 +67,6 @@ private:
         float verticalMinWidth = 0.0f;
         float verticalLineHeight = 0.0f;
         float trailingInkOverhang = 0.0f;
-        // 溢出测试：
-        // std::vector<std::wstring> widestValues;
     };
     std::vector<Reading> readings() const;
     std::vector<DockResourceRow> rows() const;
@@ -99,8 +97,6 @@ private:
     float verticalMinWidth_ = 0.0f;
     float verticalLineHeight_ = 0.0f;
     float trailingInkOverhang_ = 0.0f;
-    // 溢出测试：
-    // std::vector<std::wstring> placeholderValues_;
     bool compact_ = false;
     bool vertical_ = false;
     bool transientLabelActive_ = false;

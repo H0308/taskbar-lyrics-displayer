@@ -114,6 +114,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/settings/sections_disabled.cpp
     src/ui/settings/sections_state.cpp
     src/ui/settings/spectrum_section.cpp
+    src/ui/taskbar/floating_controller.cpp
     src/ui/taskbar/interaction.cpp
     src/ui/taskbar/karaoke_timeline.cpp
     src/ui/taskbar/karaoke_tracker.cpp
@@ -160,6 +161,7 @@ add_executable(WindowsTaskbarLyrics
     src/main.cpp
     src/ui/taskbar/resource_panel.cpp
     src/ui/taskbar/cover_image.cpp
+    src/ui/taskbar/floating_renderer.cpp
     src/ui/taskbar/lyric_text_renderer.cpp
     src/ui/ui_dispatcher.cpp
     src/ui/settings/search_palette.cpp

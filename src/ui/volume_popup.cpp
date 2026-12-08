@@ -305,7 +305,7 @@ struct VolumePopup::Impl {
         TrackMouseEvent(&tme);
     }
 
-    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE:
             return 0;
@@ -429,13 +429,17 @@ struct VolumePopup::Impl {
             hide();
             return 0;
         case WM_DESTROY:
-            KillTimer(hwnd, kHideTimer);
+            KillTimer(h, kHideTimer);
             releaseResources();
             renderer.releaseAll();
             hwnd = nullptr;
             return 0;
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            hwnd = nullptr;
+            break;
         }
-        return DefWindowProcW(hwnd, msg, wp, lp);
+        return DefWindowProcW(h, msg, wp, lp);
     }
 
     static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -449,7 +453,7 @@ struct VolumePopup::Impl {
             self = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         }
         if (self)
-            return self->handle(msg, wp, lp);
+            return self->handle(h, msg, wp, lp);
         return DefWindowProcW(h, msg, wp, lp);
     }
 };

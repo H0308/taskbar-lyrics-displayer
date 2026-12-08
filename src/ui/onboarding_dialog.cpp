@@ -130,7 +130,7 @@ struct OnboardingDialog::Impl {
             self = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         }
         if (self)
-            return self->handle(msg, wp, lp);
+            return self->handle(h, msg, wp, lp);
         return DefWindowProcW(h, msg, wp, lp);
     }
 
@@ -463,7 +463,7 @@ struct OnboardingDialog::Impl {
         surface.invalidate();
     }
 
-    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE:
             backdrop = fluent::styleDialogWindow(hwnd);
@@ -537,16 +537,23 @@ struct OnboardingDialog::Impl {
             const float s = scale();
             const Card* card = cardAt(GET_X_LPARAM(lp) / s, GET_Y_LPARAM(lp) / s);
             pressedCard = card && card->clickable() ? card->id : 0;
+            if (pressedCard != 0)
+                SetCapture(h);
             return 0;
         }
         case WM_LBUTTONUP: {
             const float s = scale();
             const Card* card = cardAt(GET_X_LPARAM(lp) / s, GET_Y_LPARAM(lp) / s);
             const int pressed = std::exchange(pressedCard, 0);
+            if (GetCapture() == h)
+                ReleaseCapture();
             if (card && card->clickable() && card->id == pressed)
                 activateCard(pressed);
             return 0;
         }
+        case WM_CAPTURECHANGED:
+            pressedCard = 0;
+            return 0;
         case WM_COMMAND:
             if (HIWORD(wp) != BN_CLICKED)
                 return 0;
@@ -578,8 +585,12 @@ struct OnboardingDialog::Impl {
                 PostMessageW(parent, kMsgDialogClosed,
                              static_cast<WPARAM>(DialogKind::Onboarding), 0);
             return 0;
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            hwnd = nullptr;
+            break;
         }
-        return DefWindowProcW(hwnd, msg, wp, lp);
+        return DefWindowProcW(h, msg, wp, lp);
     }
 };
 
@@ -606,7 +617,8 @@ void OnboardingDialog::show() {
         return;
     ShowWindow(impl_->hwnd, SW_SHOW);
     SetForegroundWindow(impl_->hwnd);
-    SetFocus(impl_->nextButton.hwnd());
+    SetFocus(impl_->step + 1 >= kStepCount ? impl_->finishButton.hwnd()
+                                         : impl_->nextButton.hwnd());
 }
 
 void OnboardingDialog::updateState(const OnboardingState& state) {

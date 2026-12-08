@@ -92,4 +92,7 @@ FloatingDockEdge floatingEdgeContact(const RECT& work, const WindowPlacement& wi
 // 拖动松手后按窗口中心推导当前样式的新位置偏好。
 FloatingLayout floatingLayoutAt(const RECT& work, const WindowPlacement& window,
                                 FloatingLayout layout);
+bool sameWindowGeometry(const WindowPlacement& a, const WindowPlacement& b);
+WindowPlacement interpolateWindowPlacement(const WindowPlacement& from,
+                                           const WindowPlacement& to, float t);
 } // namespace taskbar_detail

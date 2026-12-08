@@ -6,6 +6,7 @@
 namespace credential_store {
 
 bool read(const std::wstring& target, std::string& blob) {
+    blob.clear();
     PCREDENTIALW credential = nullptr;
     if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &credential) || !credential)
         return false;

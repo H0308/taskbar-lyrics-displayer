@@ -82,6 +82,7 @@ void PlaybackController::closeSession() {
     state_.lyricLoading_ = false;
     cancelLyricDebounce();
     ++state_.requestGeneration_;
+    aiTrackMatchProvider_.cancelRequest(std::exchange(activeAiTrackMatchToken_, 0));
     releaseCurrentResources();
     state_.hasAlbumColor_ = false;
 }
@@ -214,8 +215,9 @@ TrackChange PlaybackController::updateTrack(const SmtcSnapshot& snap) {
             cancelLyricDebounce();
             startLyricRequest(snap);
         } else if (timerWindow_) {
-            // QQ：等 SMTC 切歌事件批合并后再请求；期间 state_.lyricLoading_ 保持 true，
-            // 界面停留在「歌词加载中…」而不是闪「暂无歌词」。
+            // QQ：等 SMTC 切歌事件批合并后再请求；立即递增请求代次以作废旧曲在途结果，
+            // 同时保持 state_.lyricLoading_ 为 true 避免闪烁「暂无歌词」。
+            ++state_.requestGeneration_;
             if (state_.lyricDebounceArmed_)
                 KillTimer(timerWindow_, kTimerLyricDebounce);
             state_.lyricDebounceDeadline_ = GetTickCount64() + 8000;
@@ -347,6 +349,7 @@ void PlaybackController::releaseCurrentLyrics() {
     state_.currentLyricLoadMs_ = 0;
     state_.lyricDiagnostics_.clear();
     updateLyricCapabilities({});
+    aiTrackMatchProvider_.cancelRequest(std::exchange(activeAiTrackMatchToken_, 0));
     resetAiSecondary();
 }
 
@@ -660,7 +663,9 @@ bool PlaybackController::requestAiTrackMatch(const AiTrackMatchOptions& options,
     };
     runtime_log::writef(L"[lyric][ai-match] request title=\"%ls\" artist=\"%ls\": %s",
                         snap.title.c_str(), snap.artist.c_str(), state_.currentKey.c_str());
-    aiTrackMatchProvider_.requestAsync(std::move(request), std::move(postResult));
+    aiTrackMatchProvider_.cancelRequest(std::exchange(activeAiTrackMatchToken_, 0));
+    activeAiTrackMatchToken_ =
+        aiTrackMatchProvider_.requestAsync(std::move(request), std::move(postResult));
     return true;
 }
 
@@ -703,6 +708,7 @@ void PlaybackController::discardAiTrackMatch() {
         state_.aiTrackMatch_.requestGeneration != state_.requestGeneration_)
         return;
     state_.aiTrackMatch_.pending = false;
+    aiTrackMatchProvider_.cancelRequest(std::exchange(activeAiTrackMatchToken_, 0));
     runtime_log::writef(L"[lyric][ai-match] discarded: %s", state_.currentKey.c_str());
     if (state_.aiTrackMatch_.identifyFirst) {
         const SmtcSnapshot snap = snapshot_();
@@ -796,6 +802,9 @@ const AiSecondaryTaskState& PlaybackController::aiSecondaryTask(AiSecondaryKind 
 }
 
 void PlaybackController::resetAiSecondary() {
+    for (uint64_t& token : activeAiSecondaryToken_)
+        aiProvider_.cancelRequest(std::exchange(token, 0));
+    aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
     state_.aiTranslation_ = {};
     state_.aiRomanization_ = {};
     state_.aiSyllables_ = {};
@@ -890,7 +899,10 @@ bool PlaybackController::requestAiSecondary(AiSecondaryKind kind, const AiServic
                         kind == AiSecondaryKind::Translation ? L"translation" : L"romanization",
                         aiTranslationStyleCode(version.style), retryFailed ? 1 : 0,
                         request.lines.size(), state_.currentKey.c_str());
-    aiProvider_.requestAsync(std::move(request), std::move(postResult));
+    const size_t slot = kind == AiSecondaryKind::Translation ? 0 : 1;
+    aiProvider_.cancelRequest(std::exchange(activeAiSecondaryToken_[slot], 0));
+    activeAiSecondaryToken_[slot] =
+        aiProvider_.requestAsync(std::move(request), std::move(postResult));
     return true;
 }
 
@@ -932,9 +944,15 @@ void PlaybackController::onAiSecondaryReady(std::unique_ptr<AiSecondaryPayload> 
     logState_(snap);
 }
 
+void PlaybackController::cancelAiSecondary(AiSecondaryKind kind) {
+    aiSecondaryTaskMutable(kind).pending = false;
+    const size_t slot = kind == AiSecondaryKind::Translation ? 0 : 1;
+    aiProvider_.cancelRequest(std::exchange(activeAiSecondaryToken_[slot], 0));
+}
+
 bool PlaybackController::showSourceSecondary(AiSecondaryKind kind) {
     const bool translation = kind == AiSecondaryKind::Translation;
-    aiSecondaryTaskMutable(kind).pending = false;
+    cancelAiSecondary(kind);
     SecondaryVersion& shown = translation ? state_.shownTranslation_ : state_.shownRomanization_;
     if (!shown.ai)
         return false;
@@ -995,7 +1013,9 @@ bool PlaybackController::requestAiSyllables(const AiServiceConfig& service,
     };
     runtime_log::writef(L"[lyric][ai-syllable] request lines=%zu: %s", requested,
                         state_.currentKey.c_str());
-    aiSyllableProvider_.requestAsync(std::move(request), std::move(postResult));
+    aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
+    activeAiSyllablesToken_ =
+        aiSyllableProvider_.requestAsync(std::move(request), std::move(postResult));
     return true;
 }
 
@@ -1028,6 +1048,7 @@ void PlaybackController::onAiSyllablesReady(std::unique_ptr<AiSyllablePayload> p
 }
 
 void PlaybackController::clearAiSyllables() {
+    aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
     state_.aiSyllables_ = {};
     bool changed = false;
     for (auto& line : state_.currentLyrics_) {
@@ -1036,4 +1057,32 @@ void PlaybackController::clearAiSyllables() {
     }
     if (changed)
         publish_(snapshot_(), {.lyricsChanged = true});
+}
+
+uint64_t PlaybackController::requestManualAiSecondary(
+    AiSecondaryRequest request, AiSecondaryLyricProvider::ResultCallback cb) {
+    return aiProvider_.requestAsync(std::move(request), std::move(cb));
+}
+
+void PlaybackController::cancelManualAiSecondary(uint64_t token) {
+    aiProvider_.cancelRequest(token);
+}
+
+uint64_t PlaybackController::requestManualAiTrackMatch(
+    AiTrackMatchRequest request, AiTrackMatchProvider::ResultCallback cb) {
+    return aiTrackMatchProvider_.requestAsync(std::move(request), std::move(cb));
+}
+
+void PlaybackController::cancelManualAiTrackMatch(uint64_t token) {
+    aiTrackMatchProvider_.cancelRequest(token);
+}
+
+void PlaybackController::listAiModelsAsync(AiServiceConfig service,
+                                           AiSecondaryLyricProvider::ModelListCallback cb) {
+    aiProvider_.listModelsAsync(std::move(service), std::move(cb));
+}
+
+void PlaybackController::testAiConnectionAsync(AiServiceConfig service,
+                                               AiSecondaryLyricProvider::ConnectionCallback cb) {
+    aiProvider_.testConnectionAsync(std::move(service), std::move(cb));
 }

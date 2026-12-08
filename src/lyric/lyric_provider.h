@@ -170,8 +170,8 @@ public:
 
     // 手动歌词文件的匹配规则，供统计占用。
     cache_cleanup::FileRule manualOverrideFileRule() const;
-    // 删除全部手动歌词文件并清空已载入的记录；持锁执行，避免删除期间被请求重新载入。
-    cache_cleanup::RemovalResult clearManualOverrides();
+    // 清空已载入的手动歌词记录并返回待清理的文件规则；实际删盘由后台清理线程执行，不在持锁期间阻塞。
+    cache_cleanup::FileRule clearManualOverridesMemory();
 
     // 设置 QQ 音乐本地 QRC 来源；仅影响 QQ 请求，未启用或目录为空时保持原有在线链路。
     void setQqLocalLyricsConfig(bool enabled, const std::wstring& dir);

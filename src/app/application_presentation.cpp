@@ -73,7 +73,7 @@ void App::updateRuntimeLogState(const SmtcSnapshot& snap) {
         if (state.currentHasTranslation_)
             format += anyLine(&LyricLine::translationAi)
                           ? std::wstring(L" · 翻译（AI 生成 · ") +
-                                aiTranslationStyleLabel(settings_.aiTranslationStyle_) + L"）"
+                                aiTranslationStyleLabel(state.shownTranslation_.style) + L"）"
                           : std::wstring(L" · 翻译");
         if (state.currentHasRomanization_)
             format += anyLine(&LyricLine::romanizationAi) ? L" · 罗马音（AI 生成）" : L" · 罗马音";

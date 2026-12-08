@@ -746,7 +746,14 @@ std::vector<cache_cleanup::FileRule> RuntimeLogger::historyFileRules() const {
     if (!directoryCopy.empty())
         rules.push_back({directoryCopy, kLogPrefix, kLogExtension, sessionCopy});
     const std::wstring legacy = legacyDefaultDirectory();
-    if (!legacy.empty() && _wcsicmp(legacy.c_str(), directoryCopy.c_str()) != 0)
+    auto stripTrailingSlash = [](std::wstring path) {
+        while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/'))
+            path.pop_back();
+        return path;
+    };
+    if (!legacy.empty() &&
+        _wcsicmp(stripTrailingSlash(legacy).c_str(),
+                 stripTrailingSlash(directoryCopy).c_str()) != 0)
         rules.push_back({legacy, kLogPrefix, kLogExtension, sessionCopy});
     return rules;
 }

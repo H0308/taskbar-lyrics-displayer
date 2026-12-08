@@ -46,8 +46,30 @@ void App::applyCoverEffect(bool vinyl) {
     commitAppearanceSettings();
 }
 
+bool App::editingMonitorAllowsSpectrum() const {
+    const auto displays = enumerateTaskbarDisplays();
+    const std::wstring editingId = resolveEditingMonitorDeviceName(displays);
+    const auto editingDisplayIt =
+        std::find_if(displays.begin(), displays.end(),
+                     [&](const auto& item) { return item.deviceName == editingId; });
+    const MonitorTaskbarSettings editingProfile =
+        editingDisplayIt != displays.end() ? monitorSettingsForDisplay(*editingDisplayIt)
+                                           : monitorSettingsForDevice(editingId);
+    if (editingProfile.viewMode == TaskbarViewMode::Floating)
+        return false;
+    const TaskbarHost* editingHost = findHostForMonitor(editingId);
+    const bool editingVertical =
+        editingHost ? editingHost->isVerticalSystemTaskbar()
+                    : (editingDisplayIt != displays.end()
+                           ? (editingDisplayIt->taskbarWindow && !editingDisplayIt->horizontalTaskbar)
+                           : taskbarVertical_);
+    if (editingVertical && editingProfile.viewMode != TaskbarViewMode::AppBar)
+        return false;
+    return true;
+}
+
 void App::applySpectrumOn(bool on) {
-    if (taskbarVertical_)
+    if (!editingMonitorAllowsSpectrum())
         return;
     settings_.spectrumOn_ = on;
     if (settings_.spectrumOn_)
@@ -58,7 +80,7 @@ void App::applySpectrumOn(bool on) {
 }
 
 void App::applySpectrumStyle(int style) {
-    if (taskbarVertical_)
+    if (!editingMonitorAllowsSpectrum())
         return;
     settings_.spectrumStyle_ = static_cast<SpectrumStyle>(std::clamp(style, 0, 4));
     publishTaskbarAppearance();
@@ -68,7 +90,7 @@ void App::applySpectrumStyle(int style) {
 }
 
 void App::applySpectrumColorMode(int mode) {
-    if (taskbarVertical_)
+    if (!editingMonitorAllowsSpectrum())
         return;
     const int normalizedMode = std::clamp(mode, 0, 2);
     settings_.spectrumCustomColor_ = normalizedMode == 2;
@@ -78,7 +100,7 @@ void App::applySpectrumColorMode(int mode) {
 }
 
 void App::applySpectrumColor(COLORREF color) {
-    if (taskbarVertical_)
+    if (!editingMonitorAllowsSpectrum())
         return;
     settings_.spectrumColor_ = color;
     settings_.spectrumCustomColor_ = true;
@@ -89,7 +111,7 @@ void App::applySpectrumColor(COLORREF color) {
 }
 
 void App::applySpectrumGradient(bool on) {
-    if (taskbarVertical_)
+    if (!editingMonitorAllowsSpectrum())
         return;
     settings_.spectrumGradient_ = on;
     logSettingBool(L"spectrum-gradient", settings_.spectrumGradient_);
@@ -121,7 +143,7 @@ void App::applyLyricEffect(int effect, bool on) {
 }
 
 void App::applySpectrumBackground(bool on) {
-    if (taskbarVertical_)
+    if (!editingMonitorAllowsSpectrum())
         return;
     settings_.spectrumBackground_ = on;
     logSettingBool(L"spectrum-background", settings_.spectrumBackground_);
@@ -236,6 +258,9 @@ void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
         return;
     if (TaskbarHost* host = findHostForMonitor(targetId))
         host->applyAppearance(appearanceForHost(host));
+    if (next.style != before.floating.style ||
+        next.capsuleVertical != before.floating.capsuleVertical)
+        syncTaskbarOrientation();
     if (next.ignoreFullscreenRenderMode != before.floating.ignoreFullscreenRenderMode)
         syncFullscreenRenderMode(true);
     if (continuous) {
@@ -1064,6 +1089,7 @@ void App::refreshThemeWindows() {
     };
     refresh(settingsDialog ? settingsDialog->hwnd() : nullptr);
     refresh(aboutDialog ? aboutDialog->hwnd() : nullptr);
+    refresh(onboardingDialog ? onboardingDialog->hwnd() : nullptr);
     refresh(manualSearchDialog ? manualSearchDialog->hwnd() : nullptr);
     refresh(fontPickerDialog ? fontPickerDialog->hwnd() : nullptr);
     refresh(uiFontPickerDialog ? uiFontPickerDialog->hwnd() : nullptr);
@@ -1125,7 +1151,7 @@ void App::applyDoubleLineLyrics(bool on) {
 }
 
 void App::applyLyricAlignment(int alignment) {
-    if (!anyHorizontalEmbeddedHostConfigured())
+    if (!anyAlignmentEditableHostConfigured())
         return;
     settings_.lyricAlignment_ = alignment == 1   ? LyricAlignment::Center
                                 : alignment == 2 ? LyricAlignment::Right
@@ -1288,10 +1314,14 @@ void App::applyOnboardingPreset(int preset) {
     settings_.lyricEffects_ = value.lyricEffects;
     settings_.spectrumEffects_ = value.spectrumEffects;
     settings_.frameRate_ = value.frameRate;
-    applyHoverControls(true);
-    applyHoverControlStyle(value.mediaCard ? 1 : 0);
-    applySongToastEnabled(value.songToast);
-    applySpectrumOn(value.spectrum);
+    settings_.hoverPlaybackControls_ = true;
+    settings_.hoverControlStyle_ =
+        value.mediaCard ? HoverControlStyle::Popup : HoverControlStyle::Inline;
+    settings_.songToastEnabled_ = value.songToast;
+    settings_.spectrumOn_ = value.spectrum;
+    if (settings_.spectrumOn_)
+        taskbarSpectrumSuppressedForNoSpace_ = false;
+    syncSpectrumWithMode();
     logSettingInt(L"onboarding-preset", preset);
     commitAppearanceSettings();
 }
@@ -1305,6 +1335,7 @@ std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& 
     options.service = {settings_.aiBaseUrl_, settings_.aiModel_, {}};
     if (!ai_secondary::loadApiKey(options.service.apiKey)) {
         aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
         return std::nullopt;
     }
     options.cacheDir = aiTrackMatchCacheDir();
@@ -1517,7 +1548,8 @@ void App::editAiServiceField(int field) {
             runtime_log::writef(L"[settings] ai-api-key configured=%d", aiApiKeyConfigured_ ? 1 : 0);
         }
         resetAiServiceStatus();
-        syncAiSecondary();
+        playback_.clearAiSyllables();
+        syncAiSecondary(true);
         syncAiSyllables();
         refreshSettingsDialog(true);
     });
@@ -1548,7 +1580,7 @@ void App::fetchAiModels() {
     aiModelsLoading_ = true;
     aiModelStatus_ = L"正在获取模型列表…";
     const uint64_t revision = ++aiModelListRevision_;
-    playback_.aiSecondaryProvider().listModelsAsync(
+    playback_.listAiModelsAsync(
         std::move(service), [threadId = mainThread, revision](AiModelListResult result) {
             auto* payload = new AiModelListPayload{revision, std::move(result)};
             if (!PostThreadMessageW(threadId, kMsgAiModelListReady, 0,
@@ -1649,7 +1681,8 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
                                  ++aiConnectionTestRevision_;
                                  aiConnectionTesting_ = false;
                                  aiConnectionStatus_.clear();
-                                 syncAiSecondary();
+                                 playback_.clearAiSyllables();
+                                 syncAiSecondary(true);
                                  syncAiSyllables();
                                  refreshSettingsDialog(true);
                              });
@@ -1667,7 +1700,7 @@ void App::testAiConnection() {
     aiConnectionTesting_ = true;
     aiConnectionStatus_ = L"正在测试连接…";
     const uint64_t revision = ++aiConnectionTestRevision_;
-    playback_.aiSecondaryProvider().testConnectionAsync(
+    playback_.testAiConnectionAsync(
         std::move(service), [threadId = mainThread, revision](AiConnectionResult result) {
             auto* payload = new AiConnectionTestPayload{revision, std::move(result)};
             if (!PostThreadMessageW(threadId, kMsgAiConnectionTestReady, 0,
@@ -2213,6 +2246,7 @@ SettingsState App::currentSettingsState() const {
     st.editingMonitorVertical = editingVertical;
     st.anyEmbeddedHostActive = anyEmbeddedHostConfigured();
     st.anyHorizontalEmbeddedHostActive = anyHorizontalEmbeddedHostConfigured();
+    st.anyAlignmentEditableHostActive = anyAlignmentEditableHostConfigured();
     st.spectrumHostAvailable = editingProfile.viewMode != TaskbarViewMode::Floating;
     st.taskbarViewMode = static_cast<int>(editingProfile.viewMode);
     st.songTransitionEnabled = settings_.songTransitionEnabled_;
@@ -2253,14 +2287,14 @@ SettingsState App::currentSettingsState() const {
     st.albumCoverVisible = settings_.albumCoverVisible_;
     st.platformIconVisible = settings_.platformIconVisible_;
     st.coverEffectVinyl = settings_.albumCoverEffect_ == AlbumCoverEffect::Vinyl;
-    st.spectrumOn = vertical ? false : settings_.spectrumOn_;
-    st.spectrumStyle = spectrumStyleIndex(view.spectrumStyle);
+    st.spectrumOn = settings_.spectrumOn_;
+    st.spectrumStyle = spectrumStyleIndex(settings_.spectrumStyle_);
     st.spectrumColor = settings_.spectrumColor_;
-    st.spectrumCustomColor = view.spectrumColor.customized;
-    st.spectrumFollowAlbum = view.spectrumColor.followAlbum;
-    st.spectrumGradient = view.spectrumGradient;
+    st.spectrumCustomColor = settings_.spectrumCustomColor_;
+    st.spectrumFollowAlbum = settings_.spectrumFollowAlbum_;
+    st.spectrumGradient = settings_.spectrumGradient_;
     st.spectrumEffects = settings_.spectrumEffects_;
-    st.spectrumBackground = vertical ? false : settings_.spectrumBackground_;
+    st.spectrumBackground = settings_.spectrumBackground_;
     st.spectrumOpacity = settings_.spectrumOpacity_;
     st.progressBackground = settings_.progressBackground_;
     st.progressBackgroundOpacity = settings_.progressBackgroundOpacity_;

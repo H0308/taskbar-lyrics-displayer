@@ -787,8 +787,18 @@ void App::showManualSearch(HINSTANCE inst) {
     manualSearchTrackKey = playback_.state().currentKey;
     manualSearchDialog = std::make_unique<ManualSearchDialog>();
     manualSearchDialog->setAiServices({
-        .secondaryProvider = &playback_.aiSecondaryProvider(),
-        .trackMatchProvider = &playback_.aiTrackMatchProvider(),
+        .requestSecondary =
+            [this](AiSecondaryRequest req, AiSecondaryLyricProvider::ResultCallback cb) {
+                return playback_.requestManualAiSecondary(std::move(req), std::move(cb));
+            },
+        .cancelSecondary =
+            [this](uint64_t token) { playback_.cancelManualAiSecondary(token); },
+        .requestTrackMatch =
+            [this](AiTrackMatchRequest req, AiTrackMatchProvider::ResultCallback cb) {
+                return playback_.requestManualAiTrackMatch(std::move(req), std::move(cb));
+            },
+        .cancelTrackMatch =
+            [this](uint64_t token) { playback_.cancelManualAiTrackMatch(token); },
         .settings = [this] { return manualSearchAiSettings(); },
         .loadService = [this] { return manualSearchAiService(); },
     });

@@ -45,7 +45,8 @@ struct SettingsState {
     bool editingMonitorHasTaskbar = true;      // 当前编辑的显示器是否开启系统任务栏
     bool editingMonitorVertical = false;       // 当前编辑的显示器是否为竖向任务栏
     bool anyEmbeddedHostActive = true;         // 是否有任意已启用显示器处于内嵌模式
-    bool anyHorizontalEmbeddedHostActive = true; // 是否有任意已启用显示器处于横向内嵌模式
+    bool anyHorizontalEmbeddedHostActive = true; // 是否有任意已启用显示器处于横向内嵌或横向悬浮模式
+    bool anyAlignmentEditableHostActive = true;  // 是否有任意已启用显示器支持调整歌词对齐
     bool spectrumHostAvailable = true; // 当前配置的显示器不是悬浮模式（悬浮窗口不显示频谱）
     bool mediaSessionAlive = false; // 当前是否存在活动媒体会话
     int appBarEdge = 0; // 0 顶部 1 底部

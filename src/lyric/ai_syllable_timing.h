@@ -47,7 +47,8 @@ public:
     AiSyllableTimingProvider(const AiSyllableTimingProvider&) = delete;
     AiSyllableTimingProvider& operator=(const AiSyllableTimingProvider&) = delete;
 
-    void requestAsync(AiSyllableRequest request, ResultCallback cb);
+    uint64_t requestAsync(AiSyllableRequest request, ResultCallback cb);
+    void cancelRequest(uint64_t id);
 
 private:
     struct Impl;

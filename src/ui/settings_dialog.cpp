@@ -439,24 +439,6 @@ struct SettingsDialog::Impl {
 
 
 
-    // 播放进度背景与背景波浪共用同一层背景，二者互斥：
-    // 背景波浪生效（频谱开 + 梦幻波浪 + 背景开关开）时进度背景不可用
-
-    // 背景波浪行的可用态：频谱开 + 梦幻波浪样式
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     void openColorPicker(int id) {
         if (colorPicker && colorPicker->isOpen()) {
             SetForegroundWindow(colorPicker->hwnd());
@@ -487,16 +469,11 @@ struct SettingsDialog::Impl {
                     sections_.actions.onFloatingCardBackgroundColor(color);
             } else if (id == kIdSpectrumColor) {
                 sections_.state.spectrumColor = color;
-                sections_.state.spectrumCustomColor = true;
-                sections_.state.spectrumFollowAlbum = false;
-                if (auto* mode = findRow(kIdSpectrumColorMode))
-                    mode->selected = 2;
                 if (sections_.actions.onSpectrumColor)
                     sections_.actions.onSpectrumColor(color);
             }
             if (auto* row = findRow(id))
                 row->controlText = colorText(color);
-            updateImmersiveRowsEnabled();
             surface.invalidate();
         });
         colorPicker->show();
@@ -2504,6 +2481,8 @@ struct SettingsDialog::Impl {
             slider_.setSelecting(false);
             pressedId = 0;
             pressedOption = -1;
+            pressedDisabledId = 0;
+            pressedDisabledOption = -1;
             scrollDragging = false;
             resetIdleAppDrag();
             surface.invalidate();
@@ -2675,6 +2654,8 @@ struct SettingsDialog::Impl {
         case WM_DESTROY:
             // 销毁期间只结束时钟；不再为临时扩大的缓存提交收缩帧。
             contentLayerReady = false;
+            KillTimer(hwnd, kNoticeTimer);
+            noticeText.clear();
             KillTimer(hwnd, kSliderCaretTimer);
             stopContentScroll();
             stopNavIndicator();

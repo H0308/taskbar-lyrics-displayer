@@ -78,7 +78,8 @@ public:
     AiSecondaryLyricProvider(const AiSecondaryLyricProvider&) = delete;
     AiSecondaryLyricProvider& operator=(const AiSecondaryLyricProvider&) = delete;
 
-    void requestAsync(AiSecondaryRequest request, ResultCallback cb);
+    uint64_t requestAsync(AiSecondaryRequest request, ResultCallback cb);
+    void cancelRequest(uint64_t id);
     void testConnectionAsync(AiServiceConfig service, ConnectionCallback cb);
     void listModelsAsync(AiServiceConfig service, ModelListCallback cb);
 

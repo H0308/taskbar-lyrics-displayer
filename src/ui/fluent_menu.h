@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <vector>
 
-// Win11 风格自绘弹出菜单：圆角、阴影、悬停高亮、勾选标记、一级子菜单。
+// Win11 风格自绘弹出菜单：圆角、阴影、悬停高亮、勾选标记、多级子菜单与原地刷新。
 namespace fluent {
 
 using NativeMenuIcon = std::shared_ptr<std::remove_pointer_t<HICON>>;

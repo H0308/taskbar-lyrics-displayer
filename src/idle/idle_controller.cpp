@@ -238,7 +238,11 @@ void IdleController::clearCachedData() {
     settings_.holidayCalendarYear_ = 0;
     settings_.holidayCalendarUpdatedAt_ = 0;
     settings_.holidayCalendar_.clear();
-    // 清除上次请求记录，下次定时检查即可重新获取节假日数据，不必等待重试间隔。
+    // 清除上次请求记录，并递增代次作废在途请求，确保清除后按既有刷新时机重新获取。
+    ++state_.idleQuoteRequestGeneration_;
+    ++state_.holidayRequestGeneration_;
+    state_.idleQuoteRequestKey_.clear();
+    state_.idleQuoteAttemptKey_.clear();
     state_.holidayRequestYear_ = 0;
     state_.holidayRequestAttemptAt_ = 0;
     save_();

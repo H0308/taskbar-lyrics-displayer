@@ -58,14 +58,6 @@ std::vector<ResourcePanel::Reading> ResourcePanel::readings() const {
         result.push_back({L"GPU", resourceGpuText_});
     if (dockResourceVisibility_.cpuFrequency)
         result.push_back({L"频率", resourceCpuFrequencyText_});
-    // 溢出测试：取消本段及 measureCell、updateColumnWidths、头文件中同名标记处的注释，
-    // 即可用每项测得的最宽读数替代实时数据。
-    // if (placeholderValues_.size() == result.size()) {
-    //     std::vector<Reading> placeholders;
-    //     for (size_t i = 0; i < result.size(); ++i)
-    //         placeholders.push_back({result[i].label, placeholderValues_[i]});
-    //     return placeholders;
-    // }
     return result;
 }
 
@@ -501,18 +493,9 @@ ResourcePanel::ColumnMetrics ResourcePanel::measureColumnMetrics(IDWriteFactory*
             result.singleLineWidths[cellIndex % 2] =
                 std::max(result.singleLineWidths[cellIndex % 2], labelWidth);
         }
-        // 溢出测试：
-        // size_t widestIndex = 0;
-        // float widestWidth = -1.0f;
         for (size_t i = 0; i < samples.size(); ++i) {
             const auto& sample = samples[i];
-            [[maybe_unused]] const float valueWidth =
-                measureResourceTextWidth(dwrite, format, sample, nullptr, &trailingOverhang);
-            // 溢出测试：
-            // if (valueWidth > widestWidth) {
-            //     widestWidth = valueWidth;
-            //     widestIndex = i;
-            // }
+            measureResourceTextWidth(dwrite, format, sample, nullptr, &trailingOverhang);
             const float measured = measureResourceTextWidth(
                 dwrite, format, hideLabels ? sample : prefix + sample, &verticalLineHeight);
             columnWidth = std::max(columnWidth, measured);
@@ -525,8 +508,6 @@ ResourcePanel::ColumnMetrics ResourcePanel::measureColumnMetrics(IDWriteFactory*
                 verticalStackedWidth, measureResourceTextWidth(
                     dwrite, format, std::wstring(shortVerticalValue(sample))));
         }
-        // 溢出测试：
-        // result.widestValues.push_back(samples.empty() ? std::wstring() : samples[widestIndex]);
         ++cellIndex;
     };
     if (dockResourceVisibility_.cpuUsage)
@@ -598,8 +579,6 @@ bool ResourcePanel::updateColumnWidths(IDWriteFactory* dwrite, IDWriteTextFormat
     verticalMinWidth_ = measured.verticalMinWidth;
     verticalLineHeight_ = measured.verticalLineHeight;
     trailingInkOverhang_ = measured.trailingInkOverhang;
-    // 溢出测试：
-    // placeholderValues_ = std::move(measured.widestValues);
     return changed;
 }
 

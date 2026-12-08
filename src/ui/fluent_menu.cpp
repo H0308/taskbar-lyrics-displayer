@@ -89,6 +89,9 @@ struct MenuWnd {
     POINT lastMouse{};         // 上一次鼠标移动的屏幕坐标
     bool hasLastMouse = false; // 指针离开窗口后失效，避免用过期位置构造三角区
     bool submenuDeferred = false; // 安全三角区内高亮已切换、子菜单同步尚未结算
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+
+    ~MenuWnd() { *alive = false; }
 
     void prepareRowText(float widthDip) {
         if (rowText.size() == items.size() && textWidthDip == widthDip)
@@ -624,6 +627,8 @@ MenuWnd* createMenuLevel(HWND owner, MenuWnd* parent, std::vector<FluentMenuItem
         DestroyWindow(mw->hwnd);
         return nullptr;
     }
+    if (parent)
+        parent->child = mw;
     ShowWindow(mw->hwnd, SW_SHOWNA);
     if (mw->backdrop)
         PostMessageW(mw->hwnd, WM_NCACTIVATE, TRUE, -1);
@@ -765,6 +770,9 @@ LRESULT MenuWnd::handleMsg(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_DOWN || wp == VK_UP) {
+            submenuDeferred = false;
+            KillTimer(h, kTimerAim);
+            KillTimer(h, kTimerSubmenu);
             int dir = wp == VK_DOWN ? 1 : -1;
             int n = static_cast<int>(items.size());
             int i = hover;
@@ -883,7 +891,7 @@ void MenuWnd::setHoverRow(int row, bool deferSubmenu) {
         return;
     if (selectable(row) && !items[row].submenu.empty() && (!child || child->parentRow != row))
         SetTimer(hwnd, kTimerSubmenu, kSubmenuDelayMs, nullptr);
-    if (selectable(row) && items[row].submenu.empty())
+    if (!selectable(row) || items[row].submenu.empty())
         closeChildren();
 }
 
@@ -920,15 +928,18 @@ void MenuWnd::openSubmenu(bool animate) {
         return;
     submenuDeferred = false;
     KillTimer(hwnd, kTimerAim);
-    if (child)
+    if (child) {
         closeChildren();
+        if (closing || !hwnd || !selectable(hover) || items[hover].submenu.empty())
+            return;
+    }
     float s = dipScale(GetDpiForWindow(hwnd));
     float y = rowY(hover);
     RECT rc;
     GetWindowRect(hwnd, &rc);
     POINT pt{rc.right, rc.top + static_cast<int>((y - kPadY) * s)};
     MenuWnd* created = createMenuLevel(hwnd, this, items[hover].submenu, nullptr, pt, animate);
-    if (created && created->hwnd) {
+    if (created && created->hwnd && !created->closing) {
         child = created;
         SetForegroundWindow(created->hwnd);
     }
@@ -966,26 +977,46 @@ void FluentMenu::refresh(uint64_t serial, const std::vector<FluentMenuItem>& ite
         return true;
     };
     const std::vector<FluentMenuItem>* next = &items;
-    for (MenuWnd* level = g_root; level && next; level = level->child) {
+    for (MenuWnd* level = g_root; level && next;) {
+        auto levelAlive = level->alive;
         const std::vector<FluentMenuItem>* childItems = nullptr;
         if (level->child && level->child->parentRow >= 0 &&
-            level->child->parentRow < static_cast<int>(next->size()))
-            childItems = &(*next)[level->child->parentRow].submenu;
+            level->child->parentRow < static_cast<int>(next->size())) {
+            const auto& parentItem = (*next)[level->child->parentRow];
+            if (!parentItem.enabled || parentItem.submenu.empty()) {
+                level->closeChildren();
+                if (!*levelAlive || level->closing)
+                    return;
+            } else {
+                childItems = &parentItem.submenu;
+            }
+        }
+        MenuWnd* nextLevel = level->child;
+        auto nextLevelAlive = nextLevel ? nextLevel->alive : std::shared_ptr<bool>{};
         if (sameShape(level->items, *next)) {
             for (size_t i = 0; i < next->size(); ++i) {
                 auto& current = level->items[i];
                 const auto& updated = (*next)[i];
                 current.id = updated.id;
                 current.text = updated.text;
+                current.icon = updated.icon;
+                current.nativeIcon = updated.nativeIcon;
                 current.rightText = updated.rightText;
                 current.checked = updated.checked;
+                current.keepOpen = updated.keepOpen;
                 current.enabled = updated.enabled;
                 current.submenu = updated.submenu;
             }
+            level->releaseNativeIconBitmaps();
             level->rowText.clear();
             level->widenToFit();
+            if (!*levelAlive || level->closing || g_rootSerial != serial)
+                return;
             level->render();
         }
+        if (nextLevel && (!nextLevelAlive || !*nextLevelAlive || nextLevel->closing))
+            return;
+        level = nextLevel;
         next = childItems;
     }
 }
@@ -993,6 +1024,7 @@ void FluentMenu::refresh(uint64_t serial, const std::vector<FluentMenuItem>& ite
 void MenuWnd::widenToFit() {
     if (!hwnd)
         return;
+    const auto selfAlive = alive;
     float wDip = kMinWidth;
     measure(renderer.dwrite(), wDip);
     const float s = dipScale(GetDpiForWindow(hwnd));
@@ -1008,7 +1040,7 @@ void MenuWnd::widenToFit() {
         left = std::max<int>(mi.rcWork.left, mi.rcWork.right - needed);
     SetWindowPos(hwnd, nullptr, left, rc.top, needed, rc.bottom - rc.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);
-    if (!child || !child->hwnd)
+    if (!*selfAlive || closing || !hwnd || !child || !child->hwnd)
         return;
     RECT childRect{};
     GetWindowRect(child->hwnd, &childRect);
@@ -1016,11 +1048,25 @@ void MenuWnd::widenToFit() {
     const int dx = childOnRight ? (left + needed) - rc.right : left - rc.left;
     if (dx == 0)
         return;
-    for (MenuWnd* level = child; level && level->hwnd; level = level->child) {
+    for (MenuWnd* level = child; level && level->hwnd;) {
+        auto levelAlive = level->alive;
+        MenuWnd* nextLevel = level->child;
+        auto nextLevelAlive = nextLevel ? nextLevel->alive : std::shared_ptr<bool>{};
         RECT r{};
         GetWindowRect(level->hwnd, &r);
-        SetWindowPos(level->hwnd, nullptr, r.left + dx, r.top, 0, 0,
+        MONITORINFO childMi{sizeof(childMi)};
+        GetMonitorInfoW(MonitorFromWindow(level->hwnd, MONITOR_DEFAULTTONEAREST), &childMi);
+        const int childW = r.right - r.left;
+        const int targetX = std::clamp<int>(
+            r.left + dx, childMi.rcWork.left,
+            std::max<int>(childMi.rcWork.left, childMi.rcWork.right - childW));
+        SetWindowPos(level->hwnd, nullptr, targetX, r.top, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!*levelAlive || level->closing)
+            return;
+        if (nextLevel && (!nextLevelAlive || !*nextLevelAlive || nextLevel->closing))
+            return;
+        level = nextLevel;
     }
 }
 

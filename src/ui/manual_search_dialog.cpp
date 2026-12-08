@@ -15,7 +15,9 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -100,7 +102,7 @@ void discardPendingResults(HWND hwnd) {
     if (!hwnd)
         return;
     MSG msg{};
-    while (PeekMessageW(&msg, hwnd, kMsgCandidatesReady, kMsgAiTrackMatchReady, PM_REMOVE))
+    while (PeekMessageW(&msg, hwnd, kMsgCandidatesReady, kMsgAiMenuCommand, PM_REMOVE))
         releaseResultPayload(msg);
 }
 
@@ -129,7 +131,7 @@ float scrollBarThumbY(const ScrollBarGeometry& bar, float scrollY, float maxScro
 
 } // namespace
 
-struct ManualSearchDialog::Impl {
+struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialog::Impl> {
     struct TextField {
         fluent::TextEditBuffer buffer;
         std::wstring cue;
@@ -145,6 +147,7 @@ struct ManualSearchDialog::Impl {
     HWND hwnd = nullptr;
     HWND notifyHwnd = nullptr; // 关闭时向托盘窗口投递 kMsgDialogClosed
     bool backdrop = false;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 
     fluent::FluentDialogSurface surface;
     fluent::CompositedScrollView candidateScrollView;
@@ -185,9 +188,12 @@ struct ManualSearchDialog::Impl {
     uint64_t aiGeneration = 0;
     uint64_t aiTranslationRequest = 0; // 在途请求代次，0 表示空闲
     uint64_t aiRomanizationRequest = 0;
+    uint64_t aiTranslationToken = 0;
+    uint64_t aiRomanizationToken = 0;
     AiTranslationStyle aiTranslationRequestStyle = AiTranslationStyle::Standard;
     AiTranslationStyle aiTranslationStyle = AiTranslationStyle::Standard; // 预览中 AI 翻译的版本
     uint64_t aiFillRequest = 0;
+    uint64_t aiFillToken = 0;
     uint64_t secondaryMenuSerial = 0; // 「译」「音」菜单序号，用于异步结果返回后刷新
     AiSecondaryKind secondaryMenuKind = AiSecondaryKind::Translation;
     std::wstring aiMessage; // 最近一次 AI 操作的结果或失败原因
@@ -230,8 +236,10 @@ struct ManualSearchDialog::Impl {
         } else {
             self = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         }
-        if (self)
-            return self->handle(msg, wp, lp);
+        if (self) {
+            const auto guard = self->shared_from_this();
+            return self->handle(h, msg, wp, lp);
+        }
         return DefWindowProcW(h, msg, wp, lp);
     }
 
@@ -311,7 +319,7 @@ struct ManualSearchDialog::Impl {
     }
 
     bool aiSecondaryAvailable() const {
-        return ai.secondaryProvider && aiSettings.secondaryEnabled && !preview.lines().empty();
+        return ai.requestSecondary && aiSettings.secondaryEnabled && !preview.lines().empty();
     }
 
     // 服务可用且预览歌词适用时，菜单提供「AI 生成」分组。
@@ -329,7 +337,7 @@ struct ManualSearchDialog::Impl {
 
     // 「不显示」：隐藏该类辅助歌词并取消在途的 AI 生成。
     void hideSecondary(AiSecondaryKind kind) {
-        aiSecondaryRequest(kind) = 0;
+        cancelAiSecondaryKind(kind);
         if (kind == AiSecondaryKind::Translation) {
             if (preview.showTranslation())
                 preview.toggleTranslation();
@@ -343,7 +351,7 @@ struct ManualSearchDialog::Impl {
     }
 
     bool aiFillVisible() const {
-        return ai.trackMatchProvider != nullptr && aiSettings.trackMatchEnabled;
+        return ai.requestTrackMatch && aiSettings.trackMatchEnabled;
     }
 
     // 「AI 填充」随「AI 辅助识别歌曲」开关显示；服务未就绪时点击只提示到设置中处理。
@@ -360,10 +368,33 @@ struct ManualSearchDialog::Impl {
                                                     : aiRomanizationRequest;
     }
 
+    uint64_t& aiSecondaryToken(AiSecondaryKind kind) {
+        return kind == AiSecondaryKind::Translation ? aiTranslationToken : aiRomanizationToken;
+    }
+
+    void cancelAiSecondaryKind(AiSecondaryKind kind) {
+        aiSecondaryRequest(kind) = 0;
+        if (const uint64_t token = std::exchange(aiSecondaryToken(kind), 0);
+            token != 0 && ai.cancelSecondary)
+            ai.cancelSecondary(token);
+    }
+
     // 候选或搜索目标变化后，在途的 AI 补全结果不再对应当前预览。
     void cancelAiSecondary() {
-        aiTranslationRequest = 0;
-        aiRomanizationRequest = 0;
+        cancelAiSecondaryKind(AiSecondaryKind::Translation);
+        cancelAiSecondaryKind(AiSecondaryKind::Romanization);
+    }
+
+    void cancelAiFill() {
+        aiFillRequest = 0;
+        if (const uint64_t token = std::exchange(aiFillToken, 0);
+            token != 0 && ai.cancelTrackMatch)
+            ai.cancelTrackMatch(token);
+    }
+
+    void dismissSecondaryMenu() {
+        if (fluent::FluentMenu::isOpen(secondaryMenuSerial))
+            fluent::FluentMenu::dismiss();
     }
 
     std::wstring aiStatusText() const {
@@ -473,11 +504,15 @@ struct ManualSearchDialog::Impl {
                     static_cast<LONG>(std::lround(anchor.bottom * scale))};
         ClientToScreen(hwnd, &point);
         HWND owner = hwnd;
+        auto aliveFlag = alive;
+        const UINT_PTR menuPreviewGen = previewGeneration;
         secondaryMenuKind = kind;
         secondaryMenuSerial = fluent::FluentMenu::show(
-            owner, point, secondaryMenuItems(kind), [owner](int command) {
-                if (IsWindow(owner))
-                    PostMessageW(owner, kMsgAiMenuCommand, static_cast<WPARAM>(command), 0);
+            owner, point, secondaryMenuItems(kind),
+            [owner, aliveFlag, menuPreviewGen](int command) {
+                if (aliveFlag->load())
+                    PostMessageW(owner, kMsgAiMenuCommand, static_cast<WPARAM>(command),
+                                 static_cast<LPARAM>(menuPreviewGen));
             });
     }
 
@@ -538,6 +573,7 @@ struct ManualSearchDialog::Impl {
             request.lines.push_back(line.text);
 
         const uint64_t generation = ++aiGeneration;
+        cancelAiSecondaryKind(kind);
         aiSecondaryRequest(kind) = generation;
         if (translation)
             aiTranslationRequestStyle = style;
@@ -547,11 +583,11 @@ struct ManualSearchDialog::Impl {
                             translation ? L"translation" : L"romanization",
                             aiTranslationStyleCode(style), request.lines.size(),
                             candidate.name.c_str());
-        ai.secondaryProvider->requestAsync(
+        aiSecondaryToken(kind) = ai.requestSecondary(
             std::move(request),
-            [hwndCopy = hwnd, previewGen = previewGeneration, generation,
+            [hwndCopy = hwnd, aliveFlag = alive, previewGen = previewGeneration, generation,
              hash = ai_secondary::contentHash(lines), kind, style](AiSecondaryResult result) {
-                if (!IsWindow(hwndCopy))
+                if (!aliveFlag->load())
                     return;
                 auto* payload = new AiSecondaryPayload{previewGen, generation, hash,
                                                        kind,       style,      std::move(result)};
@@ -563,7 +599,7 @@ struct ManualSearchDialog::Impl {
     }
 
     void restoreAiSecondary(AiSecondaryKind kind) {
-        aiSecondaryRequest(kind) = 0; // 在途的其他版本结果不再覆盖用户的恢复选择
+        cancelAiSecondaryKind(kind); // 在途的其他版本结果不再覆盖用户的恢复选择
         if (preview.hasAiSecondary(kind))
             preview.restoreSourceSecondary(kind);
         showSecondary(kind);
@@ -591,7 +627,7 @@ struct ManualSearchDialog::Impl {
                                    ? previewHasAiTranslation(style)
                                    : preview.hasAiSecondary(kind);
         if (generated) {
-            aiSecondaryRequest(kind) = 0; // 改回已生成的版本时，作废在途的其他版本请求
+            cancelAiSecondaryKind(kind); // 改回已生成的版本时，作废在途的其他版本请求
             showSecondary(kind);
         } else {
             requestAiSecondary(kind, style);
@@ -602,9 +638,13 @@ struct ManualSearchDialog::Impl {
         layout(); // 重新读取 AI 设置；已停用时下方条件会丢弃结果
         uint64_t& request = aiSecondaryRequest(payload.kind);
         if (payload.previewGeneration != previewGeneration || request == 0 ||
-            request != payload.aiGeneration)
+            request != payload.aiGeneration) {
+            surface.invalidate();
+            refreshSecondaryMenu();
             return;
+        }
         request = 0;
+        aiSecondaryToken(payload.kind) = 0;
         if (payload.contentHash != ai_secondary::contentHash(preview.lines())) {
             surface.invalidate();
             refreshSecondaryMenu();
@@ -660,14 +700,16 @@ struct ManualSearchDialog::Impl {
         request.cacheDir = service->trackMatchCacheDir;
 
         const uint64_t generation = ++aiGeneration;
+        cancelAiFill();
         aiFillRequest = generation;
         aiMessage.clear();
         runtime_log::writef(L"[action][manual-search] ai-fill request title=\"%ls\" "
                             L"artist=\"%ls\"",
                             request.title.c_str(), request.artist.c_str());
-        ai.trackMatchProvider->requestAsync(
-            std::move(request), [hwndCopy = hwnd, generation](AiTrackMatchResult result) {
-                if (!IsWindow(hwndCopy))
+        aiFillToken = ai.requestTrackMatch(
+            std::move(request),
+            [hwndCopy = hwnd, aliveFlag = alive, generation](AiTrackMatchResult result) {
+                if (!aliveFlag->load())
                     return;
                 auto* payload = new AiTrackMatchPayload{generation, std::move(result)};
                 if (!PostMessageW(hwndCopy, kMsgAiTrackMatchReady, 0,
@@ -684,6 +726,7 @@ struct ManualSearchDialog::Impl {
             return;
         }
         aiFillRequest = 0;
+        aiFillToken = 0;
         const auto& result = payload.result;
         if (!result.ok) {
             aiMessage = L"AI 识别失败：" +
@@ -732,7 +775,7 @@ struct ManualSearchDialog::Impl {
             }
         }
         if (!aiFillVisible())
-            aiFillRequest = 0;
+            cancelAiFill();
         aiTranslationOnToggle = aiAvailableOnToggle(AiSecondaryKind::Translation);
         aiRomanizationOnToggle = aiAvailableOnToggle(AiSecondaryKind::Romanization);
         RECT rc{};
@@ -1326,8 +1369,9 @@ struct ManualSearchDialog::Impl {
         const UINT_PTR generation = ++searchGeneration;
         ++previewGeneration;
         searching = true;
-        aiFillRequest = 0;
+        cancelAiFill();
         cancelAiSecondary();
+        dismissSecondaryMenu();
         aiMessage.clear();
         preview.setState(ManualSearchPreviewState::Empty, hwnd);
         candidateItems.clear();
@@ -1344,9 +1388,10 @@ struct ManualSearchDialog::Impl {
         const std::wstring title = titleEdit.buffer.text;
         const std::wstring artist = artistEdit.buffer.text;
         HWND hwndCopy = hwnd;
+        auto aliveFlag = alive;
         provider->searchCandidatesAsync(title, artist,
-            [hwndCopy, generation](const std::vector<SearchCandidate>& result) {
-                if (!IsWindow(hwndCopy))
+            [hwndCopy, aliveFlag, generation](const std::vector<SearchCandidate>& result) {
+                if (!aliveFlag->load())
                     return;
                 auto* payload = new std::vector<SearchCandidate>(result);
                 if (!PostMessageW(hwndCopy, kMsgCandidatesReady, generation,
@@ -1418,18 +1463,20 @@ struct ManualSearchDialog::Impl {
         if (selectedIdx < 0 || selectedIdx >= static_cast<int>(candidates.size()) || !provider)
             return;
         cancelAiSecondary();
+        dismissSecondaryMenu();
         aiMessage.clear();
         preview.setState(ManualSearchPreviewState::Loading, hwnd);
         setPreviewLines({});
         surface.invalidate();
 
         HWND hwndCopy = hwnd;
+        auto aliveFlag = alive;
         const int index = selectedIdx;
         const UINT_PTR generation = ++previewGeneration;
         provider->fetchLyricAsync(candidates[index],
-            [hwndCopy, index, generation](bool ok, const std::vector<LyricLine>& lines,
-                              const SongInfo& info) {
-                if (!IsWindow(hwndCopy))
+            [hwndCopy, aliveFlag, index, generation](bool ok, const std::vector<LyricLine>& lines,
+                                                     const SongInfo& info) {
+                if (!aliveFlag->load())
                     return;
                 auto* payload = new std::tuple<int, bool, std::vector<LyricLine>, SongInfo>(
                     index, ok, lines, info);
@@ -1470,6 +1517,7 @@ struct ManualSearchDialog::Impl {
                                            ? translationLabel + L"和 AI 罗马音"
                                        : hasAiTranslation ? translationLabel
                                                           : std::wstring(L"AI 罗马音");
+            const auto self = shared_from_this();
             const UINT_PTR generation = previewGeneration;
             const HWND owner = hwnd;
             const auto choice = message_dialog::showModal(
@@ -1526,7 +1574,7 @@ struct ManualSearchDialog::Impl {
         }
     }
 
-    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE:
             backdrop = fluent::styleDialogWindow(hwnd);
@@ -1648,6 +1696,8 @@ struct ManualSearchDialog::Impl {
             return 0;
         }
         case kMsgAiMenuCommand:
+            if (static_cast<UINT_PTR>(lp) != previewGeneration)
+                return 0;
             if (static_cast<int>(wp) >= kAiMenuTranslationStyleBase &&
                 static_cast<int>(wp) < kAiMenuTranslationStyleBase + kAiTranslationStyleCount)
                 selectAiSecondary(AiSecondaryKind::Translation,
@@ -1744,7 +1794,8 @@ struct ManualSearchDialog::Impl {
                 ReleaseCapture();
             if (pressed != 0 && pressed == hit && isEnabled(pressed))
                 onCommand(pressed);
-            surface.invalidate();
+            if (hwnd)
+                surface.invalidate();
             return 0;
         }
         case WM_CAPTURECHANGED:
@@ -1848,23 +1899,31 @@ struct ManualSearchDialog::Impl {
             destroy();
             return 0;
         case WM_DESTROY:
+            alive->store(false);
+            dismissSecondaryMenu();
+            cancelAiSecondary();
+            cancelAiFill();
             candidateScrollView.reset();
             preview.resetScroll();
-            discardPendingResults(hwnd);
-            KillTimer(hwnd, ManualSearchPreview::kTimerId);
-            KillTimer(hwnd, ManualSearchPreview::kLoadingTimerId);
+            discardPendingResults(h);
+            KillTimer(h, ManualSearchPreview::kTimerId);
+            KillTimer(h, ManualSearchPreview::kLoadingTimerId);
             surface.discard();
             hwnd = nullptr;
             if (notifyHwnd)
                 PostMessageW(notifyHwnd, kMsgDialogClosed,
                              static_cast<WPARAM>(DialogKind::ManualSearch), 0);
             return 0;
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            hwnd = nullptr;
+            break;
         }
-        return DefWindowProcW(hwnd, msg, wp, lp);
+        return DefWindowProcW(h, msg, wp, lp);
     }
 };
 
-ManualSearchDialog::ManualSearchDialog() : impl_(std::make_unique<Impl>()) {}
+ManualSearchDialog::ManualSearchDialog() : impl_(std::make_shared<Impl>()) {}
 
 ManualSearchDialog::~ManualSearchDialog() {
     destroy();
@@ -1940,27 +1999,6 @@ HWND ManualSearchDialog::hwnd() const {
     return impl_->hwnd;
 }
 
-void ManualSearchDialog::onCandidatesReady(const std::vector<SearchCandidate>& cands) {
-    if (!impl_->hwnd)
-        return;
-    auto* payload = new std::vector<SearchCandidate>(cands);
-    if (!PostMessageW(impl_->hwnd, kMsgCandidatesReady, impl_->searchGeneration,
-                      reinterpret_cast<LPARAM>(payload)))
-        delete payload;
-}
-
-void ManualSearchDialog::onPreviewLyricReady(int idx, bool ok,
-                                             const std::vector<LyricLine>& lines,
-                                             const SongInfo& info) {
-    if (!impl_->hwnd)
-        return;
-    auto* payload =
-        new std::tuple<int, bool, std::vector<LyricLine>, SongInfo>(idx, ok, lines, info);
-    if (!PostMessageW(impl_->hwnd, kMsgPreviewLyricReady, impl_->previewGeneration,
-                      reinterpret_cast<LPARAM>(payload)))
-        delete payload;
-}
-
 void ManualSearchDialog::setApplyCallback(ApplyCallback cb) {
     impl_->onApply = std::move(cb);
 }
@@ -1997,8 +2035,9 @@ void ManualSearchDialog::setTargetSong(const std::wstring& title, const std::wst
     impl_->targetSourceAppId = sourceAppId;
     ++impl_->searchGeneration;
     ++impl_->previewGeneration;
-    impl_->aiFillRequest = 0;
+    impl_->cancelAiFill();
     impl_->cancelAiSecondary();
+    impl_->dismissSecondaryMenu();
     impl_->aiMessage.clear();
     impl_->candidateItems.clear();
     impl_->candidates.clear();

@@ -106,7 +106,7 @@ struct Impl {
             self = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         }
         if (self)
-            return self->handle(msg, wp, lp);
+            return self->handle(h, msg, wp, lp);
         return DefWindowProcW(h, msg, wp, lp);
     }
 
@@ -240,7 +240,7 @@ struct Impl {
         primaryButton.refreshTheme();
         if (hasSecondary)
             secondaryButton.refreshTheme();
-        surface.setBackdrop(false);
+        surface.setBackdrop(backdrop);
         surface.invalidate();
     }
 
@@ -254,7 +254,7 @@ struct Impl {
         return hasSecondary && closeAsSecondary ? Result::Secondary : Result::Closed;
     }
 
-    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE:
             backdrop = fluent::styleDialogWindow(hwnd);
@@ -306,10 +306,15 @@ struct Impl {
             finish(closeResult());
             return 0;
         case WM_DESTROY:
+            surface.discard();
             hwnd = nullptr;
             return 0;
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            hwnd = nullptr;
+            break;
         }
-        return DefWindowProcW(hwnd, msg, wp, lp);
+        return DefWindowProcW(h, msg, wp, lp);
     }
 };
 

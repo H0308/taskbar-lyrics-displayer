@@ -2,6 +2,10 @@
 
 #include "lyric/lyric_http.h"
 
+#include <windows.h>
+
+#include <filesystem>
+#include <fstream>
 #include <string_view>
 
 namespace {
@@ -18,9 +22,18 @@ size_t curlWrite(char* data, size_t size, size_t count, void* userdata) {
     return total;
 }
 
+struct AbortFlags {
+    const std::atomic<bool>* shutdown = nullptr;
+    const std::atomic<bool>* cancel = nullptr;
+};
+
 int curlAbort(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    const auto* shutdown = static_cast<const std::atomic<bool>*>(userdata);
-    return shutdown && shutdown->load() ? 1 : 0;
+    const auto* flags = static_cast<const AbortFlags*>(userdata);
+    if (!flags)
+        return 0;
+    const bool stopped =
+        (flags->shutdown && flags->shutdown->load()) || (flags->cancel && flags->cancel->load());
+    return stopped ? 1 : 0;
 }
 
 std::string apiBaseUrl(const std::wstring& baseUrl) {
@@ -70,11 +83,15 @@ std::string modelsUrl(const std::wstring& baseUrl) {
 }
 
 HttpResponse performRequest(const AiServiceConfig& service, const std::string& url,
-                            const json* body, std::atomic<bool>& shutdown, long timeoutMs) {
+                            const json* body, std::atomic<bool>& shutdown, long timeoutMs,
+                            const std::atomic<bool>* cancel) {
     HttpResponse response;
+    if (shutdown.load() || (cancel && cancel->load()))
+        return response;
     CURL* curl = curl_easy_init();
     if (!curl)
         return response;
+    AbortFlags abortFlags{&shutdown, cancel};
     const std::string payload =
         body ? body->dump(-1, ' ', false, json::error_handler_t::replace) : std::string();
     const std::string authorization = "Authorization: Bearer " + lyric_detail::toUtf8(service.apiKey);
@@ -99,7 +116,7 @@ HttpResponse performRequest(const AiServiceConfig& service, const std::string& u
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlAbort);
-    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &shutdown);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &abortFlags);
     response.curlResult = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
     curl_slist_free_all(headers);
@@ -108,9 +125,44 @@ HttpResponse performRequest(const AiServiceConfig& service, const std::string& u
 }
 
 HttpResponse postChatCompletion(const AiServiceConfig& service, const json& body,
-                                std::atomic<bool>& shutdown, long timeoutMs) {
+                                std::atomic<bool>& shutdown, long timeoutMs,
+                                const std::atomic<bool>* cancel) {
     return performRequest(service, chatCompletionsUrl(service.baseUrl), &body, shutdown,
-                          timeoutMs);
+                          timeoutMs, cancel);
+}
+
+bool writeFileAtomic(const std::wstring& path, const std::string& data) {
+    if (path.empty())
+        return false;
+    try {
+        const std::filesystem::path target(path);
+        std::filesystem::create_directories(target.parent_path());
+        static std::atomic<uint64_t> seq{0};
+        const uint64_t id = ++seq;
+        const std::wstring tempPath = path + L".tmp." + std::to_wstring(GetCurrentProcessId()) +
+                                      L"." + std::to_wstring(GetCurrentThreadId()) + L"." +
+                                      std::to_wstring(id);
+        {
+            std::ofstream file(std::filesystem::path(tempPath), std::ios::binary | std::ios::trunc);
+            if (!file)
+                return false;
+            file.write(data.data(), static_cast<std::streamsize>(data.size()));
+            file.flush();
+            if (!file) {
+                file.close();
+                DeleteFileW(tempPath.c_str());
+                return false;
+            }
+        }
+        if (!MoveFileExW(tempPath.c_str(), path.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileW(tempPath.c_str());
+            return false;
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 std::wstring transportError(const HttpResponse& response) {

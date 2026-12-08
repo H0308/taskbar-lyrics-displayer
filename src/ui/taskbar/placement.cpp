@@ -29,7 +29,7 @@ int placementMajorLength(const WindowPlacement& placement, bool vertical) {
 }
 
 bool sameGeometry(const WindowPlacement& a, const WindowPlacement& b) {
-    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+    return sameWindowGeometry(a, b);
 }
 
 TaskbarAnchorEdge resolveAnchorEdge(const PlacementInput& input) {
@@ -556,5 +556,23 @@ FloatingLayout floatingLayoutAt(const RECT& work, const WindowPlacement& window,
         layout.barCenterY = normalized(centerY);
     }
     return layout;
+}
+
+bool sameWindowGeometry(const WindowPlacement& a, const WindowPlacement& b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+WindowPlacement interpolateWindowPlacement(const WindowPlacement& from,
+                                           const WindowPlacement& to, float t) {
+    const float clamped = std::clamp(t, 0.0f, 1.0f);
+    auto lerp = [clamped](int a, int b) {
+        return static_cast<int>(std::lround(a + (b - a) * clamped));
+    };
+    WindowPlacement result = to;
+    result.x = lerp(from.x, to.x);
+    result.y = lerp(from.y, to.y);
+    result.width = lerp(from.width, to.width);
+    result.height = lerp(from.height, to.height);
+    return result;
 }
 } // namespace taskbar_detail

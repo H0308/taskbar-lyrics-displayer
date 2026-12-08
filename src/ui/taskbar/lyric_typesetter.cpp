@@ -141,7 +141,7 @@ bool LyricTypesetter::useRotatedVerticalLyric(const std::wstring& text) const {
 bool LyricTypesetter::createVerticalLyricLayout(const std::wstring& text, IDWriteTextFormat* format,
                                                 float layoutWidth, IDWriteTextLayout** out,
                                                 float& width, float& height, bool& rotated,
-                                                float& inkWidth) {
+                                                float& inkWidth, bool bindAiMarker) {
     width = 0.0f;
     height = 0.0f;
     rotated = false;
@@ -164,7 +164,8 @@ bool LyricTypesetter::createVerticalLyricLayout(const std::wstring& text, IDWrit
         return false;
     }
 
-    ai_marker::bind(*out, layoutText, resources_.aiMarker_.Get());
+    if (bindAiMarker)
+        ai_marker::bind(*out, layoutText, resources_.aiMarker_.Get());
     (*out)->SetTextAlignment(rotateText ? DWRITE_TEXT_ALIGNMENT_LEADING
                                         : DWRITE_TEXT_ALIGNMENT_CENTER);
     (*out)->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -220,7 +221,7 @@ bool LyricTypesetter::createMixedVerticalLyricLayout(const std::wstring& text,
                                                      IDWriteTextFormat* format, float layoutWidth,
                                                      std::vector<VerticalLyricPart>& parts,
                                                      float& width, float& height, float& inkWidth,
-                                                     bool rotateLatinRuns) {
+                                                     bool rotateLatinRuns, bool bindAiMarker) {
     parts.clear();
     width = layoutWidth;
     height = 0.0f;
@@ -242,7 +243,8 @@ bool LyricTypesetter::createMixedVerticalLyricLayout(const std::wstring& text,
                 layout.Reset();
             return false;
         }
-        ai_marker::bind(layout.Get(), partText, resources_.aiMarker_.Get());
+        if (bindAiMarker && parts.empty())
+            ai_marker::bind(layout.Get(), partText, resources_.aiMarker_.Get());
         layout->SetTextAlignment(rotated ? DWRITE_TEXT_ALIGNMENT_LEADING
                                          : DWRITE_TEXT_ALIGNMENT_CENTER);
         layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -422,12 +424,13 @@ void LyricTypesetter::buildVerticalContent(const LyricTextInput& input, LyricTex
                     float slotWidth = 0.0f;
                     return createMixedVerticalLyricLayout(
                         input.secondary, secondaryFormat, width, parts, slotWidth, secondaryHeight,
-                        secondaryInkWidth, secondaryMixed);
+                        secondaryInkWidth, secondaryMixed, input.secondaryAiMarker);
                 }
                 VerticalLyricPart part;
                 if (!createVerticalLyricLayout(
                         input.secondary, secondaryFormat, width, part.layout.GetAddressOf(),
-                        part.width, part.height, part.rotated, secondaryInkWidth))
+                        part.width, part.height, part.rotated, secondaryInkWidth,
+                        input.secondaryAiMarker))
                     return false;
                 secondaryHeight = part.height;
                 parts.push_back(std::move(part));
@@ -473,13 +476,14 @@ LyricTextMetrics LyricTypesetter::buildContent(const LyricTextInput& source) {
         input.secondary.insert(input.secondary.begin(), ai_marker::kPlaceholder);
     const auto create = [&](const std::wstring& text, IDWriteTextFormat* format,
                             Microsoft::WRL::ComPtr<IDWriteTextLayout>& layout, float& width,
-                            float& height) {
+                            float& height, bool bindAiMarker = false) {
         if (text.empty() || !format)
             return;
         factory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format,
                                    100000.0f, 100.0f, layout.ReleaseAndGetAddressOf());
         if (layout) {
-            ai_marker::bind(layout.Get(), text, resources_.aiMarker_.Get());
+            if (bindAiMarker)
+                ai_marker::bind(layout.Get(), text, resources_.aiMarker_.Get());
             layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             DWRITE_TEXT_METRICS value{};
             layout->GetMetrics(&value);
@@ -501,7 +505,7 @@ LyricTextMetrics LyricTypesetter::buildContent(const LyricTextInput& source) {
     }
     if (!input.vertical && !input.doubleLine)
         create(input.secondary, resources_.fmtSecondary_.Get(), resources_.secondaryLayout_,
-               metrics.secondaryWidth, metrics.secondaryHeight);
+               metrics.secondaryWidth, metrics.secondaryHeight, input.secondaryAiMarker);
     else if (input.doubleLine)
         create(input.next, resources_.fmtNextLyric_.Get(), resources_.nextLyricLayout_,
                metrics.nextWidth, metrics.nextHeight);

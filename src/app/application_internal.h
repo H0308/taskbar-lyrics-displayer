@@ -340,6 +340,9 @@ private:
     std::array<cache_cleanup::Usage, kCacheKindCount> cacheUsage_{};
     bool cacheCleanupRunning_ = false;
     std::wstring cacheCleanupStatus_;
+    std::atomic<bool> cacheTasksStopping_{false};
+    std::thread cacheUsageThread_;
+    std::thread cacheCleanupThread_;
 
     bool backgroundBlurSettingsSavePending_ = false;
     bool immersiveBackgroundBlurLogPending_ = false;
@@ -419,6 +422,8 @@ private:
                                const std::function<void(MonitorTaskbarSettings&)>& mutator);
     bool anyEmbeddedHostConfigured() const;
     bool anyHorizontalEmbeddedHostConfigured() const;
+    bool anyAlignmentEditableHostConfigured() const;
+    bool editingMonitorAllowsSpectrum() const;
 
     std::wstring taskbarDisplayLabel(const TaskbarDisplayInfo& display) const;
 
@@ -907,6 +912,7 @@ private:
     void onUpdatePromptCommand(int command);
     bool launchUpdateInstaller(const std::wstring& path);
     void onDialogClosed(DialogKind kind);
+    void joinCacheThreads();
     void setAutoCheckOnStartup(bool enabled);
     void setUseSystemUpdateNotification(bool useSystem);
     void applyUpdateCheckPersistedState(const StartupUpdateCheck::PersistedState& state);

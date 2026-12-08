@@ -167,9 +167,14 @@ std::string dialectInstruction(AiTranslationStyle style) {
     }
 }
 
-std::wstring cachePath(const AiSecondaryRequest& request, uint64_t hash) {
+std::wstring cachePath(const AiSecondaryRequest& request, uint64_t contentHash) {
     if (request.cacheDir.empty())
         return {};
+    uint64_t hash = contentHash;
+    for (const wchar_t c : request.service.model) {
+        hash ^= static_cast<uint16_t>(c);
+        hash *= 1099511628211ull;
+    }
     wchar_t hex[17] = {};
     swprintf_s(hex, L"%016llx", static_cast<unsigned long long>(hash));
     std::wstring name = hex;
@@ -181,13 +186,15 @@ std::wstring cachePath(const AiSecondaryRequest& request, uint64_t hash) {
     return request.cacheDir + L"\\" + name + L".json";
 }
 
-bool loadCache(const std::wstring& path, size_t lineCount, std::vector<std::wstring>& out) {
+bool loadCache(const std::wstring& path, const std::wstring& expectedModel, size_t lineCount,
+               std::vector<std::wstring>& out) {
     try {
         std::ifstream file(std::filesystem::path(path), std::ios::binary);
         if (!file)
             return false;
         const json value = json::parse(file, nullptr, false);
         if (value.is_discarded() || !value.is_object() || value.value("version", 0) != kCacheVersion ||
+            lyric_detail::toWide(value.value("model", std::string())) != expectedModel ||
             !value.contains("lines") || !value["lines"].is_array() ||
             value["lines"].size() != lineCount)
             return false;
@@ -223,8 +230,7 @@ void saveCache(const std::wstring& path, const AiSecondaryRequest& request,
         for (const auto& line : lines)
             array.push_back(lyric_detail::toUtf8(line));
         value["lines"] = std::move(array);
-        std::ofstream file(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
-        file << value.dump(2, ' ', false, json::error_handler_t::replace);
+        ai_chat::writeFileAtomic(path, value.dump(2, ' ', false, json::error_handler_t::replace));
     } catch (...) {
     }
 }
@@ -256,7 +262,8 @@ std::string systemPrompt(const AiSecondaryRequest& request) {
 }
 
 void fetchFromService(const AiSecondaryRequest& request, const std::vector<size_t>& requested,
-                      std::atomic<bool>& shutdown, AiSecondaryResult& result) {
+                      std::atomic<bool>& shutdown, const std::atomic<bool>& cancel,
+                      AiSecondaryResult& result) {
     json input;
     input["title"] = lyric_detail::toUtf8(request.title);
     input["artist"] = lyric_detail::toUtf8(request.artist);
@@ -281,7 +288,8 @@ void fetchFromService(const AiSecondaryRequest& request, const std::vector<size_
     body["messages"].push_back(std::move(systemMessage));
     body["messages"].push_back(std::move(userMessage));
 
-    const HttpResponse response = postChatCompletion(request.service, body, shutdown);
+    const HttpResponse response = postChatCompletion(
+        request.service, body, shutdown, ai_chat::kDefaultRequestTimeoutMs, &cancel);
     result.httpStatus = response.statusCode;
     result.networkError = static_cast<int>(response.curlResult);
     std::string content;
@@ -429,18 +437,27 @@ bool saveApiKey(const std::wstring& apiKey) {
 
 struct AiSecondaryLyricProvider::Impl {
     struct Worker {
+        uint64_t id = 0;
         std::thread thread;
         std::shared_ptr<std::atomic<bool>> done = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     };
 
     std::atomic<bool> shutdown{false};
+    std::atomic<uint64_t> nextId{0};
     std::mutex mutex;
     std::vector<Worker> workers;
 
     ~Impl() {
         shutdown.store(true);
-        std::lock_guard<std::mutex> lock(mutex);
-        for (auto& worker : workers) {
+        std::vector<Worker> toJoin;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (auto& worker : workers)
+                worker.cancel->store(true);
+            toJoin = std::move(workers);
+        }
+        for (auto& worker : toJoin) {
             if (worker.thread.joinable())
                 worker.thread.join();
         }
@@ -457,6 +474,18 @@ struct AiSecondaryLyricProvider::Impl {
         });
         workers.push_back(std::move(worker));
     }
+
+    void cancel(uint64_t id) {
+        if (id == 0)
+            return;
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& worker : workers) {
+            if (worker.id == id) {
+                worker.cancel->store(true);
+                break;
+            }
+        }
+    }
 };
 
 AiSecondaryLyricProvider::AiSecondaryLyricProvider() : impl_(std::make_unique<Impl>()) {
@@ -465,12 +494,20 @@ AiSecondaryLyricProvider::AiSecondaryLyricProvider() : impl_(std::make_unique<Im
 
 AiSecondaryLyricProvider::~AiSecondaryLyricProvider() = default;
 
-void AiSecondaryLyricProvider::requestAsync(AiSecondaryRequest request, ResultCallback cb) {
+void AiSecondaryLyricProvider::cancelRequest(uint64_t id) {
+    if (impl_)
+        impl_->cancel(id);
+}
+
+uint64_t AiSecondaryLyricProvider::requestAsync(AiSecondaryRequest request, ResultCallback cb) {
     Impl* impl = impl_.get();
     Impl::Worker worker;
+    worker.id = ++impl->nextId;
+    const uint64_t requestId = worker.id;
     auto done = worker.done;
+    auto cancel = worker.cancel;
     worker.thread = std::thread([impl, request = std::move(request), cb = std::move(cb),
-                                 done]() mutable {
+                                 done, cancel]() mutable {
         DoneFlag doneFlag{done};
         const auto started = std::chrono::steady_clock::now();
         AiSecondaryResult result;
@@ -483,12 +520,13 @@ void AiSecondaryLyricProvider::requestAsync(AiSecondaryRequest request, ResultCa
             const std::wstring path = cachePath(request, ai_secondary::contentHash(request.lines));
             if (requested.empty()) {
                 result.error = L"没有可处理的歌词";
-            } else if (!path.empty() && loadCache(path, request.lines.size(), result.lines)) {
+            } else if (!path.empty() &&
+                       loadCache(path, request.service.model, request.lines.size(), result.lines)) {
                 result.ok = true;
                 result.fromCache = true;
             } else {
-                fetchFromService(request, requested, impl->shutdown, result);
-                if (result.ok && !path.empty())
+                fetchFromService(request, requested, impl->shutdown, *cancel, result);
+                if (result.ok && !path.empty() && !impl->shutdown.load() && !cancel->load())
                     saveCache(path, request, result.lines);
             }
         } catch (...) {
@@ -507,10 +545,11 @@ void AiSecondaryLyricProvider::requestAsync(AiSecondaryRequest request, ResultCa
                             request.lines.size(),
                             static_cast<long long>(result.elapsedMs), result.httpStatus,
                             result.networkError, result.error.c_str());
-        if (!impl->shutdown.load() && cb)
+        if (!impl->shutdown.load() && !cancel->load() && cb)
             cb(std::move(result));
     });
     impl_->push(std::move(worker));
+    return requestId;
 }
 
 void AiSecondaryLyricProvider::listModelsAsync(AiServiceConfig service, ModelListCallback cb) {

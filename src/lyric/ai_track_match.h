@@ -50,7 +50,8 @@ public:
     AiTrackMatchProvider(const AiTrackMatchProvider&) = delete;
     AiTrackMatchProvider& operator=(const AiTrackMatchProvider&) = delete;
 
-    void requestAsync(AiTrackMatchRequest request, ResultCallback cb);
+    uint64_t requestAsync(AiTrackMatchRequest request, ResultCallback cb);
+    void cancelRequest(uint64_t id);
 
 private:
     struct Impl;

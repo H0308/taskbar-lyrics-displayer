@@ -13,8 +13,10 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
         floating ? monitor->floating.style == FloatingStyle::Capsule &&
                        monitor->floating.capsuleVertical
                  : context.vertical;
-    const auto constraints =
-        display_rules::resolveConstraints(settings, context.renderMode, contextVertical);
+    const TaskbarViewMode contextViewMode =
+        monitor ? monitor->viewMode : settings.taskbarViewMode_;
+    const auto constraints = display_rules::resolveConstraints(
+        settings, context.renderMode, contextVertical, contextViewMode);
     const bool vertical = constraints.vertical;
     const bool minimal = constraints.minimal;
     // 透明歌词条只承载歌词：临时隐藏封面与歌曲信息并居中，不改写用户的显示偏好。

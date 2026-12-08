@@ -123,14 +123,25 @@ void App::requestCacheUsage() {
         if (cacheKindOnDisk(static_cast<CacheKind>(i)))
             rules[i] = cacheFileRules(static_cast<CacheKind>(i));
     }
-    std::thread([threadId = mainThread, revision, rules = std::move(rules)] {
-        auto* payload = new CacheUsagePayload{revision, {}};
-        for (int i = 0; i < kCacheKindCount; ++i)
-            payload->usage[i] = cache_cleanup::measureFiles(rules[i]);
-        if (!PostThreadMessageW(threadId, kMsgCacheUsageReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
-            delete payload;
-    }).detach();
+    if (cacheUsageThread_.joinable())
+        cacheUsageThread_.join();
+    cacheUsageThread_ = std::thread(
+        [threadId = mainThread, revision, rules = std::move(rules),
+         stopping = &cacheTasksStopping_] {
+            if (stopping->load())
+                return;
+            auto* payload = new CacheUsagePayload{revision, {}};
+            for (int i = 0; i < kCacheKindCount; ++i) {
+                if (stopping->load()) {
+                    delete payload;
+                    return;
+                }
+                payload->usage[i] = cache_cleanup::measureFiles(rules[i]);
+            }
+            if (!PostThreadMessageW(threadId, kMsgCacheUsageReady, 0,
+                                    reinterpret_cast<LPARAM>(payload)))
+                delete payload;
+        });
 }
 
 void App::onCacheUsageReady(std::unique_ptr<CacheUsagePayload> payload) {
@@ -177,13 +188,13 @@ void App::confirmCacheCleanup() {
     auto payload = std::make_unique<CacheCleanupPayload>();
     if (selected(CacheKind::OnlineLyrics))
         payload->onlineLyrics = playback_.lyricProvider().clearOnlineCache();
+    std::vector<cache_cleanup::FileRule> rules;
     if (selected(CacheKind::ManualLyrics))
-        payload->files += playback_.lyricProvider().clearManualOverrides();
+        rules.push_back(playback_.lyricProvider().clearManualOverridesMemory());
     if (selected(CacheKind::IdleData)) {
         payload->idleData = idle_.hasCachedData();
         idle_.clearCachedData();
     }
-    std::vector<cache_cleanup::FileRule> rules;
     for (const CacheKind kind :
          {CacheKind::AiSecondary, CacheKind::AiTrackMatch, CacheKind::RuntimeLogs}) {
         if (!selected(kind))
@@ -203,12 +214,25 @@ void App::confirmCacheCleanup() {
     cacheCleanupRunning_ = true;
     cacheCleanupStatus_ = L"正在清除…";
     refreshSettingsDialog(true);
-    std::thread([threadId = mainThread, rules = std::move(rules), payload = payload.release()] {
-        payload->files += cache_cleanup::removeFiles(rules);
-        if (!PostThreadMessageW(threadId, kMsgCacheCleanupReady, 0,
-                                reinterpret_cast<LPARAM>(payload)))
-            delete payload;
-    }).detach();
+    if (cacheCleanupThread_.joinable())
+        cacheCleanupThread_.join();
+    cacheCleanupThread_ = std::thread(
+        [threadId = mainThread, rules = std::move(rules), payload = payload.release(),
+         stopping = &cacheTasksStopping_] {
+            if (!stopping->load())
+                payload->files += cache_cleanup::removeFiles(rules);
+            if (!PostThreadMessageW(threadId, kMsgCacheCleanupReady, 0,
+                                    reinterpret_cast<LPARAM>(payload)))
+                delete payload;
+        });
+}
+
+void App::joinCacheThreads() {
+    cacheTasksStopping_.store(true);
+    if (cacheUsageThread_.joinable())
+        cacheUsageThread_.join();
+    if (cacheCleanupThread_.joinable())
+        cacheCleanupThread_.join();
 }
 
 void App::onCacheCleanupReady(std::unique_ptr<CacheCleanupPayload> payload) {

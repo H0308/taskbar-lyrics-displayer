@@ -184,9 +184,7 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         .enabled = !vertical;
     builder.addRadio(kIdAlignment, L"歌词对齐", nullptr, {L"左对齐", L"居中", L"右对齐"},
                      vertical ? 0 : state.lyricAlignment,
-                     !vertical && (state.taskbarViewMode == 0 ||
-                                   (state.taskbarViewMode == 3 && state.floatingStyle == 1)),
-                     kRowH);
+                     state.anyAlignmentEditableHostActive, kRowH);
     builder.addHeader(L"颜色与效果");
     builder.addButton(kIdFontColor, L"歌词字体颜色与效果", nullptr, L"打开…");
     builder.addToggle(kIdFollowAlbum, L"歌词已播放颜色跟随专辑", state.followAlbum);
@@ -302,9 +300,8 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     }
     if (auto* row = findRow(kIdAlignment)) {
         row->selected = vertical ? 0 : s.lyricAlignment;
-        // 透明歌词条固定居中，胶囊沿用横向内嵌的对齐设置。
-        row->enabled = !vertical && (s.taskbarViewMode == 0 ||
-                                     (s.taskbarViewMode == 3 && s.floatingStyle == 1));
+        // 仅横向内嵌模式和横向悬浮胶囊可调整对齐，由应用层统一计算。
+        row->enabled = s.anyAlignmentEditableHostActive;
     }
     if (auto* row = findRow(kIdSecondaryOn))
         row->checked = s.secondaryEnabled;

@@ -94,10 +94,15 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     if (rowOnPage(kSpectrumPage, id)) {
         if (minimal)
             return minimalMode();
-        if (state.verticalTaskbar && state.spectrumHostAvailable)
+        const bool editingVerticalNonAppBar =
+            state.editingMonitorVertical &&
+            state.taskbarViewMode != static_cast<int>(TaskbarViewMode::AppBar);
+        if (editingVerticalNonAppBar && state.spectrumHostAvailable)
             return say(kVerticalTaskbar);
         if (!state.spectrumHostAvailable)
-            return say(L"当前配置的显示器为悬浮模式，不显示频谱；切换到其他展示模式后恢复");
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为悬浮模式，不显示频谱；如需调整其他显示器的频谱，请先在「展示模式」中切换当前配置显示器"
+                           : L"当前配置的显示器为悬浮模式，不显示频谱；切换到其他展示模式后恢复");
         if (id == kIdSpectrum)
             return {};
         if (!state.spectrumOn)
@@ -244,18 +249,20 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return say(L"正在清除缓存，完成后可再次操作");
 
     case kIdHoverControls:
-        return requireOption(kIdTaskbarViewMode, L"内嵌");
+        return say(L"需要在「展示模式」中至少保留一台内嵌或悬浮模式的显示器");
     case kIdHoverControlStyle:
         if (!state.anyEmbeddedHostActive)
-            return requireOption(kIdTaskbarViewMode, L"内嵌");
+            return say(L"需要在「展示模式」中至少保留一台内嵌或悬浮模式的显示器");
         if (!checked(kIdHoverControls))
             return requireOn(kIdHoverControls);
         return minimal ? minimalMode() : NoticeParts{};
     case kIdInlineControlDisplayMode:
         if (!state.anyHorizontalEmbeddedHostActive)
-            return say(L"需要至少一台横向任务栏的显示器使用内嵌模式");
+            return say(L"需要至少一台横向内嵌或横向悬浮模式的显示器");
         if (!checked(kIdHoverControls))
             return requireOn(kIdHoverControls);
+        if (minimal && state.hoverControlStyle == 1)
+            return minimalMode();
         return requireOption(kIdHoverControlStyle, L"内嵌控件");
 
     case kIdGenericSmtcFilterMode:

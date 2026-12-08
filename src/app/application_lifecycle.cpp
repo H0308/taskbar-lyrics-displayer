@@ -44,6 +44,7 @@ DWORD launchRestartProcess(const std::wstring& executable, bool afterUiHang) {
 App::~App() {
     // 初始化失败时不会经过 requestQuit；析构阶段的卡死同样只结束进程、不重启。
     shutdownRequested_ = true;
+    joinCacheThreads();
     startupUpdateCheck_.reset();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
     destroyTaskbar();
@@ -226,6 +227,9 @@ bool App::translateDialogMessage(MSG& msg) {
     if (tickTickApiTokenDialog && tickTickApiTokenDialog->isOpen() &&
         IsDialogMessageW(tickTickApiTokenDialog->hwnd(), &msg))
         return true;
+    if (aiServiceFieldDialog_ && aiServiceFieldDialog_->isOpen() &&
+        IsDialogMessageW(aiServiceFieldDialog_->hwnd(), &msg))
+        return true;
     // 设置、手动搜索和选择字体使用窗口级自绘输入框，字符输入必须经过
     // TranslateMessage 生成 WM_CHAR，再由各自窗口处理；不能交给
     // IsDialogMessageW 抢先消费键盘消息。
@@ -236,6 +240,7 @@ bool App::translateDialogMessage(MSG& msg) {
 }
 
 void App::finish() {
+    joinCacheThreads();
     closeUpdatePrompt();
     destroyTray();
     runtimeLogger_.write(L"[lifecycle] message loop ended");

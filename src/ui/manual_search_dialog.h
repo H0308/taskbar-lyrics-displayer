@@ -28,10 +28,14 @@ struct ManualSearchAiService {
     std::wstring trackMatchCacheDir;
 };
 
-// 由应用提供的 AI 能力；提供者生命周期长于对话框，回调只在主线程调用。
+// 由应用提供的 AI 能力；回调只在主线程调用，取消函数可中止在途请求。
 struct ManualSearchAiServices {
-    AiSecondaryLyricProvider* secondaryProvider = nullptr;
-    AiTrackMatchProvider* trackMatchProvider = nullptr;
+    std::function<uint64_t(AiSecondaryRequest, AiSecondaryLyricProvider::ResultCallback)>
+        requestSecondary;
+    std::function<void(uint64_t)> cancelSecondary;
+    std::function<uint64_t(AiTrackMatchRequest, AiTrackMatchProvider::ResultCallback)>
+        requestTrackMatch;
+    std::function<void(uint64_t)> cancelTrackMatch;
     std::function<ManualSearchAiSettings()> settings;
     // 服务未配置或读取凭据失败时返回空。
     std::function<std::optional<ManualSearchAiService>()> loadService;
@@ -66,11 +70,6 @@ public:
     bool isOpen() const;
     HWND hwnd() const;
 
-    // 由主线程在收到工作线程消息后调用
-    void onCandidatesReady(const std::vector<SearchCandidate>& cands);
-    void onPreviewLyricReady(int idx, bool ok, const std::vector<LyricLine>& lines,
-                             const SongInfo& info);
-
     // 同步当前播放进度（用于预览面板高亮/滚动）
     void setPlaybackPosition(int64_t positionMs);
 
@@ -85,5 +84,5 @@ public:
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 };
