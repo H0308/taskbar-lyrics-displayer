@@ -24,6 +24,8 @@ enum class ThemeMode {
 enum class AlbumCoverEffect {
     Default,
     Vinyl,
+    Glow,
+    Stack,
 };
 
 enum class LyricAlignment {

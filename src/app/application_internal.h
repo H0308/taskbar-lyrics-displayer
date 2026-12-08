@@ -478,7 +478,7 @@ private:
 
     void applyPlatformIconVisible(bool on);
 
-    void applyCoverEffect(bool vinyl);
+    void applyCoverEffect(AlbumCoverEffect effect);
 
     void applySpectrumOn(bool on);
 

@@ -35,7 +35,7 @@ struct SettingsState {
     bool songInfoVisible = true;
     bool albumCoverVisible = true;
     bool platformIconVisible = false;
-    bool coverEffectVinyl = false;
+    AlbumCoverEffect coverEffect = AlbumCoverEffect::Default;
     int taskbarViewMode = 0; // 0 内嵌 1 沉浸 2 AppBar 3 悬浮
     bool songTransitionEnabled = true;
     std::wstring taskbarMonitorLabel;
@@ -184,7 +184,7 @@ struct SettingsActions {
     std::function<void(bool)> onSongInfoVisible;
     std::function<void(bool)> onAlbumCoverVisible;
     std::function<void(bool)> onPlatformIconVisible;
-    std::function<void(bool)> onCoverEffectVinyl;
+    std::function<void(AlbumCoverEffect)> onCoverEffect;
     std::function<void(int)> onTaskbarViewMode;
     std::function<void(bool)> onSongTransitionEnabled;
     std::function<void()> onChooseTaskbarMonitor;

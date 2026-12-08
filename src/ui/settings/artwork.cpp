@@ -481,10 +481,15 @@ void SettingsArtwork::drawSpectrumBackgroundArtwork(fluent::FluentDialogSurface:
 }
 
 void SettingsArtwork::drawCoverEffectArtwork(fluent::FluentDialogSurface::Painter& painter,
-                                             const D2D1_RECT_F& bounds, bool vinyl, bool enabled) {
+                                             const D2D1_RECT_F& bounds, AlbumCoverEffect effect,
+                                             bool enabled) {
     const auto tone = [enabled](D2D1_COLOR_F color) {
         if (!enabled)
             color.a *= 0.42f;
+        return color;
+    };
+    const auto withOpacity = [](D2D1_COLOR_F color, float opacity) {
+        color.a *= opacity;
         return color;
     };
     const auto fillEllipse = [&](D2D1_COLOR_F color, D2D1_POINT_2F center, float radius) {
@@ -511,11 +516,11 @@ void SettingsArtwork::drawCoverEffectArtwork(fluent::FluentDialogSurface::Painte
     const D2D1_COLOR_F ink = D2D1::ColorF(0.13f, 0.14f, 0.16f);
     const D2D1_COLOR_F vinylEdge = D2D1::ColorF(0.25f, 0.26f, 0.28f);
 
-    if (!vinyl) {
-        // 默认模式：歌曲封面会占满这块圆角方形，不再画成“封面套封面”。
-        const D2D1_RECT_F cover = D2D1::RectF(left + 2.0f, top + 2.0f, right - 2.0f, bottom - 2.0f);
+    // 普通封面示意：外框与内页之间留 3 DIP，线条按内页位置排布。
+    const auto drawPlainCover = [&](const D2D1_RECT_F& cover) {
         const D2D1_RECT_F artwork =
-            D2D1::RectF(left + 5.0f, top + 5.0f, right - 5.0f, bottom - 5.0f);
+            D2D1::RectF(cover.left + 3.0f, cover.top + 3.0f, cover.right - 3.0f,
+                        cover.bottom - 3.0f);
         painter.fillRoundRect(tone(clay), cover, 6.0f);
         painter.fillRoundRect(tone(paper), artwork, 4.0f);
         drawLine(ink, D2D1::Point2F(artwork.left + 3.0f, artwork.top + 8.0f),
@@ -524,6 +529,44 @@ void SettingsArtwork::drawCoverEffectArtwork(fluent::FluentDialogSurface::Painte
                  D2D1::Point2F(artwork.left + 14.0f, artwork.top + 12.0f), 1.5f);
         drawLine(clay, D2D1::Point2F(artwork.left + 4.0f, artwork.bottom - 6.0f),
                  D2D1::Point2F(artwork.right - 4.0f, artwork.top + 16.0f), 1.8f);
+    };
+
+    if (effect == AlbumCoverEffect::Default) {
+        // 默认模式：歌曲封面会占满这块圆角方形，不再画成“封面套封面”。
+        drawPlainCover(D2D1::RectF(left + 2.0f, top + 2.0f, right - 2.0f, bottom - 2.0f));
+        return;
+    }
+
+    if (effect == AlbumCoverEffect::Glow) {
+        // 呼吸光晕：封面略收，四周用由内向外变淡的主色光晕包住。
+        const D2D1_RECT_F cover = D2D1::RectF(left + 6.0f, top + 6.0f, right - 6.0f, bottom - 6.0f);
+        for (int i = 3; i >= 1; --i) {
+            const float inflate = 1.6f * static_cast<float>(i);
+            painter.fillRoundRect(tone(withOpacity(clay, 0.20f)),
+                                  D2D1::RectF(cover.left - inflate, cover.top - inflate,
+                                              cover.right + inflate, cover.bottom + inflate),
+                                  6.0f + inflate);
+        }
+        drawPlainCover(cover);
+        return;
+    }
+
+    if (effect == AlbumCoverEffect::Stack) {
+        // 叠放卡片：前卡在左下，两张主色卡片依次向右上错开。
+        const float slot = std::max(0.0f, std::min(right - left, bottom - top) - 4.0f);
+        const float slotLeft = (left + right - slot) * 0.5f;
+        const float slotTop = (top + bottom - slot) * 0.5f;
+        const float size = slot * 0.82f;
+        const float step = (slot - size) * 0.5f;
+        const auto card = [&](float index) {
+            return D2D1::RectF(slotLeft + step * index, slotTop + step * (2.0f - index),
+                               slotLeft + step * index + size,
+                               slotTop + step * (2.0f - index) + size);
+        };
+        painter.fillRoundRect(tone(withOpacity(clay, 0.34f)), card(2.0f), 6.0f);
+        painter.fillRoundRect(tone(withOpacity(clay, 0.62f)), card(1.0f), 6.0f);
+        painter.strokeRoundRect(tone(withOpacity(paper, 0.55f)), card(1.0f), 0.8f, 6.0f);
+        drawPlainCover(card(0.0f));
         return;
     }
 
@@ -783,7 +826,8 @@ void SettingsArtwork::drawHoverControlStyleArtwork(fluent::FluentDialogSurface::
                                   brush, 3);
 
     // 封面与歌曲信息：封面比例保持 80x80，右侧用不同长度的线表现标题/歌手。
-    drawCoverEffectArtwork(painter, popupRect(16.0f, 44.0f, 96.0f, 124.0f), false, enabled);
+    drawCoverEffectArtwork(painter, popupRect(16.0f, 44.0f, 96.0f, 124.0f),
+                           AlbumCoverEffect::Default, enabled);
     drawLine(primary, popupPoint(112.0f, 57.0f), popupPoint(286.0f, 57.0f), 2.0f);
     drawLine(secondary, popupPoint(112.0f, 86.0f), popupPoint(236.0f, 86.0f), 1.6f);
     drawLine(secondary, popupPoint(112.0f, 97.0f), popupPoint(198.0f, 97.0f), 1.2f);

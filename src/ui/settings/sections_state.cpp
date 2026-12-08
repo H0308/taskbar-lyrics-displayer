@@ -433,7 +433,7 @@ void SettingsSections::syncDisplayRows(const SettingsState& s) {
         row->enabled = s.albumCoverVisible;
     }
     if (auto* row = findRow(kIdCoverEffect)) {
-        row->selected = minimal ? 0 : (s.coverEffectVinyl ? 1 : 0);
+        row->selected = minimal ? 0 : static_cast<int>(s.coverEffect);
         row->enabled = s.albumCoverVisible && !minimal;
     }
     if (auto* row = findRow(kIdTaskbarContextMenu))

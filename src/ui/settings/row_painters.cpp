@@ -138,12 +138,19 @@ void drawCoverEffectRadio(fluent::FluentDialogSurface::Painter& painter,
     const float gridW = row.controlRect.right - row.controlRect.left;
     const float cardW = (gridW - kCoverEffectCardGap) * 0.5f;
     row.optionRects.clear();
-    const size_t count = std::min<size_t>(row.options.size(), 2);
+    const size_t count = std::min<size_t>(row.options.size(), 4);
+    if (count == 0)
+        return;
+    const size_t rowsCount = (count + 1) / 2;
+    const float gridH = row.controlRect.bottom - row.controlRect.top;
+    const float cardH = (gridH - kCoverEffectCardGap * static_cast<float>(rowsCount - 1)) /
+                        static_cast<float>(rowsCount);
     for (size_t i = 0; i < count; ++i) {
-        const float left = row.controlRect.left + static_cast<float>(i) *
+        const float left = row.controlRect.left + static_cast<float>(i % 2) *
                            (cardW + kCoverEffectCardGap);
-        const D2D1_RECT_F card = D2D1::RectF(left, row.controlRect.top, left + cardW,
-                                             row.controlRect.bottom);
+        const float top = row.controlRect.top + static_cast<float>(i / 2) *
+                          (cardH + kCoverEffectCardGap);
+        const D2D1_RECT_F card = D2D1::RectF(left, top, left + cardW, top + cardH);
         row.optionRects.push_back(card);
 
         const bool selected = static_cast<int>(i) == row.selected;
@@ -160,7 +167,8 @@ void drawCoverEffectRadio(fluent::FluentDialogSurface::Painter& painter,
         const D2D1_RECT_F artwork =
             D2D1::RectF(card.left + 12.0f, card.top + 14.0f, card.left + 56.0f,
                         card.top + 58.0f);
-        ctx.artwork.drawCoverEffectArtwork(painter, artwork, i == 1, row.enabled);
+        ctx.artwork.drawCoverEffectArtwork(painter, artwork, static_cast<AlbumCoverEffect>(i),
+                                           row.enabled);
         painter.drawText(row.options[i], titleFormat,
                          D2D1::RectF(card.left + 68.0f, card.top + 20.0f,
                                      card.right - 28.0f, card.bottom - 14.0f),

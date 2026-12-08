@@ -1734,7 +1734,8 @@ struct SettingsDialog::Impl {
 
                 const float gridTop = titleTop + row.titleHeight + kModeGridTopGap;
                 row.controlRect = D2D1::RectF(
-                    innerX, gridTop, innerRight, gridTop + kCoverEffectCardH);
+                    innerX, gridTop, innerRight,
+                    gridTop + kCoverEffectCardH * 2.0f + kCoverEffectCardGap);
                 if (row.showHint) {
                     const float hintTop = row.controlRect.bottom + kModeGridNoteGap;
                     row.hintRect = D2D1::RectF(labelX, hintTop, innerRight,

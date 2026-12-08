@@ -178,6 +178,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/idle_background_renderer.cpp
     src/ui/taskbar/spectrum_renderer.cpp
     src/ui/taskbar/vinyl_renderer.cpp
+    src/ui/taskbar/cover_effects.cpp
     src/ui/taskbar/placement_probe.cpp
     src/ui/taskbar/appbar_registration.cpp
     src/ui/taskbar/lyric_effects_renderer.cpp

@@ -42,9 +42,9 @@ void App::applyPlatformIconVisible(bool on) {
     commitAppearanceSettings();
 }
 
-void App::applyCoverEffect(bool vinyl) {
-    settings_.albumCoverEffect_ = vinyl ? AlbumCoverEffect::Vinyl : AlbumCoverEffect::Default;
-    logSettingBool(L"album-cover-vinyl", vinyl);
+void App::applyCoverEffect(AlbumCoverEffect effect) {
+    settings_.albumCoverEffect_ = effect;
+    logSettingInt(L"album-cover-effect", static_cast<int>(effect));
     commitAppearanceSettings();
 }
 
@@ -2374,7 +2374,7 @@ SettingsState App::currentSettingsState() const {
     st.songInfoVisible = view.songInfoVisible;
     st.albumCoverVisible = settings_.albumCoverVisible_;
     st.platformIconVisible = settings_.platformIconVisible_;
-    st.coverEffectVinyl = settings_.albumCoverEffect_ == AlbumCoverEffect::Vinyl;
+    st.coverEffect = settings_.albumCoverEffect_;
     st.spectrumOn = settings_.spectrumOn_;
     st.spectrumStyle = spectrumStyleIndex(settings_.spectrumStyle_);
     st.spectrumColor = settings_.spectrumColor_;
@@ -2513,7 +2513,7 @@ SettingsActions App::buildSettingsActions() {
     act.onSongInfoVisible = [this](bool on) { applySongInfoVisible(on); };
     act.onAlbumCoverVisible = [this](bool on) { applyAlbumCoverVisible(on); };
     act.onPlatformIconVisible = [this](bool on) { applyPlatformIconVisible(on); };
-    act.onCoverEffectVinyl = [this](bool vinyl) { applyCoverEffect(vinyl); };
+    act.onCoverEffect = [this](AlbumCoverEffect effect) { applyCoverEffect(effect); };
     act.onTaskbarViewMode = [this](int mode) { applyTaskbarViewMode(mode); };
     act.onSongTransitionEnabled = [this](bool on) { applySongTransitionEnabled(on); };
     act.onChooseTaskbarMonitor = [this] { showTaskbarMonitorMenu(); };

@@ -380,8 +380,9 @@ void SettingsSections::handleCommand(int id, int option) {
         }
         break;
     case kIdCoverEffect:
-        if (actions.onCoverEffectVinyl)
-            actions.onCoverEffectVinyl(row->selected == 1);
+        if (actions.onCoverEffect)
+            actions.onCoverEffect(static_cast<AlbumCoverEffect>(
+                std::clamp(row->selected, 0, static_cast<int>(AlbumCoverEffect::Stack))));
         break;
     case kIdTaskbarContextMenu:
         row->checked = !row->checked;

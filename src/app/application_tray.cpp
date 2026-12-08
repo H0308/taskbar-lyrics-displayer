@@ -729,7 +729,8 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         break;
     case kCmdAlbumCoverEffectDefault:
     case kCmdAlbumCoverEffectVinyl:
-        applyCoverEffect(cmd == kCmdAlbumCoverEffectVinyl);
+        applyCoverEffect(cmd == kCmdAlbumCoverEffectVinyl ? AlbumCoverEffect::Vinyl
+                                                          : AlbumCoverEffect::Default);
         break;
     case kCmdSecondaryRomanization:
         chooseSecondaryVersion(AiSecondaryKind::Romanization, {});

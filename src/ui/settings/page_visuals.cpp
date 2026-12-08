@@ -66,7 +66,8 @@ void drawDisplayArtwork(fluent::FluentDialogSurface::Painter& painter, SettingsA
         const Row* cover = sections.findRow(kIdCoverEffect);
         artwork.drawCoverEffectArtwork(
             painter, D2D1::RectF(x, centerY - 16.0f, x + 32.0f, centerY + 16.0f),
-            cover && cover->selected == 1, true);
+            cover ? static_cast<AlbumCoverEffect>(cover->selected) : AlbumCoverEffect::Default,
+            true);
         x += 38.0f;
     }
     if (checked(sections, kIdSongInfo)) {

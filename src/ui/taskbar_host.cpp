@@ -5,6 +5,7 @@
 #include "media/player_source.h"
 #include "ui/taskbar/vinyl_animation.h"
 #include "ui/taskbar/vinyl_renderer.h"
+#include "ui/taskbar/cover_effects.h"
 #include "ui/taskbar/idle_background_renderer.h"
 #include "ui/taskbar/lyric_transition.h"
 #include "ui/taskbar/scene_transition.h"
@@ -285,6 +286,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     LyricTypesetter typesetter_;
     LyricTransition transition_;
     VinylAnimation vinyl_;
+    taskbar_detail::CoverEffectAnimation coverEffect_;
     RenderState renderState_;
     std::optional<TaskbarAppearance> appearance_;
     unsigned updateDepth_ = 0;
@@ -704,6 +706,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     int repeatHintTarget_ = -1;       // 本次点击期望的模式；>=0 表示正在等结果
     ULONGLONG repeatHintUntil_ = 0;   // 提示词消失时刻（0 表示未激活）
     taskbar_detail::TaskbarVinylRenderer vinylRenderer_;
+    taskbar_detail::TaskbarCoverEffectRenderer coverEffectRenderer_;
     COLORREF lyricColor_ = RGB(49, 194, 124);         // 已播放颜色，默认 QQ 绿
     COLORREF lyricUnplayedColor_ = RGB(49, 194, 124); // 逐字未播放颜色
     int lyricUnplayedAlphaPct_ = 45;                  // 逐字未播放不透明度（%）
@@ -2892,6 +2895,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             vinylRenderer_.createBrushes(rt);
         else
             vinylRenderer_.releaseResources();
+        if (coverEffectUsesRenderer())
+            coverEffectRenderer_.createBrushes(rt);
+        else
+            coverEffectRenderer_.releaseResources();
     }
 
     void setFontGlowColors(COLORREF glow, COLORREF outline) {
@@ -3603,13 +3610,23 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         albumCoverEffect_ = effect;
         vinyl_.resetDisc();
         vinyl_.resetClock(monotonicNowMs());
+        coverEffect_.stopShuffle();
         requestInvalidation(RenderInvalidation::Geometry);
         if (effect == AlbumCoverEffect::Vinyl)
             vinylRenderer_.createBrushes(renderer.renderTarget());
         else
             vinylRenderer_.releaseResources();
+        if (coverEffectUsesRenderer())
+            coverEffectRenderer_.createBrushes(renderer.renderTarget());
+        else
+            coverEffectRenderer_.releaseResources();
         updateVinylRotation();
         requestFrameAndFlush();
+    }
+
+    bool coverEffectUsesRenderer() const {
+        return albumCoverEffect_ == AlbumCoverEffect::Glow ||
+               albumCoverEffect_ == AlbumCoverEffect::Stack;
     }
 
     void setSpectrumBands(const std::array<float, TaskbarHost::kSpectrumBands>& bands) {
@@ -3850,6 +3867,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         setSongTransitionPending(songChanged && frame.visible && !isMinimalMode() &&
                                  !isStoppedMode() && clientAnimations_ && !isFloatingView() &&
                                  (!appearance_ || appearance_->songTransitionEnabled));
+        // 叠放卡片只在封面槽内换卡；沉浸整卡转场使用合成层快照，期间不再单独换卡。
+        if (songChanged && frame.visible && albumCoverEffect_ == AlbumCoverEffect::Stack &&
+            albumCoverVisible_ && clientAnimations_ && !isStoppedMode() &&
+            !(isSongTransitionPending() && usesSongContentTransition())) {
+            coverEffect_.startShuffle(monotonicNowMs());
+            requestFrame();
+        }
 
         const bool sceneTransitionInProgress =
             transition_.kind() == LyricTransitionKind::Scene && isLyricTransitionInProgress();
@@ -4410,6 +4434,54 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         });
     }
 
+    // 封面图按封面槽尺寸的圆角裁剪缩放到 size；没有封面时画占位图。
+    void drawCoverImage(ID2D1DeviceContext* rt, float x, float y, float size, float slotSize,
+                        float radius, float opacity) {
+        const D2D1_RECT_F rect = D2D1::RectF(x, y, x + size, y + size);
+        if (cover_.bitmap() && coverClip_.Get() && coverLayer_.Get()) {
+            const float scale = slotSize > 0.0f ? size / slotSize : 1.0f;
+            rt->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), coverClip_.Get(),
+                                                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                 D2D1::Matrix3x2F::Scale(scale, scale) *
+                                                     D2D1::Matrix3x2F::Translation(x, y),
+                                                 opacity),
+                          coverLayer_.Get());
+            rt->DrawBitmap(cover_.bitmap(), rect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            rt->PopLayer();
+        } else {
+            drawFallbackCover(rt, rect, radius);
+        }
+    }
+
+    void drawAlbumCover(ID2D1DeviceContext* rt, float coverX, float coverY, float s,
+                        float radius) {
+        const COLORREF effectColor = media.hasDominantColor ? media.dominantColor : lyricColor_;
+        switch (albumCoverEffect_) {
+        case AlbumCoverEffect::Vinyl:
+            drawVinylCover(coverX, coverY, s);
+            return;
+        case AlbumCoverEffect::Glow:
+            coverEffectRenderer_.drawGlow(rt, D2D1::RectF(coverX, coverY, coverX + s, coverY + s),
+                                          radius, coverEffect_.glowLevel(), effectColor,
+                                          lightTheme_);
+            drawCoverImage(rt, coverX, coverY, s, s, radius, 1.0f);
+            return;
+        case AlbumCoverEffect::Stack: {
+            const auto stack = taskbar_detail::coverStackLayout(coverX, coverY, s,
+                                                                coverEffect_.shuffleProgress());
+            const float cardRadius = s > 0.0f ? radius * stack.frontSize / s : radius;
+            coverEffectRenderer_.drawStackBackCards(rt, stack, cardRadius, effectColor,
+                                                    lightTheme_);
+            drawCoverImage(rt, stack.cards[0].left, stack.cards[0].top, stack.frontSize, s,
+                           cardRadius, stack.frontOpacity);
+            return;
+        }
+        case AlbumCoverEffect::Default:
+            break;
+        }
+        drawCoverImage(rt, coverX, coverY, s, s, radius, 1.0f);
+    }
+
     void drawPlatformIcon(float coverX, float coverY, float s) {
         auto* rt = drawTarget();
         if (!rt || !albumCoverVisible_ || !platformIconVisible_ || !platformIconBmp.Get() ||
@@ -4744,6 +4816,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         brushLyricGlow_.Reset();
         brushLyricOutline_.Reset();
         vinylRenderer_.releaseResources();
+        coverEffectRenderer_.releaseResources();
         brushProgressBg_.Reset();
         brushBackground_.Reset();
         brushIdleWarm_.Reset();
@@ -7411,23 +7484,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float coverX = embeddedResourceLeftOffset() + kCoverPadding;
         const float coverY = (h - s) * 0.5f;
         if (albumCoverVisible_ && !idleScene) {
-            if (albumCoverEffect_ == AlbumCoverEffect::Vinyl) {
-                drawVinylCover(coverX, coverY, s);
-            } else {
-                const D2D1_RECT_F coverRect = D2D1::RectF(coverX, coverY, coverX + s, coverY + s);
-                if (cover_.bitmap() && coverClip_.Get() && coverLayer_.Get()) {
-                    contentRt->PushLayer(
-                        D2D1::LayerParameters1(D2D1::InfiniteRect(), coverClip_.Get(),
-                                               D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                               D2D1::Matrix3x2F::Translation(coverX, coverY)),
-                        coverLayer_.Get());
-                    contentRt->DrawBitmap(cover_.bitmap(), coverRect, 1.0f,
-                                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                    contentRt->PopLayer();
-                } else {
-                    drawFallbackCover(contentRt, coverRect, 4.0f);
-                }
-            }
+            drawAlbumCover(contentRt, coverX, coverY, s, 4.0f);
             // 平台图标必须在封面之后绘制，保证它位于专辑封面的最顶层。
             drawPlatformIcon(coverX, coverY, s);
         }
@@ -7827,24 +7884,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             scene_ != DisplayScene::Idle && scene_ != DisplayScene::NoPlayback;
         if (layout.coverSize > 0.0f && playbackScene) {
             const float s = layout.coverSize;
-            if (albumCoverEffect_ == AlbumCoverEffect::Vinyl) {
-                drawVinylCover(layout.coverX, layout.coverY, s);
-            } else {
-                const D2D1_RECT_F coverRect =
-                    D2D1::RectF(layout.coverX, layout.coverY, layout.coverX + s, layout.coverY + s);
-                if (cover_.bitmap() && coverClip_.Get() && coverLayer_.Get()) {
-                    rt->PushLayer(D2D1::LayerParameters1(
-                                      D2D1::InfiniteRect(), coverClip_.Get(),
-                                      D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                      D2D1::Matrix3x2F::Translation(layout.coverX, layout.coverY)),
-                                  coverLayer_.Get());
-                    rt->DrawBitmap(cover_.bitmap(), coverRect, 1.0f,
-                                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                    rt->PopLayer();
-                } else {
-                    drawFallbackCover(rt, coverRect, std::min(4.0f, s * 0.18f));
-                }
-            }
+            drawAlbumCover(rt, layout.coverX, layout.coverY, s, std::min(4.0f, s * 0.18f));
             drawPlatformIcon(layout.coverX, layout.coverY, layout.coverSize);
         }
 
@@ -8194,23 +8234,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             float coverX = songContentLeft + kCoverPadding;
             float coverY = (h - s) * 0.5f;
             if (albumCoverVisible_ && !idleScene) {
-                if (albumCoverEffect_ == AlbumCoverEffect::Vinyl) {
-                    drawVinylCover(coverX, coverY, s);
-                } else {
-                    D2D1_RECT_F coverRect = D2D1::RectF(coverX, coverY, coverX + s, coverY + s);
-                    if (cover_.bitmap() && coverClip_.Get() && coverLayer_.Get()) {
-                        rt->PushLayer(
-                            D2D1::LayerParameters1(D2D1::InfiniteRect(), coverClip_.Get(),
-                                                   D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                                   D2D1::Matrix3x2F::Translation(coverX, coverY)),
-                            coverLayer_.Get());
-                        rt->DrawBitmap(cover_.bitmap(), coverRect, 1.0f,
-                                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                        rt->PopLayer();
-                    } else {
-                        drawFallbackCover(rt, coverRect, 4.0f);
-                    }
-                }
+                drawAlbumCover(rt, coverX, coverY, s, 4.0f);
                 // 平台图标必须在封面之后绘制，保证它位于专辑封面的最顶层。
                 drawPlatformIcon(coverX, coverY, s);
             }
@@ -8520,6 +8544,24 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestFrame();
     }
 
+    void updateCoverEffectAnimation() {
+        const bool animated = albumCoverVisible_ && clientAnimations_;
+        if (!animated || albumCoverEffect_ != AlbumCoverEffect::Stack)
+            coverEffect_.stopShuffle();
+        if (coverEffect_.advance(monotonicNowMs(), media.playing,
+                                 animated && albumCoverEffect_ == AlbumCoverEffect::Glow))
+            requestFrame();
+    }
+
+    // 呼吸光晕在播放中持续变化，叠放卡片只在换卡期间变化。
+    bool coverEffectAnimating() const {
+        if (!clientAnimations_ || !albumCoverVisible_)
+            return false;
+        if (albumCoverEffect_ == AlbumCoverEffect::Glow)
+            return media.playing;
+        return albumCoverEffect_ == AlbumCoverEffect::Stack && coverEffect_.shuffling();
+    }
+
     // ---------- 事件 ----------
 
     void updateDisplayRefresh() {
@@ -8590,6 +8632,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return true;
         if (media.playing && clientAnimations_ && albumCoverVisible_ &&
             albumCoverEffect_ == AlbumCoverEffect::Vinyl && !songLayerActive)
+            return true;
+        if (coverEffectAnimating() && !songLayerActive)
             return true;
         // 播放中的进度背景每帧都在推进
         if (media.playing && progressBackgroundActive())
@@ -8750,6 +8794,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             (karaokeLine() || (clientAnimations_ && albumCoverVisible_ &&
                                albumCoverEffect_ == AlbumCoverEffect::Vinyl)))
             return true;
+        if (coverEffectAnimating() && !songLayerActive)
+            return true;
         // 进度背景随播放进度持续推进
         if (media.playing && progressBackgroundActive())
             return true;
@@ -8830,6 +8876,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         lyricFxWasAnimating_ = lyricAnimating;
         dockPet_.tick(frameNowMs_);
         updateVinylRotation();
+        updateCoverEffectAnimation();
         if (refreshResourceSnapshot() ||
             (resourceMonitoringEnabled() &&
              resourcePanel_.tickTransientLabels(frameNowMs_, clientAnimations_)))

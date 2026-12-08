@@ -693,9 +693,13 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     songInfoVisible_ = j.value("songInfoVisible", true);
     albumCoverVisible_ = j.value("albumCoverVisible", true);
     platformIconVisible_ = j.value("platformIconVisible", false);
-    albumCoverEffect_ = j.value("albumCoverEffect", std::string("default")) == "vinyl"
-                            ? AlbumCoverEffect::Vinyl
-                            : AlbumCoverEffect::Default;
+    {
+        const std::string effect = j.value("albumCoverEffect", std::string("default"));
+        albumCoverEffect_ = effect == "vinyl"   ? AlbumCoverEffect::Vinyl
+                            : effect == "glow"  ? AlbumCoverEffect::Glow
+                            : effect == "stack" ? AlbumCoverEffect::Stack
+                                                : AlbumCoverEffect::Default;
+    }
     idleTextEnabled_ = j.value("idleTextEnabled", true);
     idleTextMode_ = static_cast<IdleTextMode>(std::clamp(j.value("idleTextMode", 0), 0, 1));
     quickStartEnabled_ = j.value("quickStartEnabled", true);
@@ -1025,7 +1029,10 @@ nlohmann::json AppSettings::toJson() const {
     j["songInfoVisible"] = songInfoVisible_;
     j["albumCoverVisible"] = albumCoverVisible_;
     j["platformIconVisible"] = platformIconVisible_;
-    j["albumCoverEffect"] = albumCoverEffect_ == AlbumCoverEffect::Vinyl ? "vinyl" : "default";
+    j["albumCoverEffect"] = albumCoverEffect_ == AlbumCoverEffect::Vinyl   ? "vinyl"
+                            : albumCoverEffect_ == AlbumCoverEffect::Glow  ? "glow"
+                            : albumCoverEffect_ == AlbumCoverEffect::Stack ? "stack"
+                                                                           : "default";
     j["qqLocalLyricsEnabled"] = qqLocalLyricsEnabled_;
     j["qqLocalLyricsPersistOrder"] = qqLocalLyricsPersistOrder_;
     j["qqLocalLyricsPath"] = utf8Of(qqLocalLyricsPath_);
