@@ -783,6 +783,14 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         else
             genericSmtcFilterMode_ = GenericSmtcFilterMode::All;
     }
+    auto readRule = [&](const nlohmann::json& entry, GenericSmtcAppRule& rule) {
+        rule.sourceId = wideOf(entry.value("sourceId", std::string()));
+        rule.processName = wideOf(entry.value("processName", std::string()));
+        rule.packageFamilyName = wideOf(entry.value("packageFamilyName", std::string()));
+        rule.displayName = wideOf(entry.value("displayName", std::string()));
+        return !rule.sourceId.empty() || !rule.processName.empty() ||
+               !rule.packageFamilyName.empty();
+    };
     auto readRuleList = [&](const char* key, std::vector<GenericSmtcAppRule>& out) {
         out.clear();
         if (!j.contains(key) || !j[key].is_array())
@@ -791,11 +799,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             if (!entry.is_object() || out.size() >= kMaxGenericSmtcRules)
                 continue;
             GenericSmtcAppRule rule;
-            rule.sourceId = wideOf(entry.value("sourceId", std::string()));
-            rule.processName = wideOf(entry.value("processName", std::string()));
-            rule.packageFamilyName = wideOf(entry.value("packageFamilyName", std::string()));
-            rule.displayName = wideOf(entry.value("displayName", std::string()));
-            if (rule.sourceId.empty() && rule.processName.empty() && rule.packageFamilyName.empty())
+            if (!readRule(entry, rule))
                 continue;
             out.push_back(std::move(rule));
         }
@@ -804,6 +808,18 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     readRuleList("genericSmtcBlockList", genericSmtcBlockList_);
     readRuleList("customLocalLyricsPlayers", customLocalLyricsPlayers_);
     readRuleList("aiTrackMatchFirstPlayers", aiTrackMatchFirstPlayers_);
+    playerOpenRules_.clear();
+    if (j.contains("playerOpenRules") && j["playerOpenRules"].is_array()) {
+        for (const auto& entry : j["playerOpenRules"]) {
+            if (!entry.is_object() || playerOpenRules_.size() >= kMaxGenericSmtcRules)
+                continue;
+            PlayerOpenRule rule;
+            rule.programPath = wideOf(entry.value("programPath", std::string()));
+            if (!readRule(entry, rule.player) || rule.programPath.empty())
+                continue;
+            playerOpenRules_.push_back(std::move(rule));
+        }
+    }
 }
 
 nlohmann::json AppSettings::toJson() const {
@@ -1050,16 +1066,18 @@ nlohmann::json AppSettings::toJson() const {
         genericSmtcFilterMode_ == GenericSmtcFilterMode::AllowList ? "allowlist"
         : genericSmtcFilterMode_ == GenericSmtcFilterMode::BlockList ? "blocklist"
                                                                      : "all";
+    auto ruleJson = [&](const GenericSmtcAppRule& rule) {
+        return nlohmann::json{
+            {"sourceId", utf8Of(rule.sourceId)},
+            {"processName", utf8Of(rule.processName)},
+            {"packageFamilyName", utf8Of(rule.packageFamilyName)},
+            {"displayName", utf8Of(rule.displayName)},
+        };
+    };
     auto writeRuleList = [&](const char* key, const std::vector<GenericSmtcAppRule>& rules) {
         nlohmann::json arr = nlohmann::json::array();
-        for (const auto& rule : rules) {
-            arr.push_back({
-                {"sourceId", utf8Of(rule.sourceId)},
-                {"processName", utf8Of(rule.processName)},
-                {"packageFamilyName", utf8Of(rule.packageFamilyName)},
-                {"displayName", utf8Of(rule.displayName)},
-            });
-        }
+        for (const auto& rule : rules)
+            arr.push_back(ruleJson(rule));
         j[key] = std::move(arr);
     };
     writeRuleList("genericSmtcAllowList", genericSmtcAllowList_);
@@ -1068,6 +1086,15 @@ nlohmann::json AppSettings::toJson() const {
         customLocalLyricsScope_ == CustomLocalLyricsScope::SelectedPlayers ? "selected" : "all";
     writeRuleList("customLocalLyricsPlayers", customLocalLyricsPlayers_);
     writeRuleList("aiTrackMatchFirstPlayers", aiTrackMatchFirstPlayers_);
+    {
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& rule : playerOpenRules_) {
+            nlohmann::json entry = ruleJson(rule.player);
+            entry["programPath"] = utf8Of(rule.programPath);
+            arr.push_back(std::move(entry));
+        }
+        j["playerOpenRules"] = std::move(arr);
+    }
     j["logDirectory"] = utf8Of(logDirectory_);
     j["logRetentionDays"] = logRetentionDays_;
     j["frameRate"] = frameRate_;

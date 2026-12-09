@@ -2471,6 +2471,9 @@ SettingsState App::currentSettingsState() const {
     else if (settings_.genericSmtcFilterMode_ == GenericSmtcFilterMode::BlockList)
         st.genericSmtcRules = settings_.genericSmtcBlockList_;
     prepareGenericSmtcRuleIcons(st.genericSmtcRules);
+    st.playerOpenRules = settings_.playerOpenRules_;
+    for (auto& rule : st.playerOpenRules)
+        prepareGenericSmtcRuleIcon(rule.player);
     st.plugins.push_back(kugouTimelinePluginInfo());
     st.fontDesc = settings_.fontFamily_ + L", " +
                   std::to_wstring(static_cast<int>(std::lround(settings_.fontSize_))) + L"px, " +
@@ -2666,6 +2669,8 @@ SettingsActions App::buildSettingsActions() {
     act.onGenericSmtcFilterMode = [this](int mode) { applyGenericSmtcFilterMode(mode); };
     act.onAddGenericSmtcApp = [this] { showAddGenericSmtcAppMenu(); };
     act.onRemoveGenericSmtcApp = [this](int index) { removeGenericSmtcRule(index); };
+    act.onAddPlayerOpenRule = [this] { showAddPlayerRuleMenu(PlayerRuleList::OpenProgram); };
+    act.onRemovePlayerOpenRule = [this](int index) { removePlayerOpenRule(index); };
     act.onPluginEnabled = [this](const std::wstring& id, bool on) {
         if (id == kugou_timeline::kPluginId)
             applyKugouTimelinePluginEnabled(on);

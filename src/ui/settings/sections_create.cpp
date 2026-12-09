@@ -73,8 +73,12 @@ void SettingsSections::createDisplayRows() {
     addHeader(0, L"歌曲信息与封面");
     addToggle(0, kIdSongInfo, L"显示歌曲信息", state.songInfoVisible);
     Row& albumCover = addRow(0, kIdAlbumCover, ControlKind::Toggle, L"显示专辑封面",
-                             L"点击专辑封面可以打开当前音乐播放器。", 40.0f, kRowTallH);
+                             L"点击专辑封面可以打开当前音乐播放器；播放器最小化到托盘后无法唤醒时，"
+                             L"可在「自定义打开方式」中改为运行指定程序。",
+                             40.0f, kRowTallH);
     albumCover.checked = state.albumCoverVisible;
+    albumCover.hintLinkId = kIdPlayerOpenRules;
+    albumCover.hintLinkText = L"自定义打开方式";
     Row& platformIcon = addToggle(0, kIdPlatformIcon, L"显示平台图标", state.platformIconVisible);
     platformIcon.enabled = state.albumCoverVisible;
     addRadio(0, kIdCoverEffect, L"专辑封面效果", nullptr,
@@ -355,6 +359,14 @@ void SettingsSections::createPlayerRows() {
         kIdleAppsBaseH + static_cast<float>(std::max<size_t>(1, visibleCount)) * kIdleAppItemH);
     genericApps.height = genericApps.minHeight;
     genericApps.enabled = state.genericSmtcEnabled && mode != 0;
+
+    addHeader(kPlayerPage, L"打开播放器");
+    Row& openRules = addRow(
+        kPlayerPage, kIdPlayerOpenRules, ControlKind::AppList, L"自定义打开方式",
+        L"点击专辑封面时改为运行指定程序，适用于最小化到托盘后无法直接唤醒的播放器。", 0.0f,
+        kIdleAppsBaseH +
+            static_cast<float>(std::max<size_t>(1, state.playerOpenRules.size())) * kIdleAppItemH);
+    openRules.height = openRules.minHeight;
 
     addHeader(kPlayerPage, L"插件");
     addRow(kPlayerPage, kIdPlugins, ControlKind::AppList, L"播放器插件",

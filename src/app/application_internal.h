@@ -408,9 +408,13 @@ private:
     bool qqLocalLyricsPickerOpen_ = false;
     bool customLocalLyricsPickerOpen_ = false;
     // 可在设置中增删的播放器规则列表，共用同一套添加菜单和 EXE 选择流程。
-    enum class PlayerRuleList { CustomLocalLyrics, AiTrackMatchFirst };
+    // OpenProgram 为点击封面时的打开方式列表，选好播放器后还需选择要运行的程序。
+    enum class PlayerRuleList { CustomLocalLyrics, AiTrackMatchFirst, OpenProgram };
     bool playerRuleExePickerOpen_ = false;
     PlayerRuleList playerRuleExePickerList_ = PlayerRuleList::CustomLocalLyrics;
+    bool playerOpenProgramPickerOpen_ = false;
+    // 打开方式列表中已选好、正在等待选择程序的播放器。
+    std::optional<GenericSmtcAppRule> pendingPlayerOpenRule_;
     bool idleAppPickerOpen_ = false;
     bool genericSmtcAppPickerOpen_ = false;
 
@@ -775,14 +779,31 @@ private:
 
     void syncCustomLocalLyricsScopeToProvider();
 
-    // 当前不可编辑时返回空（自定义本地歌词需选择“仅指定播放器”）。
+    // 当前不可编辑时返回空（自定义本地歌词需选择“仅指定播放器”）；打开方式列表另含程序路径，同样返回空。
     std::vector<GenericSmtcAppRule>* editablePlayerRuleList(PlayerRuleList list);
+
+    // 列表中已有的播放器，用于添加时的已添加标记与数量限制；不可编辑时返回空。
+    std::optional<std::vector<GenericSmtcAppRule>> playerRuleListPlayers(PlayerRuleList list) const;
+
+    // 校验数量与重复后加入列表；打开方式列表先记下播放器，选好程序后才加入。
+    void commitPlayerRule(PlayerRuleList list, GenericSmtcAppRule rule);
 
     void onPlayerRuleListChanged(PlayerRuleList list);
 
     void showAddPlayerRuleMenu(PlayerRuleList list);
 
+    void startExePicker(UINT message, const wchar_t* title, const wchar_t* logName);
+
     void pickPlayerRuleExe(PlayerRuleList list);
+
+    void pickPlayerOpenProgram(GenericSmtcAppRule player);
+
+    void addPlayerOpenRule(const std::wstring& programPath);
+
+    void removePlayerOpenRule(int index);
+
+    // 点击封面打开播放器：命中打开方式列表时运行指定程序，否则按默认方式唤醒播放器。
+    void openSourcePlayer(const std::wstring& source);
 
     void addPlayerRuleBuiltin(PlayerRuleList list, SmtcPlayerType player);
 
@@ -811,6 +832,7 @@ private:
     void removeGenericSmtcRule(int index);
 
     void prepareGenericSmtcRuleIcons(std::vector<GenericSmtcAppRule>& rules) const;
+    void prepareGenericSmtcRuleIcon(GenericSmtcAppRule& rule) const;
 
     std::wstring kugouTimelinePluginPath() const;
     std::wstring bundledKugouTimelinePluginPath() const;

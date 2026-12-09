@@ -152,6 +152,7 @@ struct SettingsState {
     bool genericSmtcEnabled = false;
     int genericSmtcFilterMode = 0; // 0 全部应用 1 仅白名单 2 排除黑名单
     std::vector<GenericSmtcAppRule> genericSmtcRules;
+    std::vector<PlayerOpenRule> playerOpenRules;
     std::vector<SettingsPluginInfo> plugins;
     std::wstring fontDesc;         // 字体设置提示文字（如 "Microsoft YaHei UI, 16px, 常规"）
     UiFontSource uiFontSource = UiFontSource::Independent;
@@ -289,6 +290,8 @@ struct SettingsActions {
     std::function<void(int)> onGenericSmtcFilterMode;
     std::function<void()> onAddGenericSmtcApp;
     std::function<void(int)> onRemoveGenericSmtcApp;
+    std::function<void()> onAddPlayerOpenRule;
+    std::function<void(int)> onRemovePlayerOpenRule;
     std::function<void(const std::wstring&, bool)> onPluginEnabled;
     std::function<void(const std::wstring&)> onInstallPlugin;
     std::function<void(const std::wstring&)> onUninstallPlugin;

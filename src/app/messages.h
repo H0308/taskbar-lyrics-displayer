@@ -30,5 +30,7 @@ constexpr UINT kMsgAiEasterEggsReady = WM_APP + 25;
 constexpr UINT kMsgKugouTimelineStatus = WM_APP + 27;
 // 设置页请求卸载酷狗进度插件：确认框改由主消息循环弹出，不嵌套在设置窗口的命令处理中。
 constexpr UINT kMsgKugouPluginUninstallRequested = WM_APP + 28;
+// 设置页为打开方式列表选好了要运行的程序（选择窗口在独立线程中运行）。
+constexpr UINT kMsgPlayerOpenProgramReady = WM_APP + 29;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

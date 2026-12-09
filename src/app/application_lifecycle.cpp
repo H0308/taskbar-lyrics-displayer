@@ -191,6 +191,11 @@ void App::dispatchAppMessage(const MSG& msg) {
         playerRuleExePickerOpen_ = false;
         if (payload && !payload->path.empty())
             addPlayerRuleFromExe(playerRuleExePickerList_, payload->path);
+    } else if (msg.message == kMsgPlayerOpenProgramReady) {
+        auto payload =
+            std::unique_ptr<IdleAppPayload>(reinterpret_cast<IdleAppPayload*>(msg.lParam));
+        playerOpenProgramPickerOpen_ = false;
+        addPlayerOpenRule(payload ? payload->path : std::wstring{});
     } else if (msg.message == kMsgIdleAppReady) {
         auto payload =
             std::unique_ptr<IdleAppPayload>(reinterpret_cast<IdleAppPayload*>(msg.lParam));

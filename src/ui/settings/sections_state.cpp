@@ -642,6 +642,12 @@ void SettingsSections::syncPlayerRows(const SettingsState& s) {
         row->height = row->minHeight;
         row->enabled = s.genericSmtcEnabled && mode != 0;
     }
+    if (auto* row = findRow(kIdPlayerOpenRules)) {
+        row->minHeight = kIdleAppsBaseH +
+                         static_cast<float>(std::max<size_t>(1, s.playerOpenRules.size())) *
+                             kIdleAppItemH;
+        row->height = row->minHeight;
+    }
     updatePluginRows();
 }
 

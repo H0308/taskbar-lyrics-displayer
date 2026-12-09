@@ -177,6 +177,7 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdGenericSmtcApps:
     case kIdCustomLocalLyricsPlayers:
     case kIdAiTrackMatchFirstPlayers:
+    case kIdPlayerOpenRules:
         return Kind::Apps;
     // 频谱
     case kIdSpectrum:

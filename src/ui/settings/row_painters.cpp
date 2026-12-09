@@ -620,16 +620,18 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
     };
 
     if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
-        row.id == kIdAiTrackMatchFirstPlayers) {
+        row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules) {
         const bool isAiTrackMatch = row.id == kIdAiTrackMatchFirstPlayers;
-        const bool isPlayerList = isAiTrackMatch || row.id == kIdCustomLocalLyricsPlayers;
+        const bool isOpenRules = row.id == kIdPlayerOpenRules;
+        const bool isPlayerList =
+            isAiTrackMatch || isOpenRules || row.id == kIdCustomLocalLyricsPlayers;
         const auto rules = isAiTrackMatch                            ? ctx.aiTrackMatchFirstPlayers
                            : row.id == kIdCustomLocalLyricsPlayers ? ctx.customLocalLyricsPlayers
                                                                    : ctx.genericSmtcRules;
-        const size_t count = rules.size();
+        const size_t count = isOpenRules ? ctx.playerOpenRules.size() : rules.size();
         for (size_t i = 0; i < count && i < row.appItemRects.size() && i < row.appDeleteRects.size();
              ++i) {
-            const auto& rule = rules[i];
+            const auto& rule = isOpenRules ? ctx.playerOpenRules[i].player : rules[i];
             const D2D1_RECT_F item = row.appItemRects[i];
             const int option = ctx.hoverId == row.id ? ctx.hoverOption : -1;
             const int pressedOptionValue = ctx.pressedId == row.id ? ctx.pressedOption : -1;
@@ -684,9 +686,11 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
                                        : !rule.processName.empty() ? rule.processName
                                        : !rule.sourceId.empty()    ? rule.sourceId
                                                                    : L"未知应用";
-            const std::wstring subtitle = !rule.processName.empty() ? rule.processName
-                                          : !rule.sourceId.empty()  ? rule.sourceId
-                                                                    : rule.packageFamilyName;
+            const std::wstring subtitle =
+                isOpenRules                 ? L"运行 " + ctx.playerOpenRules[i].programPath
+                : !rule.processName.empty() ? rule.processName
+                : !rule.sourceId.empty()    ? rule.sourceId
+                                            : rule.packageFamilyName;
             painter.drawTrimmedText(title, nameFormat, nameRect,
                                     row.enabled ? p.text : p.disabled);
             painter.drawTrimmedText(subtitle, pathFormat, subRect,
@@ -698,7 +702,9 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
 
         if (count == 0) {
             const wchar_t* emptyText =
-                isAiTrackMatch
+                isOpenRules
+                    ? L"暂未添加播放器，添加后再选择点击封面时要运行的程序"
+                : isAiTrackMatch
                     ? (row.enabled
                            ? L"暂未添加播放器，可从内置播放器、已检测到的 SMTC 应用或本地 EXE 添加"
                            : L"开启 AI 辅助识别歌曲后可管理播放器")

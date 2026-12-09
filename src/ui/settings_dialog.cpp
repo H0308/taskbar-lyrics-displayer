@@ -93,6 +93,8 @@ constexpr float kHeroPanelW = 176.0f;
 constexpr float kHeroMasterW = 96.0f;
 // 整组设置因前提不满足而不可用时，组卡片顶部显示的原因提示条。
 constexpr int kIdGroupBanner = 4913;
+// 设置说明文字中的跳转链接；命中时 option 为所在行的 id。
+constexpr int kIdHintLink = 4914;
 constexpr float kBannerPadX = 16.0f;
 constexpr float kBannerPadY = 12.0f;
 constexpr float kBannerIconSize = 16.0f;
@@ -702,7 +704,7 @@ struct SettingsDialog::Impl {
                                &row.addAppRect})
                 shift(*rect);
             for (auto* rects : {&row.appItemRects, &row.appEditRects, &row.appDeleteRects,
-                                &row.appToggleRects, &row.optionRects}) {
+                                &row.appToggleRects, &row.optionRects, &row.hintLinkRects}) {
                 for (auto& rect : *rects)
                     shift(rect);
             }
@@ -1068,6 +1070,45 @@ struct SettingsDialog::Impl {
             static_cast<float>(fadeElapsed) / static_cast<float>(kSearchLocateFadeMs);
         const float remaining = 1.0f - std::clamp(progress, 0.0f, 1.0f);
         return remaining * remaining * (3.0f - 2.0f * remaining);
+    }
+
+    // 说明文字中的链接以强调色加下划线绘制，并记下每段链接的命中区域；
+    // 行不可用时按普通说明绘制，不可点击。
+    void drawHintWithLink(fluent::FluentDialogSurface::Painter& painter, Row& row) {
+        const auto& p = painter.colors();
+        row.hintLinkRects.clear();
+        auto* format = painter.textFormat(fluent::font_sizes::caption, 400);
+        const float width = row.hintRect.right - row.hintRect.left;
+        const float height = row.hintRect.bottom - row.hintRect.top;
+        auto* layout = painter.textLayout(row.hint, format, width, height);
+        if (!layout)
+            return;
+        const size_t start = row.hintLinkText.empty() ? std::wstring::npos
+                                                      : row.hint.find(row.hintLinkText);
+        if (row.enabled && start != std::wstring::npos) {
+            const DWRITE_TEXT_RANGE range{static_cast<UINT32>(start),
+                                          static_cast<UINT32>(row.hintLinkText.size())};
+            layout->SetUnderline(TRUE, range);
+            if (auto* linkBrush = painter.createBrush(p.accent))
+                layout->SetDrawingEffect(linkBrush, range);
+            UINT32 count = 0;
+            layout->HitTestTextRange(range.startPosition, range.length, row.hintRect.left,
+                                     row.hintRect.top, nullptr, 0, &count);
+            if (count > 0) {
+                std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+                if (SUCCEEDED(layout->HitTestTextRange(range.startPosition, range.length,
+                                                       row.hintRect.left, row.hintRect.top,
+                                                       metrics.data(), count, &count))) {
+                    for (UINT32 i = 0; i < count; ++i) {
+                        const auto& m = metrics[i];
+                        row.hintLinkRects.push_back(
+                            D2D1::RectF(m.left, m.top, m.left + m.width, m.top + m.height));
+                    }
+                }
+            }
+        }
+        painter.drawTextLayout(layout, D2D1::Point2F(row.hintRect.left, row.hintRect.top),
+                               row.enabled ? p.textSecondary : p.disabled);
     }
 
     float measureTextHeight(fluent::FluentDialogSurface::Painter& painter,
@@ -1536,6 +1577,7 @@ struct SettingsDialog::Impl {
             row.appDeleteRects.clear();
             row.appToggleRects.clear();
             row.optionRects.clear();
+            row.hintLinkRects.clear();
         };
         const float contentTop = pageTitleTop + kPageTitleH + 12.0f;
         for (auto& row : sections_.scopeRows)
@@ -1722,7 +1764,7 @@ struct SettingsDialog::Impl {
                 continue;
             }
             if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
-                row.id == kIdAiTrackMatchFirstPlayers) {
+                row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules) {
                 const float titleTop = y + kTitleTopPadding;
                 placeIcon(titleTop);
                 row.labelRect = D2D1::RectF(labelX, titleTop, innerRight,
@@ -1733,6 +1775,8 @@ struct SettingsDialog::Impl {
                 const size_t count =
                     row.id == kIdAiTrackMatchFirstPlayers
                         ? sections_.state.aiTrackMatchFirstPlayers.size()
+                    : row.id == kIdPlayerOpenRules
+                        ? sections_.state.playerOpenRules.size()
                     : row.id == kIdCustomLocalLyricsPlayers
                         ? (sections_.state.customLocalLyricsScope == 1
                                ? sections_.state.customLocalLyricsPlayers.size()
@@ -2357,6 +2401,7 @@ struct SettingsDialog::Impl {
         };
         ctx.hoverAmount = hoverAmount();
         ctx.plugins = sections_.state.plugins;
+        ctx.playerOpenRules = sections_.state.playerOpenRules;
         ctx.leaveId = leaveId;
         ctx.leaveOption = leaveOption;
         ctx.leaveAmount = leaveAmount();
@@ -2696,7 +2741,9 @@ struct SettingsDialog::Impl {
             if (hasValueLine(row) && !row.valueText.empty())
                 painter.drawText(row.valueText, painter.textFormat(fluent::font_sizes::label, 600),
                                  row.valueRect, row.enabled ? p.accent : p.disabled);
-            if (row.showHint)
+            if (row.showHint && row.hintLinkId != 0)
+                drawHintWithLink(painter, row);
+            else if (row.showHint)
                 painter.drawText(row.hint, painter.textFormat(fluent::font_sizes::caption, 400), row.hintRect,
                                  row.enabled ? p.textSecondary : p.disabled);
             const auto rowCtx = rowPaintContext();
@@ -2857,6 +2904,17 @@ struct SettingsDialog::Impl {
             }
         }
         for (const auto& row : sections_.rows[activePage]) {
+            if (!row.enabled || row.hintLinkId == 0)
+                continue;
+            for (const auto& rect : row.hintLinkRects) {
+                if (contains(rect, x, y)) {
+                    if (option)
+                        *option = row.id;
+                    return kIdHintLink;
+                }
+            }
+        }
+        for (const auto& row : sections_.rows[activePage]) {
             if (!row.enabled || row.kind == ControlKind::Info)
                 continue;
             if (row.id == kIdPlugins) {
@@ -2881,10 +2939,12 @@ struct SettingsDialog::Impl {
             }
             if (row.kind == ControlKind::AppList) {
                 if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
-                    row.id == kIdAiTrackMatchFirstPlayers) {
+                    row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules) {
                     const size_t listSize =
                         row.id == kIdAiTrackMatchFirstPlayers
                             ? sections_.state.aiTrackMatchFirstPlayers.size()
+                        : row.id == kIdPlayerOpenRules
+                            ? sections_.state.playerOpenRules.size()
                         : row.id == kIdCustomLocalLyricsPlayers
                             ? sections_.state.customLocalLyricsPlayers.size()
                             : sections_.state.genericSmtcRules.size();
@@ -3241,6 +3301,12 @@ struct SettingsDialog::Impl {
                 setHover(0, -1);
             surface.invalidate();
             return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT && hoverId == kIdHintLink) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
         case WM_LBUTTONDBLCLK: {
             const float s = surface.dipScale();
             const float pointerX = GET_X_LPARAM(lp) / s;
@@ -3308,7 +3374,8 @@ struct SettingsDialog::Impl {
             }
             if (pressedRow && pressedRow->kind == ControlKind::Slider && pressedRow->enabled)
                 updateSliderFromPointer(*pressedRow, pointerX);
-            if (pressedId != 0 && pressedId != kIdContentScrollBar && pressedId != kIdGroupBanner)
+            if (pressedId != 0 && pressedId != kIdContentScrollBar &&
+                pressedId != kIdGroupBanner && pressedId != kIdHintLink)
                 focusedId = pressedId == kIdIdleApps && option == kIdleAppNamesOption
                                  ? kIdIdleAppNames
                                  : pressedId;
@@ -3383,6 +3450,15 @@ struct SettingsDialog::Impl {
                 const GroupBanner banner = groupBanners[static_cast<size_t>(option)];
                 if (banner.targetId != 0 && banner.targetPage >= 0)
                     revealSetting(banner.targetPage, banner.targetId);
+                return 0;
+            }
+            else if (pressed == kIdHintLink && hit == kIdHintLink &&
+                     option == pressedOptionValue) {
+                const Row* source = findRow(option);
+                const int targetId = source ? source->hintLinkId : 0;
+                const int targetPage = pageOfRow(targetId);
+                if (targetPage >= 0)
+                    revealSetting(targetPage, targetId);
                 return 0;
             }
             else if (pressed == kIdSettingsSearch && hit == kIdSettingsSearch)

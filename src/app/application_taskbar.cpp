@@ -777,11 +777,7 @@ void App::configureTaskbarHostCallbacks(TaskbarHost* host, bool primary) {
                             ok ? L"ok" : L"unavailable");
         pushAppVolume();
     });
-    host->setSourceOpenCallback([](const std::wstring& source) {
-        const auto result = platform_icon::launchSourceApp(source);
-        runtime_log::writef(L"[action][player] open-source source=%s result=%s", source.c_str(),
-                             platform_icon::appLaunchResultName(result));
-    });
+    host->setSourceOpenCallback([this](const std::wstring& source) { openSourcePlayer(source); });
     host->setIdleAppOpenCallback([this](const std::wstring& path) { launchIdleApp(path); });
     host->setIdleTaskOpenCallback(
         [this](const IdleTaskInfo& task) { idle_.openTickTickTask(task); });

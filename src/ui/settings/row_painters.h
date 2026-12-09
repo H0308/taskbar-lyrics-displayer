@@ -42,6 +42,7 @@ struct RowPaintContext {
     int segmentMotionId = 0;
     float segmentPosition = 0.0f;
     std::span<const SettingsPluginInfo> plugins;
+    std::span<const PlayerOpenRule> playerOpenRules;
 };
 
 // 行级悬停权重（不区分选项）与选项级悬停权重。

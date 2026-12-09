@@ -179,6 +179,8 @@ struct AppSettings {
     GenericSmtcFilterMode genericSmtcFilterMode_ = GenericSmtcFilterMode::All;
     std::vector<GenericSmtcAppRule> genericSmtcAllowList_;
     std::vector<GenericSmtcAppRule> genericSmtcBlockList_;
+    // 点击专辑封面时改为运行指定程序的播放器，未命中时按默认方式打开播放器。
+    std::vector<PlayerOpenRule> playerOpenRules_;
     // 酷狗进度插件的启用偏好；是否已安装以插件文件为准，不保存。
     bool kugouTimelinePluginEnabled_ = false;
     // 播放酷狗音乐时的插件提示各只发出一次：未安装时提示安装，已安装但关闭时提示开启。

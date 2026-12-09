@@ -379,6 +379,16 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onAddGenericSmtcApp();
         }
         break;
+    case kIdPlayerOpenRules:
+        if (option >= 0) {
+            if (static_cast<size_t>(option) < state.playerOpenRules.size() &&
+                actions.onRemovePlayerOpenRule)
+                actions.onRemovePlayerOpenRule(option);
+        } else if (state.playerOpenRules.size() < kMaxGenericSmtcRules &&
+                   actions.onAddPlayerOpenRule) {
+            actions.onAddPlayerOpenRule();
+        }
+        break;
     case kIdPlugins: {
         const bool toggle = option >= kPluginToggleOptionBase;
         const int index = toggle ? option - kPluginToggleOptionBase : option;
