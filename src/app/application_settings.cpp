@@ -155,8 +155,8 @@ void App::applySpectrumBackground(bool on) {
 
 void App::applySpectrumOpacity(int percent) {
     settings_.spectrumOpacity_ = std::clamp(percent, 0, 100);
-    logSettingInt(L"spectrum-opacity", settings_.spectrumOpacity_);
-    commitAppearanceSettings();
+    publishTaskbarAppearance();
+    scheduleSliderSettingsSave(spectrumOpacityLogPending_);
 }
 
 void App::applyProgressBackground(bool on) {
@@ -167,8 +167,8 @@ void App::applyProgressBackground(bool on) {
 
 void App::applyProgressBackgroundOpacity(int percent) {
     settings_.progressBackgroundOpacity_ = std::clamp(percent, 0, 100);
-    logSettingInt(L"progress-background-opacity", settings_.progressBackgroundOpacity_);
-    commitAppearanceSettings();
+    publishTaskbarAppearance();
+    scheduleSliderSettingsSave(progressBackgroundOpacityLogPending_);
 }
 
 void App::applyTaskbarBackground(int mode) {
@@ -179,8 +179,8 @@ void App::applyTaskbarBackground(int mode) {
 
 void App::applyCoverBackgroundOpacity(int percent) {
     settings_.coverBackgroundOpacity_ = std::clamp(percent, 0, 100);
-    logSettingInt(L"cover-background-opacity", settings_.coverBackgroundOpacity_);
-    commitAppearanceSettings();
+    publishTaskbarAppearance();
+    scheduleSliderSettingsSave(coverBackgroundOpacityLogPending_);
 }
 
 void App::applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mode) {
@@ -454,6 +454,16 @@ void App::scheduleBackgroundBlurSettingsSave(bool immersive) {
     flushBackgroundBlurSettingsSave();
 }
 
+// 普通滑块拖动期间只更新内存配置与宿主，日志和保存合并到防抖定时器。
+void App::scheduleSliderSettingsSave(bool& logPending) {
+    logPending = true;
+    backgroundBlurSettingsSavePending_ = true;
+    if (trayHwnd && SetTimer(trayHwnd, kTimerBackgroundSettingsSave,
+                             kBackgroundSettingsSaveDebounceMs, nullptr) != 0)
+        return;
+    flushBackgroundBlurSettingsSave();
+}
+
 void App::flushBackgroundBlurSettingsSave() {
     if (!backgroundBlurSettingsSavePending_)
         return;
@@ -482,6 +492,14 @@ void App::flushBackgroundBlurSettingsSave() {
         logSettingInt(L"embedded-width-percent", profile.embeddedWidthPercent);
         logSettingInt(L"embedded-vertical-length-percent", profile.embeddedVerticalLengthPercent);
     }
+    if (std::exchange(spectrumOpacityLogPending_, false))
+        logSettingInt(L"spectrum-opacity", settings_.spectrumOpacity_);
+    if (std::exchange(progressBackgroundOpacityLogPending_, false))
+        logSettingInt(L"progress-background-opacity", settings_.progressBackgroundOpacity_);
+    if (std::exchange(coverBackgroundOpacityLogPending_, false))
+        logSettingInt(L"cover-background-opacity", settings_.coverBackgroundOpacity_);
+    if (std::exchange(songToastDurationLogPending_, false))
+        logSettingInt(L"song-toast-duration", settings_.songToastDurationSec_);
     saveSettings();
 }
 
@@ -970,8 +988,7 @@ void App::applySongToastDuration(int seconds) {
     settings_.songToastDurationSec_ = std::clamp(seconds, 1, 10);
     if (songToast_)
         songToast_->setDurationSec(settings_.songToastDurationSec_);
-    logSettingInt(L"song-toast-duration", settings_.songToastDurationSec_);
-    saveSettings();
+    scheduleSliderSettingsSave(songToastDurationLogPending_);
 }
 
 void App::applySongToastSkipFullscreen(bool on) {

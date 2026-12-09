@@ -40,7 +40,11 @@ public:
     // 合成表面绘制：返回的上下文已开始绘制，初始变换包含表面分配偏移。
     // 与 bind()/present() 二选一；结束绘制后调用方更新视觉属性，再统一 commit()。
     bool bindSurface(HWND hwnd, int width, int height, BindTimings* timings = nullptr);
-    ID2D1DeviceContext* beginSurfaceDraw(HWND hwnd, int width, int height);
+    // updateRect 非空时只重画表面中该像素区域，其余像素保留上次内容；绘制被裁剪到该区域。
+    // 表面在本次绑定中被新建（尺寸变化或设备重建）时没有可保留的内容，返回 nullptr，
+    // 调用方改为整面重画。
+    ID2D1DeviceContext* beginSurfaceDraw(HWND hwnd, int width, int height,
+                                         const RECT* updateRect = nullptr);
     bool endSurfaceDraw(ID2D1DeviceContext* dc);
 
     // 每次成功创建窗口级设备链后递增；调用方据此重建设备相关的画刷、位图与图层。
@@ -180,6 +184,7 @@ private:
     HWND hwnd_ = nullptr;
     int width_ = 0;
     int height_ = 0;
+    bool surfaceClipPushed_ = false;
     UINT dpi_ = 96;
     bool contentAboveChildren_ = true;
     CompositionRenderer* drawingDeviceSource_ = nullptr;

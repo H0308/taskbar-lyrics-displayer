@@ -364,6 +364,10 @@ private:
     bool dockBackgroundBlurLogPending_ = false;
     bool floatingSliderLogPending_ = false;
     bool embeddedLengthLogPending_ = false;
+    bool spectrumOpacityLogPending_ = false;
+    bool progressBackgroundOpacityLogPending_ = false;
+    bool coverBackgroundOpacityLogPending_ = false;
+    bool songToastDurationLogPending_ = false;
     // 切歌弹窗（灵动岛）：主屏幕中下方短暂弹出歌曲信息，固定鼠标穿透
     std::unique_ptr<SongToast> songToast_;
     // 渲染模式：0 正常；1 低渲染（~30fps，降低 GPU/CPU 占用）；2 完全停止；
@@ -576,6 +580,7 @@ private:
     void applyDockBackgroundBlur(int percent);
 
     void scheduleBackgroundBlurSettingsSave(bool immersive);
+    void scheduleSliderSettingsSave(bool& logPending);
 
     void flushBackgroundBlurSettingsSave();
 

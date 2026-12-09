@@ -220,6 +220,8 @@ struct SettingsDialog::Impl {
     bool contentLayerReady = false;
     float contentCacheTop = 0.0f;
     float contentCacheHeight = 0.0f;
+    int contentCachePixelWidth = 0;
+    int contentCachePixelHeight = 0;
     bool hintHeightsDirty = true;
     bool backdrop = false;
     // 仅在 Mica 生效时隐藏系统标题栏，标题栏按钮与窗口菜单由 CaptionBar 负责。
@@ -290,8 +292,11 @@ struct SettingsDialog::Impl {
     }
 
     void onCommand(int id, int option = -1) {
-        hintHeightsDirty = true;
         const auto* row = sections_.findRow(id);
+        // 滑块数值变化不改变任何行的文字与提示高度，只重绘内容区，避免整页重新量测和整窗重绘。
+        const bool slider = row && row->kind == ControlKind::Slider;
+        if (!slider)
+            hintHeightsDirty = true;
         if ((id == kIdSpectrumColor || id == kIdFloatingCardBackgroundColor) && row &&
             row->enabled) {
             openColorPicker(id);
@@ -310,8 +315,24 @@ struct SettingsDialog::Impl {
             beginToggleMotion(id, toggleBefore);
         if (const SettingsNotice notice = sections_.takeNotice(); !notice.empty())
             showNotice(formatNotice(notice));
-        if (hwnd)
+        if (!hwnd)
+            return;
+        if (slider) {
+            const Row* updated = sections_.findRow(id);
+            if (!updated || !renderContentRegion(updated->cardRect))
+                invalidateContentArea();
+        } else {
             surface.invalidate();
+        }
+    }
+
+    void invalidateContentArea() {
+        RECT dirty{};
+        GetClientRect(hwnd, &dirty);
+        const float scale = surface.dipScale();
+        dirty.left = static_cast<LONG>(std::floor(contentViewportRect.left * scale));
+        dirty.top = static_cast<LONG>(std::floor(contentViewportRect.top * scale));
+        surface.invalidate(&dirty);
     }
     void updateState(const SettingsState& s) {
         if (slider_.state().open)
@@ -2683,7 +2704,8 @@ struct SettingsDialog::Impl {
     void paintContent(fluent::FluentDialogSurface::Painter& painter,
                       const D2D1_RECT_F& drawRegion) {
         const auto& p = painter.colors();
-        drawHero(painter);
+        if (heroRect.bottom >= drawRegion.top - 1.0f && heroRect.top <= drawRegion.bottom + 1.0f)
+            drawHero(painter);
         drawSettingGroups(painter);
         const float locatedAlpha = searchLocatedAlpha();
         if (const auto* located = findRow(searchLocatedId);
@@ -2841,6 +2863,8 @@ struct SettingsDialog::Impl {
         }
         contentCacheTop = cacheTop;
         contentCacheHeight = height / scale;
+        contentCachePixelWidth = std::max(1, width);
+        contentCachePixelHeight = height;
         if (pageEnterPending && !contentScrollAnimating) {
             // 切换页面后新内容自下方淡入；位移与透明度由合成器执行，不逐帧重绘内容。
             pageEnterPending = false;
@@ -2868,6 +2892,53 @@ struct SettingsDialog::Impl {
         }
         if (!contentLayerReady)
             contentRenderer.discard();
+    }
+
+    // 只重画内容缓存中与 region（窗口 DIP 坐标）相交的部分，供滑块拖动等高频的单行变化使用。
+    // 缓存几何、文字量测或表面尚未就绪时返回 false，由调用方走整层重绘。
+    bool renderContentRegion(const D2D1_RECT_F& region) {
+        if (!contentWindow || !contentLayerReady || hintHeightsDirty || contentCacheNeedsUpdate())
+            return false;
+        const float scale = surface.dipScale();
+        const float left = std::floor(contentViewportRect.left * scale) / scale;
+        const float top = std::floor(contentViewportRect.top * scale) / scale;
+        const int width = static_cast<int>(std::ceil(contentViewportRect.right * scale) -
+                                           std::floor(contentViewportRect.left * scale));
+        if (std::max(1, width) != contentCachePixelWidth || contentCachePixelHeight <= 0)
+            return false;
+        // 窗口 DIP 坐标到缓存表面像素：与整层重绘使用的平移一致。
+        const float originY = top + contentCacheTop - contentPaintScroll;
+        constexpr float kEdgeMargin = 2.0f; // 覆盖分组描边与分隔线的抗锯齿像素
+        const RECT update{
+            static_cast<LONG>(std::floor((region.left - kEdgeMargin - left) * scale)),
+            static_cast<LONG>(std::floor((region.top - kEdgeMargin - originY) * scale)),
+            static_cast<LONG>(std::ceil((region.right + kEdgeMargin - left) * scale)),
+            static_cast<LONG>(std::ceil((region.bottom + kEdgeMargin - originY) * scale))};
+        if (update.right <= 0 || update.bottom <= 0 || update.left >= contentCachePixelWidth ||
+            update.top >= contentCachePixelHeight)
+            return true; // 区域不在缓存内，下次整层重绘时自然带上新状态
+        contentRenderer.setDpi(surface.dpi());
+        auto* target = contentRenderer.beginSurfaceDraw(contentWindow, contentCachePixelWidth,
+                                                        contentCachePixelHeight, &update);
+        if (!target)
+            return false;
+        D2D1_MATRIX_3X2_F surfaceTransform;
+        target->GetTransform(&surfaceTransform);
+        target->SetTransform(D2D1::Matrix3x2F::Translation(-left, -originY) * surfaceTransform);
+        {
+            fluent::FluentDialogSurface::Painter painter(target, contentRenderer.dwrite(),
+                                                        &contentTextCache);
+            paintContent(painter, D2D1::RectF(left + update.left / scale,
+                                              originY + update.top / scale,
+                                              left + update.right / scale,
+                                              originY + update.bottom / scale));
+        }
+        if (!contentRenderer.endSurfaceDraw(target) || !contentRenderer.commit()) {
+            contentRenderer.discard();
+            contentLayerReady = false;
+            return false;
+        }
+        return true;
     }
 
     int hitTest(float x, float y, int* option = nullptr) const {
@@ -3068,7 +3139,6 @@ struct SettingsDialog::Impl {
             return;
         row.value = std::clamp(value, row.minValue, row.maxValue);
         onCommand(row.id);
-        surface.invalidate();
     }
 
     void updateFontDescription(const std::wstring& description) {

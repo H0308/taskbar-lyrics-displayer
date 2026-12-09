@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <iterator>
 #include <memory>
+#include <utility>
 
 namespace {
 std::atomic<uint64_t> nextSharedDeviceId{0};
@@ -468,12 +469,26 @@ bool CompositionRenderer::bindSurface(HWND hwnd, int width, int height, BindTimi
     return true;
 }
 
-ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, int height) {
+ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, int height,
+                                                          const RECT* updateRect) {
+    const IDCompositionSurface* previous = surface_;
     if (!bindSurface(hwnd, width, height))
         return nullptr;
+    RECT update{0, 0, width, height};
+    if (updateRect) {
+        if (surface_ != previous)
+            return nullptr;
+        update = {std::clamp<LONG>(updateRect->left, 0, width),
+                  std::clamp<LONG>(updateRect->top, 0, height),
+                  std::clamp<LONG>(updateRect->right, 0, width),
+                  std::clamp<LONG>(updateRect->bottom, 0, height)};
+        if (update.right <= update.left || update.bottom <= update.top)
+            return nullptr;
+    }
     POINT offset{};
     ID2D1DeviceContext* dc = nullptr;
-    const HRESULT hr = surface_->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext),
+    const HRESULT hr = surface_->BeginDraw(updateRect ? &update : nullptr,
+                                          __uuidof(ID2D1DeviceContext),
                                           reinterpret_cast<void**>(&dc), &offset);
     if (FAILED(hr)) {
         if (dc)
@@ -484,7 +499,15 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
     }
     const float scale = static_cast<float>(dpi_) / 96.0f;
     dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
-    dc->SetTransform(D2D1::Matrix3x2F::Translation(offset.x / scale, offset.y / scale));
+    // 偏移对应更新区域左上角；平移后调用方仍按整面表面坐标绘制。
+    dc->SetTransform(D2D1::Matrix3x2F::Translation((offset.x - update.left) / scale,
+                                                   (offset.y - update.top) / scale));
+    if (updateRect) {
+        dc->PushAxisAlignedClip(D2D1::RectF(update.left / scale, update.top / scale,
+                                            update.right / scale, update.bottom / scale),
+                                D2D1_ANTIALIAS_MODE_ALIASED);
+        surfaceClipPushed_ = true;
+    }
     dc->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
     return dc;
 }
@@ -492,6 +515,8 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
 bool CompositionRenderer::endSurfaceDraw(ID2D1DeviceContext* dc) {
     if (!dc)
         return false;
+    if (std::exchange(surfaceClipPushed_, false))
+        dc->PopAxisAlignedClip();
     const HRESULT hr = surface_ ? surface_->EndDraw() : E_UNEXPECTED;
     dc->Release();
     if (FAILED(hr)) {
