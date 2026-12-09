@@ -417,6 +417,7 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     });
     syncGenericSmtcFilterToMonitor();
     refreshKugouTimelinePluginInstall();
+    applyInstallerKugouTimelinePluginRequest();
     syncKugouTimelinePluginToMonitor();
     monitor.start(
         [window = appMessageHwnd_] { PostMessageW(window, kMsgSmtcChanged, 0, 0); },

@@ -844,6 +844,8 @@ private:
     std::wstring kugouTimelinePluginPath() const;
     std::wstring bundledKugouTimelinePluginPath() const;
     void refreshKugouTimelinePluginInstall();
+    bool copyBundledKugouTimelinePlugin(const wchar_t* trigger);
+    void applyInstallerKugouTimelinePluginRequest();
     void syncKugouTimelinePluginToMonitor();
     std::wstring kugouTimelinePluginStatusText() const;
     SettingsPluginInfo kugouTimelinePluginInfo() const;

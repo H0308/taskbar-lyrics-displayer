@@ -10,6 +10,9 @@ namespace {
 constexpr UINT kKugouPluginRemoveRetryMs = 500;
 // 子进程收到停用配置后立即结束插件；超过约 5 秒仍无法删除时放弃并提示稍后重试。
 constexpr int kKugouPluginRemoveMaxAttempts = 10;
+// 安装包勾选「安装酷狗音乐进度插件」后写入的待安装标记，由程序启动时读取一次并删除。
+constexpr wchar_t kInstallerRequestKey[] = L"Software\\QQMusicLyric";
+constexpr wchar_t kInstallerKugouPluginValue[] = L"PendingKugouTimelinePluginInstall";
 
 // 只读取版本资源，不执行所选文件；PluginId 与协议版本都匹配才视为可用插件。
 bool readKugouPluginVersion(const std::wstring& path, std::wstring& version) {
@@ -75,6 +78,19 @@ bool copyKugouPluginFile(const std::wstring& source, const std::wstring& target,
     return true;
 }
 
+bool takeInstallerKugouPluginRequest() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kInstallerRequestKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                      &key) != ERROR_SUCCESS)
+        return false;
+    const bool pending = RegQueryValueExW(key, kInstallerKugouPluginValue, nullptr, nullptr,
+                                          nullptr, nullptr) == ERROR_SUCCESS;
+    if (pending)
+        RegDeleteValueW(key, kInstallerKugouPluginValue);
+    RegCloseKey(key);
+    return pending;
+}
+
 } // namespace
 
 std::wstring App::kugouTimelinePluginPath() const {
@@ -103,6 +119,45 @@ void App::refreshKugouTimelinePluginInstall() {
     kugouPluginVersion_ = kugouPluginInstalled_ ? version : std::wstring();
     std::wstring bundledVersion;
     kugouPluginBundled_ = readKugouPluginVersion(bundledKugouTimelinePluginPath(), bundledVersion);
+}
+
+// 把程序目录附带的插件复制到配置目录（已存在时覆盖），失败原因写入操作结果。
+bool App::copyBundledKugouTimelinePlugin(const wchar_t* trigger) {
+    const std::wstring source = bundledKugouTimelinePluginPath();
+    const std::wstring target = kugouTimelinePluginPath();
+    std::wstring version;
+    DWORD error = 0;
+    bool copied = false;
+    if (!readKugouPluginVersion(source, version)) {
+        kugouPluginActionStatus_ = L"程序目录中的插件文件缺失或已损坏，请重新安装本软件。";
+    } else if (target.empty() || !copyKugouPluginFile(source, target, error)) {
+        kugouPluginActionStatus_ =
+            L"复制插件文件失败（错误码 " + std::to_wstring(error) + L"），请稍后重试。";
+    } else {
+        copied = true;
+    }
+    runtime_log::writef(L"[action][kugou-timeline] %s result=%s version=%s error=%lu", trigger,
+                        copied ? L"installed" : L"failed", version.c_str(), error);
+    refreshKugouTimelinePluginInstall();
+    if (!copied)
+        return false;
+    if (!kugouPluginInstalled_) {
+        kugouPluginActionStatus_ = L"安装后未能读取插件文件，请重新安装。";
+        return false;
+    }
+    kugouPluginActionStatus_.clear();
+    return true;
+}
+
+// 在 SMTC 子进程启动前调用，此时插件尚未运行；已安装时用附带的新版覆盖，成功后开启插件。
+void App::applyInstallerKugouTimelinePluginRequest() {
+    if (!takeInstallerKugouPluginRequest())
+        return;
+    if (copyBundledKugouTimelinePlugin(L"installer-request") &&
+        !settings_.kugouTimelinePluginEnabled_) {
+        settings_.kugouTimelinePluginEnabled_ = true;
+        saveSettings();
+    }
 }
 
 void App::syncKugouTimelinePluginToMonitor() {
@@ -162,31 +217,10 @@ SettingsPluginInfo App::kugouTimelinePluginInfo() const {
 void App::installKugouTimelinePlugin() {
     if (kugouPluginInstalled_ || kugouPluginRemoving_ || shutdownRequested_)
         return;
-    const std::wstring source = bundledKugouTimelinePluginPath();
-    const std::wstring target = kugouTimelinePluginPath();
-    std::wstring version;
-    DWORD error = 0;
-    bool copied = false;
-    if (!readKugouPluginVersion(source, version)) {
-        kugouPluginActionStatus_ = L"程序目录中的插件文件缺失或已损坏，请重新安装本软件。";
-    } else if (target.empty() || !copyKugouPluginFile(source, target, error)) {
-        kugouPluginActionStatus_ =
-            L"复制插件文件失败（错误码 " + std::to_wstring(error) + L"），请稍后重试。";
-    } else {
-        copied = true;
-    }
-    runtime_log::writef(L"[action][kugou-timeline] install result=%s version=%s error=%lu",
-                        copied ? L"installed" : L"failed", version.c_str(), error);
-    refreshKugouTimelinePluginInstall();
-    if (copied) {
-        if (kugouPluginInstalled_) {
-            settings_.kugouTimelinePluginEnabled_ = true;
-            kugouPluginActionStatus_.clear();
-            syncKugouTimelinePluginToMonitor();
-            saveSettings();
-        } else {
-            kugouPluginActionStatus_ = L"安装后未能读取插件文件，请重新安装。";
-        }
+    if (copyBundledKugouTimelinePlugin(L"install")) {
+        settings_.kugouTimelinePluginEnabled_ = true;
+        syncKugouTimelinePluginToMonitor();
+        saveSettings();
     }
     refreshSettingsDialog(true);
 }
