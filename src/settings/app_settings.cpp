@@ -592,9 +592,9 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     const std::string floatingCardBackgroundValue = j.value(
         "floatingCardBackground",
         j.value("mediaPopupBackground", j.value("idleCardBackground", std::string("solid"))));
-    floatingCardBackground_ = floatingCardBackgroundValue == "frosted"
-                                  ? MediaPopupBackground::Frosted
-                                  : MediaPopupBackground::Solid;
+    floatingCardBackground_ = floatingCardBackgroundValue == "frosted"     ? MediaPopupBackground::Frosted
+                              : floatingCardBackgroundValue == "albumGlow" ? MediaPopupBackground::AlbumGlow
+                                                                           : MediaPopupBackground::Solid;
     floatingCardFollowAlbum_ =
         j.value("floatingCardFollowAlbum",
                 j.value("mediaPopupFollowAlbum", j.value("idleCardFollowAlbum", false)));
@@ -633,7 +633,8 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     spectrumOpacity_ = std::clamp(j.value("spectrumOpacity", 40), 0, 100);
     progressBackground_ = j.value("progressBackground", false);
     progressBackgroundOpacity_ = std::clamp(j.value("progressBackgroundOpacity", 25), 0, 100);
-    taskbarBackground_ = std::clamp(j.value("taskbarBackground", 0), 0, 2);
+    taskbarBackground_ = std::clamp(j.value("taskbarBackground", 0), 0,
+                                    static_cast<int>(TaskbarBackground::AlbumGlow));
     coverBackgroundOpacity_ = std::clamp(j.value("coverBackgroundOpacity", 60), 0, 100);
     autoCheckOnStartup_ = j.value("autoCheckOnStartup", true);
     useGiteeUpdateSource_ = j.value("updateSource", std::string("github")) == "gitee";
@@ -994,7 +995,9 @@ nlohmann::json AppSettings::toJson() const {
         inlineControlDisplayMode_ == InlineControlDisplayMode::Always ? 1 : 0;
     j["floatingCardTrigger"] = floatingCardTrigger_ == MediaPopupTrigger::Click ? 1 : 0;
     j["floatingCardBackground"] =
-        floatingCardBackground_ == MediaPopupBackground::Frosted ? "frosted" : "solid";
+        floatingCardBackground_ == MediaPopupBackground::Frosted     ? "frosted"
+        : floatingCardBackground_ == MediaPopupBackground::AlbumGlow ? "albumGlow"
+                                                                     : "solid";
     if (floatingCardBackgroundColorCustomized_)
         j["floatingCardBackgroundColor"] = static_cast<unsigned>(floatingCardBackgroundColor_);
     j["floatingCardFollowAlbum"] = floatingCardFollowAlbum_;

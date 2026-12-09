@@ -7,6 +7,8 @@
 #include "ui/media_popup/page_painter.h"
 
 #include "graphics/pixel_luminance.h"
+#include "graphics/album_glow.h"
+#include "util/dominant_color.h"
 
 #include "dock_pet.h"
 #include "fluent_theme.h"
@@ -50,6 +52,7 @@ constexpr UINT_PTR kIdleQuickExpandTimer = 7;
 constexpr UINT_PTR kCategoryTimer = 8;
 constexpr UINT_PTR kCopyFeedbackTimer = 9;
 constexpr UINT_PTR kIdleSmoothScrollTimer = 10;
+constexpr UINT_PTR kAlbumGlowTimer = 11;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
 constexpr UINT kOpenAnimationMs = 180;
@@ -118,6 +121,9 @@ struct MediaPopup::Impl {
     bool autoTextContrast = true;
     bool materialNeedsApply = true;
     media_popup_detail::MediaPopupBackdrop backdrop;
+    graphics::AlbumGlowPainter albumGlow;
+    bool albumGlowStatic = false;
+    bool albumGlowTimerRunning = false;
     bool coverDirty = true;
     bool sourceIconDirty = true;
     bool textDirty = true;
@@ -439,6 +445,42 @@ struct MediaPopup::Impl {
         return backgroundModeForPage(page) == MediaPopupBackground::Frosted;
     }
 
+    bool albumGlowActiveForPage(PopupPage page) const {
+        return backgroundModeForPage(page) == MediaPopupBackground::AlbumGlow;
+    }
+
+    // 播放时缓慢流动、暂停即停住；无播放的组合面板与低渲染模式保持静态渐变。
+    bool albumGlowFlowing() const {
+        return albumGlowActiveForPage(currentPage()) && playbackScene && !idleMode &&
+               media.playing && clientAnimations && !albumGlowStatic;
+    }
+
+    void updateAlbumGlowTimer() {
+        if (!hwnd)
+            return;
+        const bool run = visibility.visible() && !visibility.animating() && enabled &&
+                         albumGlowActiveForPage(currentPage()) &&
+                         (albumGlowFlowing() || albumGlow.fading());
+        if (run == albumGlowTimerRunning)
+            return;
+        albumGlowTimerRunning = run;
+        if (run) {
+            albumGlow.advance(false);
+            SetTimer(hwnd, kAlbumGlowTimer, kScrollTimerMs, nullptr);
+        } else {
+            KillTimer(hwnd, kAlbumGlowTimer);
+        }
+    }
+
+    void drawAlbumGlow(ID2D1DeviceContext* rt, const D2D1_ROUNDED_RECT& card) {
+        if (!albumGlow.hasPalette())
+            albumGlow.setPalette(deriveAlbumPalette(fluent::accentColor()), false);
+        albumGlow.draw(rt, {.rounded = card},
+                       {.lightTheme = !fluent::isDarkMode(fluent::ThemeTarget::Window),
+                        .opacity = 1.0f,
+                        .strokeDip = 1.0f});
+    }
+
     bool dynamicBackgroundEnabledForPage(PopupPage page) const {
         (void)page;
         // 专辑色只在播放场景且存在有效专辑色时生效；无播放的组合面板
@@ -602,6 +644,8 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kIdleQuickExpandTimer);
         KillTimer(hwnd, kCategoryTimer);
         KillTimer(hwnd, kCopyFeedbackTimer);
+        KillTimer(hwnd, kAlbumGlowTimer);
+        albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         visibility.finishOpen();
         deferredRender = false;
@@ -697,6 +741,7 @@ struct MediaPopup::Impl {
         brushIdleTextEdgeFade.Reset();
         textEdgeFadeLayer.Reset();
         backdrop.releaseDynamicBackground();
+        albumGlow.discardDeviceResources();
         fmtSource.Reset();
         fmtTimeRight.Reset();
         fmtTitle.Reset();
@@ -1580,6 +1625,8 @@ struct MediaPopup::Impl {
                                              kPopupCornerDip, kPopupCornerDip);
         rt->FillRoundedRectangle(card, brushBackground.Get());
         backdrop.drawDynamicTint(rt, w, h, kPopupCornerDip, dynamicBackgroundEnabledForPage(page));
+        if (albumGlowActiveForPage(page))
+            drawAlbumGlow(rt, card);
         // 描边放在表面以内，避免外半像素被裁切。
         const float inset = 0.5f / scale();
         rt->DrawRoundedRectangle(D2D1::RoundedRect(
@@ -2104,6 +2151,7 @@ struct MediaPopup::Impl {
         }
         if (showIdleScrollView)
             idleScrollView.setVisible(true);
+        updateAlbumGlowTimer();
         const auto renderPresented = runtime_log::uiTimeMs();
         if (renderPresented - renderStarted >= 24) {
             runtime_log::writef(
@@ -2838,6 +2886,8 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kEnterTimer);
         KillTimer(hwnd, kVolumeTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
+        KillTimer(hwnd, kAlbumGlowTimer);
+        albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         deferredRender = false;
         visibility.beginOpen();
@@ -2899,6 +2949,8 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kScrollTimer);
         KillTimer(hwnd, kVolumeTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
+        KillTimer(hwnd, kAlbumGlowTimer);
+        albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         deferredRender = false;
         visibility.beginClose();
@@ -3439,6 +3491,7 @@ struct MediaPopup::Impl {
                         render();
                     }
                     updateScrollTimer(textAreaWidth(kPopupWidthDip));
+                    updateAlbumGlowTimer();
                 }
             } else if (wp == kScrollTimer) {
                 if (visibility.animating() || !visibility.visible())
@@ -3466,6 +3519,20 @@ struct MediaPopup::Impl {
                 KillTimer(hwnd, kCopyFeedbackTimer);
                 copySucceeded = false;
                 renderOrDefer();
+            } else if (wp == kAlbumGlowTimer) {
+                if (visibility.animating() || !visibility.visible()) {
+                    KillTimer(hwnd, kAlbumGlowTimer);
+                    albumGlowTimerRunning = false;
+                    return 0;
+                }
+                // 层转场期间冻结流动，保持与合成层快照一致；只同步时间基准避免收尾后跳变。
+                if (categoryTransition.active() || quickExpandTransition.active()) {
+                    albumGlow.advance(false);
+                    return 0;
+                }
+                albumGlow.advance(albumGlowFlowing());
+                renderOrDefer();
+                updateAlbumGlowTimer();
             } else if (wp == kIdleQuickExpandTimer || wp == kCategoryTimer) {
                 // 合成器动画已到终点并静止：先隐藏着预绘制最终页面，再撤层完成交接。
                 KillTimer(hwnd, wp);
@@ -3777,6 +3844,15 @@ void MediaPopup::setSongTransitionEnabled(bool on) {
     enqueue([=, this] { impl_->setSongTransitionEnabled(on); });
 }
 
+void MediaPopup::setAlbumGlowStatic(bool on) {
+    enqueue([=, this]() mutable {
+        if (impl_->albumGlowStatic == on)
+            return;
+        impl_->albumGlowStatic = on;
+        impl_->updateAlbumGlowTimer();
+    });
+}
+
 void MediaPopup::refreshTheme() {
     enqueue([=, this]() mutable {
         impl_->refreshThemeColors();
@@ -3791,7 +3867,13 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
         const bool textChanged = info.title != impl_->media.title || info.artist != impl_->media.artist;
         const bool dominantColorChanged =
             info.hasDominantColor != impl_->media.hasDominantColor ||
-            (info.hasDominantColor && info.dominantColor != impl_->media.dominantColor);
+            (info.hasDominantColor && (info.dominantColor != impl_->media.dominantColor ||
+                                       info.albumPalette != impl_->media.albumPalette));
+        // 切歌后新封面取色完成前沿用上一首的凝光，避免短暂回退到强调色。
+        if (info.hasDominantColor)
+            impl_->albumGlow.setPalette(
+                info.albumPalette, impl_->clientAnimations && impl_->visibility.visible() &&
+                                       impl_->albumGlowActiveForPage(impl_->currentPage()));
         const bool changed = coverChanged || info.title != impl_->media.title ||
                              info.artist != impl_->media.artist ||
                              sourceChanged ||

@@ -72,6 +72,8 @@ using taskbar_detail::VerticalLayout;
 #include "ui/taskbar/resource_panel.h"
 #include "ui/taskbar/cover_image.h"
 #include "dock_backdrop.h"
+#include "graphics/album_glow.h"
+#include "util/dominant_color.h"
 #include "platform_icon.h"
 #include "progress_popup.h"
 #include "settings_icons.h"
@@ -762,6 +764,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // 悬浮模式的位置、灵动岛与交互态由 FloatingController 与 FloatingRenderer 持有；宿主只负责桥接。
     FloatingController floating_;
     FloatingRenderer floatingRenderer_;
+    graphics::AlbumGlowPainter albumGlow_;
     // 内嵌模式歌词区长度百分比（横向宽度 / 竖向高度），由应用层按显示器下发。
     int embeddedWidthPercent_ = kEmbeddedLengthPercentDefault;
     int embeddedVerticalLengthPercent_ = kEmbeddedLengthPercentDefault;
@@ -1111,7 +1114,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const bool sessionChanged = info.sessionGeneration != media.sessionGeneration;
         bool dominantColorChanged =
             info.hasDominantColor != media.hasDominantColor ||
-            (info.hasDominantColor && info.dominantColor != media.dominantColor);
+            (info.hasDominantColor && (info.dominantColor != media.dominantColor ||
+                                       info.albumPalette != media.albumPalette));
+        // 切歌后新封面取色完成前沿用上一首的凝光，避免短暂回退到强调色。
+        if (info.hasDominantColor)
+            albumGlow_.setPalette(info.albumPalette,
+                                  clientAnimations_ && isWindowVisible() && albumGlowActive());
         const bool previousSeekAvailable = media.canSeek && media.durationMs > 0;
         const bool nextSeekAvailable = info.canSeek && info.durationMs > 0;
         const bool canSeekChanged = previousSeekAvailable != nextSeekAvailable;
@@ -2015,6 +2023,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             rt->FillGeometry(geometry, brushBg_.Get());
         floatingRenderer_.fillPanel(rt, brushBackground_.Get(), geometry, nullptr, scale(),
                                     floatingPanelAlpha(), lightTheme_);
+        if (geometry && albumGlowActive())
+            drawAlbumGlow(rt,
+                          D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, w, h), h * 0.5f, h * 0.5f),
+                          geometry);
         if (geometry && contentAlpha > 0.0f) {
             rt->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), geometry,
                                                  D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -3338,7 +3350,31 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         background_ = mode;
         if (mode != TaskbarBackground::CoverBlur)
             releaseCoverBackgroundResources();
+        if (mode != TaskbarBackground::AlbumGlow)
+            albumGlow_.discardDeviceResources();
         requestFrameAndFlush();
+    }
+
+    bool albumGlowActive() const { return background_ == TaskbarBackground::AlbumGlow; }
+
+    // 播放时缓慢流动、暂停即停住；低渲染模式或系统关闭动画时保持静态渐变。
+    bool albumGlowFlowing() const {
+        return albumGlowActive() && media.playing && clientAnimations_ &&
+               !isRenderMode(RenderMode::Low);
+    }
+
+    bool albumGlowAnimating() const {
+        return albumGlowActive() && (albumGlowFlowing() || albumGlow_.fading());
+    }
+
+    void drawAlbumGlow(ID2D1DeviceContext* rt, const D2D1_ROUNDED_RECT& bg,
+                       ID2D1Geometry* clip) {
+        if (!albumGlow_.hasPalette())
+            albumGlow_.setPalette(deriveAlbumPalette(fluent::accentColor()), false);
+        // 沉浸与 Dock 模式下完全覆盖 Composition 模糊层，对应的背景调节在设置中停用。
+        const float opacity = isFloatingView() ? floatingPanelAlpha() : 1.0f;
+        albumGlow_.draw(rt, {.rounded = bg, .geometry = clip},
+                        {.lightTheme = lightTheme_, .opacity = opacity, .strokeDip = 1.0f});
     }
 
     void setCoverBackgroundOpacity(int percent) {
@@ -4909,6 +4945,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     void releaseDeviceResources() {
         floatingRenderer_.discardDeviceResources();
+        albumGlow_.discardDeviceResources();
         lyricEffectsRenderer_.discardDeviceResources();
         spectrum_.discardDeviceResources();
         cancelSceneWindowResize();
@@ -7823,6 +7860,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const D2D1_ROUNDED_RECT bg = taskbarBackgroundRect(w, h);
         ID2D1PathGeometry* islandMask = currentFloatingIslandGeometry(w, h);
         drawFloatingPanel(rt, bg);
+        if (isExpandedView() && albumGlowActive()) {
+            // 展开视图铺满宿主窗口，与下方的矩形模糊层对齐，不使用圆角。
+            drawAlbumGlow(rt, D2D1_ROUNDED_RECT{D2D1::RectF(0.0f, 0.0f, w, h), 0.0f, 0.0f},
+                          nullptr);
+        }
         if (isAppBarView() && brushBackground_.Get()) {
             // 扩展模式会在下方提前返回；Dock 面向工作区的一侧要在此处绘制分隔线。
             const bool appDark = fluent::isWindowsAppDarkMode();
@@ -7869,6 +7911,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 rt->FillGeometry(islandMask, brushBackground_.Get());
             else
                 rt->FillRoundedRectangle(bg, brushBackground_.Get());
+        } else if (albumGlowActive()) {
+            drawAlbumGlow(rt, bg, islandMask);
         }
 
         if (!isExpandedView()) {
@@ -8756,6 +8800,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return true;
         if (spectrumVisualsAnimating() || spectrumEffectsAnimating() || lyricEffectsAnimating())
             return true;
+        if (albumGlowAnimating())
+            return true;
         if (resourceMonitoringEnabled() &&
             resourcePanel_.transientLabelsFading(monotonicNowMs(), clientAnimations_))
             return true;
@@ -8843,6 +8889,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         const bool popupAvailable = mediaPopupAvailable(isSessionVisible());
         mediaPopup.beginPresentationUpdate();
+        mediaPopup.setAlbumGlowStatic(isRenderMode(RenderMode::Low));
         mediaPopup.setIdleContent(idle, popupAvailable);
         mediaPopup.setMedia(media, popupAvailable);
         mediaPopup.setPresentationMode(scene_, popupAvailable,
@@ -8918,6 +8965,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (taskbarDynamicBackgroundAnimating() || backgroundWaveAnimating())
             return true;
         if (scroll_.animating() && !songLayerActive)
+            return true;
+        if (albumGlowAnimating())
             return true;
         // 高亮失效或播放补间未收敛时需要刷新。
         if (karaokeLine() && !karaoke_.settled() && !songLayerActive)
@@ -9012,6 +9061,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestFrame();
         lyricFxWasAnimating_ = lyricAnimating;
         dockPet_.tick(frameNowMs_);
+        albumGlow_.advance(albumGlowFlowing());
         updateVinylRotation();
         updateCoverEffectAnimation();
         if (refreshResourceSnapshot() ||

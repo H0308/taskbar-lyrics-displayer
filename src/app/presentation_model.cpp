@@ -58,6 +58,7 @@ OverlayMediaInfo makeMediaInfo(const SmtcSnapshot& snap, const PlaybackState& pl
         mi.thumbnail = playback.lastCover_;
     mi.hasDominantColor = playback.hasAlbumColor_;
     mi.dominantColor = playback.albumColor_;
+    mi.albumPalette = playback.albumPalette_;
     // QQ 切歌时旧时间线会暂时残留，不能把上一首的总时长带进媒体卡片。
     mi.durationMs = !snap.timelineStale && snap.durationMs > 0 ? snap.durationMs : 0;
     mi.canPrev = snap.canPrev;
@@ -197,9 +198,11 @@ PlaybackPatch PresentationModel::updatePlayback(const SmtcSnapshot& snap) {
     return playback;
 }
 
-const PresentationFrame& PresentationModel::updateAlbumColor(COLORREF color) {
+const PresentationFrame& PresentationModel::updateAlbumColor(COLORREF color,
+                                                             const AlbumPalette& palette) {
     frame_.media.hasDominantColor = true;
     frame_.media.dominantColor = color;
+    frame_.media.albumPalette = palette;
     frame_.frameRevision = ++revision_;
     frame_.animateTransition = false;
     return frame_;

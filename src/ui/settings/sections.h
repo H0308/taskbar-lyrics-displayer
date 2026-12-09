@@ -39,6 +39,8 @@ public:
     bool scopeRowOnPage(int page, int id) const;
     bool minimalModeActive() const;
     bool backgroundWaveActive() const;
+    // 任务栏内容背景为动态凝光时铺满沉浸与 Dock 视图，覆盖下方的背景模糊层。
+    bool albumGlowCoversBackdrop() const;
     bool spectrumBackgroundAvailable() const;
     int idleTextMode() const;
     void create();

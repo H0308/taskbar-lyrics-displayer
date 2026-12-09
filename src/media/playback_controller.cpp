@@ -301,13 +301,15 @@ void PlaybackController::applyManualLyrics(LyricResult result, const SmtcSnapsho
 bool PlaybackController::extractAlbumColor() {
     if (state_.hasAlbumColor_ || !state_.lastCover_ || state_.lastCover_->empty())
         return false;
-    auto color = extractDominantColor(*state_.lastCover_);
-    if (!color)
+    const auto colors = extractAlbumColors(*state_.lastCover_);
+    if (!colors)
         return false;
-    state_.albumColor_ = *color;
+    const COLORREF color = colors->dominant;
+    state_.albumColor_ = color;
+    state_.albumPalette_ = colors->palette;
     state_.hasAlbumColor_ = true;
-    runtime_log::writef(L"[color] album dominant: #%02X%02X%02X : %s", GetRValue(*color),
-                        GetGValue(*color), GetBValue(*color), state_.currentKey.c_str());
+    runtime_log::writef(L"[color] album dominant: #%02X%02X%02X : %s", GetRValue(color),
+                        GetGValue(color), GetBValue(color), state_.currentKey.c_str());
     return true;
 }
 

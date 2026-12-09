@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <array>
 #include <cstdint>
 
 // 设置与显示共同使用的值类型，不依赖窗口或渲染器。
@@ -66,6 +67,7 @@ enum class TaskbarBackground {
     None,
     CoverBlur,
     Solid,
+    AlbumGlow,
 };
 
 enum class TaskbarPlacementStatus {
@@ -232,7 +234,11 @@ enum class RenderMode {
 enum class MediaPopupBackground {
     Solid,
     Frosted,
+    AlbumGlow,
 };
+
+// 动态凝光背景使用的专辑调色板，按封面面积从大到小排列。
+using AlbumPalette = std::array<COLORREF, 4>;
 
 // 正式展示的语义场景，由展示帧、任务栏宿主与绘制组件共同使用。
 enum class DisplayScene {

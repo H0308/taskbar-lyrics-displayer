@@ -618,8 +618,10 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onDockResourceHideLabels(row->checked);
         break;
     case kIdTaskbarBackground:
+        state.taskbarBackground = row->selected;
         if (auto* opacity = findRow(kIdCoverBackgroundOpacity))
             opacity->enabled = row->selected == 1;
+        updateImmersiveRowsEnabled();
         if (actions.onTaskbarBackground)
             actions.onTaskbarBackground(row->selected);
         break;

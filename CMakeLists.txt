@@ -220,6 +220,7 @@ add_executable(WindowsTaskbarLyrics
     src/idle/ticktick_provider.cpp
     src/graphics/bitmap_renderer.cpp
     src/graphics/composition_renderer.cpp
+    src/graphics/album_glow.cpp
     src/ui/media_control_icons.cpp
     src/ui/dock_pet.cpp
     src/ui/settings_icons.cpp

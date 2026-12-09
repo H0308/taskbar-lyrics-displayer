@@ -91,7 +91,7 @@ struct SettingsState {
     int spectrumOpacity = 40; // 背景波浪不透明度（0~100）
     bool progressBackground = false; // 播放进度背景（与背景波浪互斥）
     int progressBackgroundOpacity = 25; // 播放进度背景不透明度（0~100）
-    int taskbarBackground = 0; // 任务栏歌词背景：0 无 1 封面模糊 2 纯色（画在最底层，可与其他背景叠加）
+    int taskbarBackground = 0; // 任务栏歌词背景：0 无 1 封面模糊 2 纯色 3 动态凝光（画在最底层，可与其他背景叠加）
     int coverBackgroundOpacity = 60; // 封面模糊背景不透明度（0~100）
     int renderMode = 0; // 0 正常 1 低渲染 2 完全停止 3 极简
     int frameRate = 1;
@@ -105,7 +105,7 @@ struct SettingsState {
     int hoverControlStyle = 0; // 0 内嵌控件 1 媒体卡片
     int inlineControlDisplayMode = 0; // 0 悬浮显示 1 常驻显示
     int floatingCardTrigger = 0; // 0 悬浮展开 1 点击展开
-    int floatingCardBackground = 0; // 0 纯色 1 磨砂玻璃
+    int floatingCardBackground = 0; // 0 纯色 1 磨砂玻璃 2 动态凝光
     COLORREF floatingCardBackgroundColor = RGB(255, 255, 255);
     bool floatingCardFollowAlbum = false; // 播放时磨砂背景颜色跟随当前专辑
     bool floatingCardAutoTextContrast = true; // 磨砂卡片自动适配文字颜色

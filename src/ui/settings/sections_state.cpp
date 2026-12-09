@@ -45,6 +45,11 @@ bool SettingsSections::minimalModeActive() const {
     return state.renderMode == kRenderModeMinimal;
 }
 
+bool SettingsSections::albumGlowCoversBackdrop() const {
+    return !minimalModeActive() &&
+           state.taskbarBackground == static_cast<int>(TaskbarBackground::AlbumGlow);
+}
+
 void SettingsSections::updateFloatingCardRowsEnabled() {
     const auto* controls = findRow(kIdHoverControls);
     const auto* style = findRow(kIdHoverControlStyle);
@@ -114,6 +119,7 @@ void SettingsSections::updateImmersiveRowsEnabled() {
     const bool immersiveEnabled = hasTaskbar && !vertical;
     const bool appBarEnabled = monitorActive && selectedMode == 2;
     const bool floatingEnabled = monitorActive && selectedMode == 3;
+    const bool backdropAdjustable = state.backgroundBlurSupported && !albumGlowCoversBackdrop();
     if (auto* row = findRow(kIdTaskbarMonitor)) {
         row->enabled = state.multiMonitorConnected;
         row->controlText = monitorScopeText(state, monitorActive);
@@ -168,22 +174,22 @@ void SettingsSections::updateImmersiveRowsEnabled() {
     if (auto* row = findRow(kIdImmersiveBackgroundAdjustment)) {
         row->selected = std::clamp(state.immersiveBackgroundAdjustment, 0, 1);
         row->enabled =
-            monitorActive && selectedMode == 1 && immersiveEnabled && state.backgroundBlurSupported;
+            monitorActive && selectedMode == 1 && immersiveEnabled && backdropAdjustable;
     }
     if (auto* row = findRow(kIdDockBackgroundAdjustment)) {
         row->selected = std::clamp(state.dockBackgroundAdjustment, 0, 1);
-        row->enabled = appBarEnabled && state.backgroundBlurSupported;
+        row->enabled = appBarEnabled && backdropAdjustable;
     }
     if (auto* row = findRow(kIdImmersiveBackgroundBlur)) {
         row->enabled =
-            monitorActive && selectedMode == 1 && immersiveEnabled && state.backgroundBlurSupported;
+            monitorActive && selectedMode == 1 && immersiveEnabled && backdropAdjustable;
         row->hint = backgroundAdjustmentHint(state.backgroundBlurSupported);
         row->showHint = !row->hint.empty();
         row->minHeight = kRowTallH;
         row->height = row->minHeight;
     }
     if (auto* row = findRow(kIdDockBackgroundBlur)) {
-        row->enabled = appBarEnabled && state.backgroundBlurSupported;
+        row->enabled = appBarEnabled && backdropAdjustable;
         row->hint = backgroundAdjustmentHint(state.backgroundBlurSupported);
         row->showHint = !row->hint.empty();
         row->minHeight = kRowTallH;
@@ -521,7 +527,7 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
 void SettingsSections::syncBackgroundRows(const SettingsState& s) {
     const bool minimal = s.renderMode == kRenderModeMinimal;
     if (auto* row = findRow(kIdTaskbarBackground)) {
-        row->selected = minimal ? 0 : std::clamp(s.taskbarBackground, 0, 2);
+        row->selected = minimal ? 0 : std::clamp(s.taskbarBackground, 0, 3);
         row->enabled = !minimal;
     }
     if (auto* row = findRow(kIdCoverBackgroundOpacity)) {
@@ -550,7 +556,7 @@ void SettingsSections::syncFloatingCardRows(const SettingsState& s) {
     if (auto* row = findRow(kIdFloatingCardTrigger))
         row->selected = std::clamp(s.floatingCardTrigger, 0, 1);
     if (auto* row = findRow(kIdFloatingCardBackground))
-        row->selected = std::clamp(s.floatingCardBackground, 0, 1);
+        row->selected = std::clamp(s.floatingCardBackground, 0, 2);
     if (auto* row = findRow(kIdFloatingCardBackgroundColor))
         row->controlText = colorText(s.floatingCardBackgroundColor);
     if (auto* row = findRow(kIdFloatingCardFollowAlbum))

@@ -437,7 +437,8 @@ void App::onFrame() {
 void App::tryExtractAlbumColor() {
     if (!playback_.extractAlbumColor())
         return;
-    presentation_.updateAlbumColor(playback_.state().albumColor_);
+    presentation_.updateAlbumColor(playback_.state().albumColor_,
+                                   playback_.state().albumPalette_);
     const SmtcSnapshot snap = monitor.snapshot();
     forEachHost([&](TaskbarHost* host) { applyPresentationFrameToHost(host, snap); });
     applyFontColors();

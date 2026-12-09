@@ -310,8 +310,9 @@ void SettingsSections::createBackgroundRows() {
               !minimal && state.progressBackground);
     addRadio(
         0, kIdTaskbarBackground, L"任务栏内容背景",
-        L"封面模糊铺满专辑封面，纯色跟随任务栏深浅色。",
-        {L"无", L"封面模糊", L"纯色"}, minimal ? 0 : state.taskbarBackground, !minimal, kRowTallH);
+        L"封面模糊铺满专辑封面，纯色跟随任务栏深浅色，动态凝光由专辑色渐变流动。",
+        {L"无", L"封面模糊", L"纯色", L"动态凝光"}, minimal ? 0 : state.taskbarBackground, !minimal,
+        kRowTallH);
     addSlider(0, kIdCoverBackgroundOpacity, L"封面背景不透明度", state.coverBackgroundOpacity,
               !minimal && state.taskbarBackground == 1);
     addRadio(
@@ -397,8 +398,9 @@ void SettingsSections::createFloatingCardRows() {
         {L"悬浮展开", L"点击展开"}, state.floatingCardTrigger, !minimal, kRowTallH);
     addHeader(kFloatingCardPage, L"背景");
     addRadio(kFloatingCardPage, kIdFloatingCardBackground, L"悬浮卡片背景",
-             L"媒体卡片、每日一言和快捷启动卡片共用。",
-             {L"纯色", L"磨砂玻璃"}, state.floatingCardBackground, !minimal, kRowTallH);
+             L"媒体卡片、每日一言和快捷启动卡片共用；动态凝光由专辑色渐变流动。",
+             {L"纯色", L"磨砂玻璃", L"动态凝光"}, state.floatingCardBackground, !minimal,
+             kRowTallH);
     Row& floatingCardBackgroundColor =
         addButton(kFloatingCardPage, kIdFloatingCardBackgroundColor, L"悬浮卡片背景颜色",
                   L"未使用专辑色时的磨砂底色。",

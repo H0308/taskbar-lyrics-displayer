@@ -37,6 +37,11 @@ NoticeParts chooseResourceMetric() {
     return {{L"需要先在"}, {{}, kIdDockResourceMetrics}, {L"中至少勾选一项"}};
 }
 
+NoticeParts albumGlowBackdrop() {
+    return {{L"动态凝光会覆盖背景模糊层，需要将"}, {{}, kIdTaskbarBackground},
+            {L"改为其他选项"}};
+}
+
 } // namespace
 
 bool SettingsSections::rowOnPage(int page, int id) const {
@@ -186,6 +191,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdDockBackgroundBlur:
         if (viewMode != 2)
             return requireOption(kIdTaskbarViewMode, L"Dock 模式");
+        if (albumGlowCoversBackdrop())
+            return albumGlowBackdrop();
         return say(kBlurUnsupported);
     case kIdEmbeddedLength:
         if (!hasTaskbar)
@@ -199,6 +206,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(L"沉浸模式只支持横向任务栏");
         if (viewMode != 1)
             return requireOption(kIdTaskbarViewMode, L"沉浸");
+        if (albumGlowCoversBackdrop())
+            return albumGlowBackdrop();
         return say(kBlurUnsupported);
     case kIdFloatingStyle:
     case kIdFloatingBackgroundOpacity:

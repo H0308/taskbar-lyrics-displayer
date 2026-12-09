@@ -172,7 +172,8 @@ void App::applyProgressBackgroundOpacity(int percent) {
 }
 
 void App::applyTaskbarBackground(int mode) {
-    settings_.taskbarBackground_ = std::clamp(mode, 0, 2);
+    settings_.taskbarBackground_ =
+        std::clamp(mode, 0, static_cast<int>(TaskbarBackground::AlbumGlow));
     logSettingInt(L"taskbar-background", settings_.taskbarBackground_);
     commitAppearanceSettings();
 }
@@ -952,9 +953,9 @@ void App::applyFloatingCardTrigger(int mode) {
 }
 
 void App::applyFloatingCardBackground(int mode) {
-    settings_.floatingCardBackground_ =
-        mode == 1 ? MediaPopupBackground::Frosted : MediaPopupBackground::Solid;
-    logSettingInt(L"floating-card-background", mode == 1 ? 1 : 0);
+    const int clamped = std::clamp(mode, 0, static_cast<int>(MediaPopupBackground::AlbumGlow));
+    settings_.floatingCardBackground_ = static_cast<MediaPopupBackground>(clamped);
+    logSettingInt(L"floating-card-background", clamped);
     commitAppearanceSettings();
 }
 
@@ -2436,8 +2437,7 @@ SettingsState App::currentSettingsState() const {
     st.inlineControlDisplayMode =
         settings_.inlineControlDisplayMode_ == InlineControlDisplayMode::Always ? 1 : 0;
     st.floatingCardTrigger = settings_.floatingCardTrigger_ == MediaPopupTrigger::Click ? 1 : 0;
-    st.floatingCardBackground =
-        settings_.floatingCardBackground_ == MediaPopupBackground::Frosted ? 1 : 0;
+    st.floatingCardBackground = static_cast<int>(settings_.floatingCardBackground_);
     st.floatingCardBackgroundColor = effectiveFloatingCardBackgroundColor();
     st.floatingCardFollowAlbum = settings_.floatingCardFollowAlbum_;
     st.floatingCardAutoTextContrast = settings_.floatingCardAutoTextContrast_;
