@@ -6341,6 +6341,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 volumePopup_.onAnchorLeave();
                 volumePopup_.hide();
                 syncProgressPopup();
+                trackMouseLeave();
+                progressHover_ = true;
                 progressPopup_.onAnchorEnter();
                 progressPopup_.showNear(progressButtonScreenRect(), false, taskbarEdge_ == ABE_LEFT);
             }
@@ -6348,6 +6350,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         case kImmersiveControlVolume:
             if (appVolume_.available) {
                 hideProgressPopup();
+                trackMouseLeave();
+                volumeHover_ = true;
                 volumePopup_.onAnchorEnter();
                 volumePopup_.showNear(volumeButtonScreenRect(), false, taskbarEdge_ == ABE_LEFT);
             }
@@ -9395,13 +9399,30 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 armRepeatHint(SmtcSnapshot::nextPlayMode(media.repeatMode));
             if (btn == kInlineProgressControl) {
                 if (inlineProgressAvailable()) {
+                    if (pointInPinnedControlsZone(mx, my))
+                        mediaPopup.hideImmediate();
                     volumeHover_ = false;
                     volumePopup_.onAnchorLeave();
                     volumePopup_.hide();
                     syncProgressPopup();
+                    trackMouseLeave();
+                    progressHover_ = true;
                     progressPopup_.onAnchorEnter();
                     progressPopup_.showNear(progressButtonScreenRect(), isVerticalTaskbar(),
                                             verticalPopupOnRight());
+                }
+                return 0;
+            }
+            if (btn == kImmersiveControlVolume) {
+                if (appVolume_.available) {
+                    if (pointInPinnedControlsZone(mx, my))
+                        mediaPopup.hideImmediate();
+                    hideProgressPopup();
+                    trackMouseLeave();
+                    volumeHover_ = true;
+                    volumePopup_.onAnchorEnter();
+                    volumePopup_.showNear(volumeButtonScreenRect(), isVerticalTaskbar(),
+                                          verticalPopupOnRight());
                 }
                 return 0;
             }

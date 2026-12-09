@@ -21,9 +21,10 @@ constexpr wchar_t kWndClassName[] = L"QQMusicLyricVolumePopup";
 constexpr UINT_PTR kHideTimer = 1;
 constexpr UINT kHideDelayMs = 160;
 
-// 主体为 248 × 52 DIP；圆角、阴影与背景材质统一由 DWM 绘制。
+// 主体为 248 × 52 DIP；支持原生 Acrylic 时由 DWM 绘制材质与圆角，否则自绘圆角卡片。
 constexpr float kWidthDip = 248.0f;
 constexpr float kHeightDip = 52.0f;
+constexpr float kFallbackCornerDip = fluent::metrics::cardRadius;
 constexpr float kIconCenterDip = 26.0f;
 constexpr float kTrackLeftDip = 52.0f;
 constexpr float kTrackRightDip = 184.0f;
@@ -41,6 +42,7 @@ struct VolumePopup::Impl {
     UINT dpi = 96;
 
     bool visible = false;
+    bool nativeAcrylic = false;
     bool anchorHover = false;
     bool popupHover = false;
     bool dragging = false;
@@ -54,6 +56,8 @@ struct VolumePopup::Impl {
 
     CompositionRenderer renderer;
     uint64_t resourceGeneration = 0;
+    ID2D1SolidColorBrush* brushBg = nullptr;
+    ID2D1SolidColorBrush* brushStroke = nullptr;
     ID2D1SolidColorBrush* brushText = nullptr;
     ID2D1SolidColorBrush* brushSecondary = nullptr;
     ID2D1SolidColorBrush* brushTrack = nullptr;
@@ -61,11 +65,15 @@ struct VolumePopup::Impl {
     ID2D1SolidColorBrush* brushKnob = nullptr;
     IDWriteTextFormat* fmtValue = nullptr;
     uint64_t fontRevision = 0;
+    bool cachedDark = false;
+    COLORREF cachedAccent = 0;
 
     float scale() const { return static_cast<float>(dpi) / 96.0f; }
     float dip(int px) const { return static_cast<float>(px) / scale(); }
 
     void releaseDrawingResources() {
+        releaseCom(brushBg);
+        releaseCom(brushStroke);
         releaseCom(brushText);
         releaseCom(brushSecondary);
         releaseCom(brushTrack);
@@ -80,29 +88,77 @@ struct VolumePopup::Impl {
         renderer.discard();
     }
 
+    bool syncBackdrop() {
+        if (!hwnd)
+            return false;
+        const bool acrylic = fluent::applyAcrylicBackdrop(hwnd);
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        const LONG_PTR desiredStyle = acrylic ? (style | WS_THICKFRAME) : (style & ~WS_THICKFRAME);
+        if (desiredStyle != style) {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, desiredStyle);
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                             SWP_FRAMECHANGED);
+        }
+        nativeAcrylic = acrylic;
+        return acrylic;
+    }
+
+    void updateBrushColors(bool dark, COLORREF accent) {
+        const auto& p = fluent::palette(fluent::ThemeTarget::Window);
+        if (brushBg)
+            brushBg->SetColor(p.windowBg);
+        if (brushStroke)
+            brushStroke->SetColor(p.controlStroke);
+        if (brushText)
+            brushText->SetColor(p.text);
+        if (brushSecondary)
+            brushSecondary->SetColor(p.textSecondary);
+        if (brushTrack)
+            brushTrack->SetColor(p.text);
+        if (brushAccent)
+            brushAccent->SetColor(p.accent);
+        cachedDark = dark;
+        cachedAccent = accent;
+    }
+
     bool ensureResources() {
         const auto revision = fluent::uiFontRevision();
-        if (resourceGeneration == renderer.deviceGeneration() && fmtValue && fontRevision == revision)
+        const bool dark = fluent::isDarkMode(fluent::ThemeTarget::Window);
+        const COLORREF accent = fluent::accentColor();
+        if (resourceGeneration == renderer.deviceGeneration() && fmtValue &&
+            fontRevision == revision) {
+            if (dark != cachedDark || accent != cachedAccent)
+                updateBrushColors(dark, accent);
             return true;
+        }
         releaseDrawingResources();
         auto* rt = renderer.renderTarget();
         if (!rt || !renderer.dwrite())
             return false;
         const auto& p = fluent::palette(fluent::ThemeTarget::Window);
-        if (FAILED(rt->CreateSolidColorBrush(p.text, &brushText)) ||
+        if (FAILED(rt->CreateSolidColorBrush(p.windowBg, &brushBg)) ||
+            FAILED(rt->CreateSolidColorBrush(p.controlStroke, &brushStroke)) ||
+            FAILED(rt->CreateSolidColorBrush(p.text, &brushText)) ||
             FAILED(rt->CreateSolidColorBrush(p.textSecondary, &brushSecondary)) ||
             FAILED(rt->CreateSolidColorBrush(p.text, &brushTrack)) ||
             FAILED(rt->CreateSolidColorBrush(p.accent, &brushAccent)) ||
-            FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &brushKnob)))
+            FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &brushKnob))) {
+            releaseDrawingResources();
             return false;
+        }
         if (FAILED(fluent::createUiTextFormat(renderer.dwrite(), fluent::font_sizes::body,
-                                              DWRITE_FONT_WEIGHT_NORMAL, &fmtValue)))
+                                              DWRITE_FONT_WEIGHT_NORMAL, &fmtValue))) {
+            releaseDrawingResources();
             return false;
+        }
         fmtValue->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
         fmtValue->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         fluent::applyUiFontFallback(fmtValue);
         resourceGeneration = renderer.deviceGeneration();
         fontRevision = revision;
+        cachedDark = dark;
+        cachedAccent = accent;
         return true;
     }
 
@@ -155,13 +211,26 @@ struct VolumePopup::Impl {
         }
 
         auto* rt = renderer.renderTarget();
+        const float w = dip(pxW);
         const float h = dip(pxH);
         rt->BeginDraw();
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
-        // 只绘制前景，透明底面透出 DWM 的实时 Acrylic。
+        // 启用原生 Acrylic 时保留透明底面；Windows 10 等不支持的环境自绘圆角卡片与描边。
         const bool dark = fluent::isDarkMode(fluent::ThemeTarget::Window);
+        if (!nativeAcrylic) {
+            const float strokeWidth = 1.0f / scale();
+            const float inset = strokeWidth * 0.5f;
+            rt->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, w, h),
+                                  kFallbackCornerDip, kFallbackCornerDip),
+                brushBg);
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(inset, inset, w - inset, h - inset),
+                                  kFallbackCornerDip, kFallbackCornerDip),
+                brushStroke, strokeWidth);
+        }
 
         // 音量图标
         const int level = !available || muted ? 0
@@ -194,6 +263,10 @@ struct VolumePopup::Impl {
         if (available) {
             const auto center = D2D1::Point2F(fillRight, cy);
             rt->FillEllipse(D2D1::Ellipse(center, kKnobRadiusDip, kKnobRadiusDip), brushKnob);
+            if (!nativeAcrylic && !dark) {
+                rt->DrawEllipse(D2D1::Ellipse(center, kKnobRadiusDip, kKnobRadiusDip),
+                                brushStroke, 1.0f / scale());
+            }
             const float innerRadius = dragging ? 3.0f : hoverSlider ? 4.5f : 3.8f;
             rt->FillEllipse(D2D1::Ellipse(center, innerRadius, innerRadius), brushAccent);
         }
@@ -228,10 +301,8 @@ struct VolumePopup::Impl {
     void showNear(const RECT& anchorRect, bool verticalTaskbar, bool popupOnRight) {
         if (!hwnd)
             return;
-        if (!visible && !fluent::applyAcrylicBackdrop(hwnd)) {
-            runtime_log::writef(L"[volume-popup] native Acrylic unavailable on show");
-            return;
-        }
+        if (!visible)
+            syncBackdrop();
         KillTimer(hwnd, kHideTimer);
         const float s = scale();
         const int popupW = static_cast<int>(std::lround(kWidthDip * s));
@@ -407,15 +478,17 @@ struct VolumePopup::Impl {
         }
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
-        case WM_DWMCOMPOSITIONCHANGED:
-            if (!fluent::applyAcrylicBackdrop(hwnd)) {
-                runtime_log::writef(L"[volume-popup] native Acrylic unavailable");
-                hide();
+        case WM_DWMCOMPOSITIONCHANGED: {
+            const bool prevAcrylic = nativeAcrylic;
+            syncBackdrop();
+            if (prevAcrylic != nativeAcrylic) {
+                runtime_log::writef(L"[volume-popup] backdrop mode changed acrylic=%d",
+                                    nativeAcrylic ? 1 : 0);
             }
-            releaseResources();
             if (visible)
                 render();
             return 0;
+        }
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
@@ -487,8 +560,10 @@ bool VolumePopup::create(HINSTANCE inst) {
     impl_->dpi = GetDpiForWindow(impl_->hwnd);
     if (impl_->dpi == 0)
         impl_->dpi = GetDpiForSystem();
-    if (!fluent::applyAcrylicBackdrop(impl_->hwnd) || !impl_->renderer.initialize()) {
-        runtime_log::writef(L"[volume-popup] native Acrylic initialization failed");
+    if (!impl_->syncBackdrop())
+        runtime_log::writef(L"[volume-popup] native Acrylic unavailable, using fallback surface");
+    if (!impl_->renderer.initialize()) {
+        runtime_log::writef(L"[volume-popup] renderer initialization failed");
         destroy();
         return false;
     }
