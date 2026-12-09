@@ -564,6 +564,8 @@ private:
     void applyFloatingLocked(const std::wstring& deviceName, bool on);
     // 滑块只作用于设置窗口当前编辑的显示器，拖动期间合并保存。
     void applyFloatingBarScale(int percent);
+    void applyFloatingBarSecondaryScale(int percent);
+    void applyFloatingBarSecondaryEffects(bool on);
     // 按当前配置显示器的任务栏方向写入内嵌宽度或高度百分比；拖动期间合并保存。
     void applyEmbeddedLength(int percent);
     void applyFloatingBackgroundOpacity(int percent);

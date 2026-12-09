@@ -151,6 +151,10 @@ void SettingsSections::updateImmersiveRowsEnabled() {
         const bool capsule = style && style->selected == 1;
         if (auto* row = findRow(kIdFloatingBarScale))
             row->enabled = floatingEnabled && !capsule;
+        for (const int id : {kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects}) {
+            if (auto* row = findRow(id))
+                row->enabled = floatingEnabled && !capsule;
+        }
         if (auto* row = findRow(kIdFloatingCapsuleAutoHide))
             row->enabled = floatingEnabled && capsule;
         if (auto* row = findRow(kIdFloatingCapsuleOrientation))
@@ -472,6 +476,11 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
         row->selected = std::clamp(s.floatingStyle, 0, 1);
     if (auto* row = findRow(kIdFloatingBarScale))
         row->value = std::clamp(s.floatingBarScale, kFloatingBarScaleMin, kFloatingBarScaleMax);
+    if (auto* row = findRow(kIdFloatingBarSecondaryScale))
+        row->value = std::clamp(s.floatingBarSecondaryScale, kFloatingBarSecondaryScaleMin,
+                                kFloatingBarSecondaryScaleMax);
+    if (auto* row = findRow(kIdFloatingBarSecondaryEffects))
+        row->checked = s.floatingBarSecondaryEffects;
     if (auto* row = findRow(kIdFloatingBackgroundOpacity))
         row->value = std::clamp(s.floatingBackgroundOpacity, 0, 100);
     if (auto* row = findRow(kIdFloatingCapsuleAutoHide))

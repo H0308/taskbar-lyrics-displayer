@@ -195,6 +195,10 @@ struct FloatingLayout {
     double capsuleCenterY = 0.04;
     int barScalePercent = 100;
     int barBackgroundOpacity = 0;
+    // 透明歌词条第二行（翻译/罗马音与双行歌词的下一行）相对默认字号的百分比，歌词条高度随之增加。
+    int barSecondaryScalePercent = 100;
+    // 透明歌词条第二行沿用主行的光晕与描边。
+    bool barSecondaryEffects = false;
     int capsuleBackgroundOpacity = 92;
     bool capsuleAutoHide = false;
     // 与任务栏深浅色相反：浅色背景改为深色、深色背景改为浅色，文字与歌词配色随之反转。
@@ -207,6 +211,8 @@ struct FloatingLayout {
 
 inline constexpr int kFloatingBarScaleMin = 50;
 inline constexpr int kFloatingBarScaleMax = 200;
+inline constexpr int kFloatingBarSecondaryScaleMin = 100;
+inline constexpr int kFloatingBarSecondaryScaleMax = 135;
 
 // 内嵌模式歌词区长度占默认值的百分比：横向调宽度，竖向调高度。只改变放置的最大长度，
 // 避让、压缩下限与迁移规则不变；下限保证缩到最小时仍不低于原有的标准最小长度。
@@ -245,4 +251,7 @@ struct LyricAppearance {
     COLORREF outlineColor = RGB(0, 0, 0);
     bool glowOn = false;
     bool outlineOn = false;
+    // 辅助歌词（翻译/罗马音）颜色；未自定义时沿用主题弱化色。
+    COLORREF secondaryColor = RGB(49, 194, 124);
+    bool secondaryCustom = false;
 };

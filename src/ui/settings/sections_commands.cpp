@@ -478,6 +478,17 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onFloatingBarScale)
             actions.onFloatingBarScale(row->value);
         break;
+    case kIdFloatingBarSecondaryScale:
+        state.floatingBarSecondaryScale = row->value;
+        if (actions.onFloatingBarSecondaryScale)
+            actions.onFloatingBarSecondaryScale(row->value);
+        break;
+    case kIdFloatingBarSecondaryEffects:
+        row->checked = !row->checked;
+        state.floatingBarSecondaryEffects = row->checked;
+        if (actions.onFloatingBarSecondaryEffects)
+            actions.onFloatingBarSecondaryEffects(row->checked);
+        break;
     case kIdEmbeddedLength:
         (state.editingMonitorVertical ? state.embeddedVerticalLengthPercent
                                       : state.embeddedWidthPercent) = row->value;

@@ -115,6 +115,10 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::FloatingBar;
     case kIdFloatingBarScale:
         return Kind::Scale;
+    case kIdFloatingBarSecondaryScale:
+        return Kind::Font;
+    case kIdFloatingBarSecondaryEffects:
+        return Kind::Glow;
     case kIdFloatingInvertBackground:
         return Kind::Invert;
     case kIdFloatingCapsuleOrientation:

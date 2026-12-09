@@ -109,7 +109,9 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     result.platformIconVisible = settings.platformIconVisible_;
     result.contextMenuEnabled = settings.taskbarContextMenuEnabled_;
     result.fontColors = {context.playedColor, context.lyricAppearance.unplayed,
-                         context.lyricAppearance.unplayedAlphaPct};
+                         context.lyricAppearance.unplayedAlphaPct,
+                         context.lyricAppearance.secondaryColor,
+                         context.lyricAppearance.secondaryCustom};
     result.fontGlow = context.lyricAppearance.glowOn;
     result.fontOutline = context.lyricAppearance.outlineOn;
     result.fontGlowColors = {context.lyricAppearance.glowColor,

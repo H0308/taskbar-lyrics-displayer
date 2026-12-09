@@ -139,6 +139,20 @@ void SettingsSections::createTaskbarModeRows() {
     floatingScale.maxValue = kFloatingBarScaleMax;
     floatingScale.value =
         std::clamp(state.floatingBarScale, kFloatingBarScaleMin, kFloatingBarScaleMax);
+    Row& floatingSecondaryScale = addSlider(
+        kTaskbarModePage, kIdFloatingBarSecondaryScale, L"第二行字号",
+        state.floatingBarSecondaryScale, floatingActive && state.floatingStyle == 0,
+        L"放大翻译、罗马音与双行歌词的第二行，歌词条高度随之增加。", kRowTallH);
+    floatingSecondaryScale.minValue = kFloatingBarSecondaryScaleMin;
+    floatingSecondaryScale.maxValue = kFloatingBarSecondaryScaleMax;
+    floatingSecondaryScale.value =
+        std::clamp(state.floatingBarSecondaryScale, kFloatingBarSecondaryScaleMin,
+                   kFloatingBarSecondaryScaleMax);
+    Row& floatingSecondaryEffects = addRow(
+        kTaskbarModePage, kIdFloatingBarSecondaryEffects, ControlKind::Toggle, L"第二行字体效果",
+        L"第二行沿用歌词字体颜色与效果中的光晕和描边。", 40.0f, kRowTallH);
+    floatingSecondaryEffects.checked = state.floatingBarSecondaryEffects;
+    floatingSecondaryEffects.enabled = floatingActive && state.floatingStyle == 0;
     addSlider(kTaskbarModePage, kIdFloatingBackgroundOpacity, L"背景不透明度",
               state.floatingBackgroundOpacity, floatingActive, nullptr, kRowH);
     Row& floatingInvert = addRow(kTaskbarModePage, kIdFloatingInvertBackground,
@@ -494,6 +508,7 @@ void SettingsSections::create() {
     for (const int id : {kIdPickUiFont, kIdPlatformIcon, kIdCoverEffect,
                          kIdProgressBackgroundOpacity, kIdCoverBackgroundOpacity,
                          kIdIdleQuoteBackgroundScope, kIdAppBarEdge, kIdFloatingBarScale,
+                         kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects,
                          kIdDockResourcePlacement, kIdIdleQuote, kIdIdleCustomWelcome,
                          kIdIdleQuoteSource, kIdIdleQuoteRefreshInterval, kIdIdleQuoteAlignment,
                          kIdHoverControlStyle, kIdInlineControlDisplayMode,

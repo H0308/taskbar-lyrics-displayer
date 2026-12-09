@@ -71,6 +71,8 @@ struct TaskbarAppearance {
         COLORREF played{};
         COLORREF unplayed{};
         int unplayedAlphaPct{};
+        COLORREF secondary{};
+        bool secondaryCustomized{};
         bool operator==(const FontColors&) const = default;
     } fontColors;
     bool fontGlow{};

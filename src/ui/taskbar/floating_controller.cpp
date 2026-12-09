@@ -24,11 +24,32 @@ float FloatingController::barScale() const {
 }
 
 float FloatingController::heightDip(bool floatingActive) const {
-    return isBar(floatingActive) ? kBarHeightDip * barScale() : kCapsuleHeightDip;
+    return isBar(floatingActive) ? kBarHeightDip * barScale() + barSecondaryExtraDip_
+                                 : kCapsuleHeightDip;
 }
 
 float FloatingController::lyricFontScale(bool floatingActive) const {
     return isBar(floatingActive) ? kBarLyricScale * barScale() : 1.0f;
+}
+
+float FloatingController::secondaryFontScale(bool floatingActive) const {
+    if (!isBar(floatingActive))
+        return 1.0f;
+    return std::clamp(layout_.barSecondaryScalePercent, kFloatingBarSecondaryScaleMin,
+                      kFloatingBarSecondaryScaleMax) /
+           100.0f;
+}
+
+bool FloatingController::secondaryEffects(bool floatingActive) const {
+    return isBar(floatingActive) && layout_.barSecondaryEffects;
+}
+
+bool FloatingController::setBarSecondaryExtraDip(float extraDip) {
+    const float next = std::max(0.0f, extraDip);
+    if (next == barSecondaryExtraDip_)
+        return false;
+    barSecondaryExtraDip_ = next;
+    return true;
 }
 
 float FloatingController::toolsReserveDip(bool floatingActive) const {
@@ -273,6 +294,11 @@ FloatingLayoutChange FloatingController::applyLayout(const FloatingLayout& next,
     change.orientationChanged = floatingActive && wasVertical != isVerticalCapsule(floatingActive);
     change.barScaleChanged =
         next.style == FloatingStyle::LyricBar && previous.barScalePercent != next.barScalePercent;
+    change.barSecondaryScaleChanged = next.style == FloatingStyle::LyricBar &&
+                                      previous.barSecondaryScalePercent !=
+                                          next.barSecondaryScalePercent;
+    change.barSecondaryEffectsChanged = next.style == FloatingStyle::LyricBar &&
+                                        previous.barSecondaryEffects != next.barSecondaryEffects;
     change.invertBackgroundChanged = previous.invertBackground != next.invertBackground;
     change.lockedChanged = previous.locked != next.locked;
     change.topmostChanged = previous.topmost != next.topmost;

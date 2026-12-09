@@ -30,6 +30,8 @@ struct FloatingLayoutChange {
     bool styleChanged = false;
     bool orientationChanged = false;
     bool barScaleChanged = false;
+    bool barSecondaryScaleChanged = false;
+    bool barSecondaryEffectsChanged = false;
     bool invertBackgroundChanged = false;
     bool lockedChanged = false;
     bool topmostChanged = false;
@@ -101,6 +103,11 @@ public:
     float barScale() const;
     float heightDip(bool floatingActive) const;
     float lyricFontScale(bool floatingActive) const;
+    // 透明歌词条第二行相对默认字号的倍率；其他样式与模式为 1。
+    float secondaryFontScale(bool floatingActive) const;
+    bool secondaryEffects(bool floatingActive) const;
+    // 第二行放大后歌词条增加的高度（DIP），由宿主按字号格式测量后写入；返回是否变化。
+    bool setBarSecondaryExtraDip(float extraDip);
     float toolsReserveDip(bool floatingActive) const;
     float verticalLengthDip(bool floatingActive, bool songInfoVisible, bool mediaScene) const;
     float contentWidthDip(bool floatingActive, const FloatingSizeMetrics& m) const;
@@ -170,6 +177,7 @@ public:
 
 private:
     FloatingLayout layout_;
+    float barSecondaryExtraDip_ = 0.0f;
     int toolHover_ = -1;
     int toolPressed_ = -1;
     bool toolHot_ = false;

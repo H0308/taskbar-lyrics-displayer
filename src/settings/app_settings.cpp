@@ -423,6 +423,11 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             "lyricOutlineColor" + suffixValue, static_cast<unsigned>(fallback.outlineColor)));
         fallback.glowOn = j.value("lyricGlow" + suffixValue, fallback.glowOn);
         fallback.outlineOn = j.value("lyricOutline" + suffixValue, fallback.outlineOn);
+        // 辅助歌词颜色默认取未播放色，仅作为开启自定义时取色器的初始值。
+        fallback.secondaryColor = static_cast<COLORREF>(j.value(
+            "lyricSecondaryColor" + suffixValue, static_cast<unsigned>(fallback.unplayed)));
+        fallback.secondaryCustom =
+            j.value("lyricSecondaryCustom" + suffixValue, fallback.secondaryCustom);
         return fallback;
     };
     lightLyricAppearance_ = loadAppearance("Light", legacyAppearance);
@@ -521,6 +526,11 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                            kFloatingBarScaleMin, kFloatingBarScaleMax);
             profile.floating.barBackgroundOpacity = std::clamp(
                 entry.value("floatingBarOpacity", defaultFloating.barBackgroundOpacity), 0, 100);
+            profile.floating.barSecondaryScalePercent = std::clamp(
+                entry.value("floatingBarSecondaryScale", defaultFloating.barSecondaryScalePercent),
+                kFloatingBarSecondaryScaleMin, kFloatingBarSecondaryScaleMax);
+            profile.floating.barSecondaryEffects =
+                entry.value("floatingBarSecondaryEffects", defaultFloating.barSecondaryEffects);
             profile.floating.capsuleBackgroundOpacity = std::clamp(
                 entry.value("floatingCapsuleOpacity", defaultFloating.capsuleBackgroundOpacity), 0,
                 100);
@@ -840,6 +850,8 @@ nlohmann::json AppSettings::toJson() const {
         j["lyricOutlineColor" + suffixValue] = static_cast<unsigned>(appearance.outlineColor);
         j["lyricGlow" + suffixValue] = appearance.glowOn;
         j["lyricOutline" + suffixValue] = appearance.outlineOn;
+        j["lyricSecondaryColor" + suffixValue] = static_cast<unsigned>(appearance.secondaryColor);
+        j["lyricSecondaryCustom" + suffixValue] = appearance.secondaryCustom;
     };
     j["lyricAppearanceGlobal"] = lyricAppearanceGlobal_;
     saveAppearance("Light", lightLyricAppearance_);
@@ -928,6 +940,8 @@ nlohmann::json AppSettings::toJson() const {
                 {"floatingCapsuleY", profile.floating.capsuleCenterY},
                 {"floatingBarScale", profile.floating.barScalePercent},
                 {"floatingBarOpacity", profile.floating.barBackgroundOpacity},
+                {"floatingBarSecondaryScale", profile.floating.barSecondaryScalePercent},
+                {"floatingBarSecondaryEffects", profile.floating.barSecondaryEffects},
                 {"floatingCapsuleOpacity", profile.floating.capsuleBackgroundOpacity},
                 {"floatingCapsuleAutoHide", profile.floating.capsuleAutoHide},
                 {"floatingCapsuleVertical", profile.floating.capsuleVertical},

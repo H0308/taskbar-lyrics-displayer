@@ -207,11 +207,14 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingIgnoreFullscreen:
     case kIdFloatingLocked:
     case kIdFloatingBarScale:
+    case kIdFloatingBarSecondaryScale:
+    case kIdFloatingBarSecondaryEffects:
     case kIdFloatingCapsuleAutoHide:
     case kIdFloatingCapsuleOrientation:
         if (viewMode != 3)
             return requireOption(kIdTaskbarViewMode, L"悬浮");
-        if (id == kIdFloatingBarScale)
+        if (id == kIdFloatingBarScale || id == kIdFloatingBarSecondaryScale ||
+            id == kIdFloatingBarSecondaryEffects)
             return requireOption(kIdFloatingStyle, L"透明歌词条");
         if (id == kIdFloatingCapsuleAutoHide || id == kIdFloatingCapsuleOrientation)
             return requireOption(kIdFloatingStyle, L"胶囊");

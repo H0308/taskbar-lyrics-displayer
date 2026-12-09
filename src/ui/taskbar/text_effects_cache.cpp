@@ -30,8 +30,10 @@ ID2D1Bitmap* LyricTextEffectsCache::bitmap(ID2D1RenderTarget* rt, UINT dpi,
     }
     if (!entry) {
         entry = &textFxCaches_[0];
-        if (textFxCaches_[1].lastUse < entry->lastUse)
-            entry = &textFxCaches_[1];
+        for (auto& candidate : textFxCaches_) {
+            if (candidate.lastUse < entry->lastUse)
+                entry = &candidate;
+        }
         if (entry->target)
             entry->target->Release();
         *entry = {};

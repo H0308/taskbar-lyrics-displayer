@@ -326,6 +326,20 @@ void App::applyFloatingBarScale(int percent) {
         L"floating-bar-scale", value, true);
 }
 
+void App::applyFloatingBarSecondaryScale(int percent) {
+    const int value =
+        std::clamp(percent, kFloatingBarSecondaryScaleMin, kFloatingBarSecondaryScaleMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.barSecondaryScalePercent = value; },
+        L"floating-bar-secondary-scale", value, true);
+}
+
+void App::applyFloatingBarSecondaryEffects(bool on) {
+    updateFloatingLayoutForMonitor(
+        {}, [on](FloatingLayout& layout) { layout.barSecondaryEffects = on; },
+        L"floating-bar-secondary-effects", on ? 1 : 0);
+}
+
 void App::applyEmbeddedLength(int percent) {
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring targetId = resolveEditingMonitorDeviceName(displays);
@@ -459,6 +473,7 @@ void App::flushBackgroundBlurSettingsSave() {
     if (floatingSliderLogPending_) {
         floatingSliderLogPending_ = false;
         logSettingInt(L"floating-bar-scale", profile.floating.barScalePercent);
+        logSettingInt(L"floating-bar-secondary-scale", profile.floating.barSecondaryScalePercent);
         logSettingInt(L"floating-bar-opacity", profile.floating.barBackgroundOpacity);
         logSettingInt(L"floating-capsule-opacity", profile.floating.capsuleBackgroundOpacity);
     }
@@ -2347,6 +2362,8 @@ SettingsState App::currentSettingsState() const {
     st.floatingCapsuleVertical = editingProfile.floating.capsuleVertical;
     st.floatingInvertBackground = editingProfile.floating.invertBackground;
     st.floatingBarScale = editingProfile.floating.barScalePercent;
+    st.floatingBarSecondaryScale = editingProfile.floating.barSecondaryScalePercent;
+    st.floatingBarSecondaryEffects = editingProfile.floating.barSecondaryEffects;
     st.embeddedWidthPercent = editingProfile.embeddedWidthPercent;
     st.embeddedVerticalLengthPercent = editingProfile.embeddedVerticalLengthPercent;
     st.floatingBackgroundOpacity = editingProfile.floating.style == FloatingStyle::Capsule
@@ -2534,6 +2551,10 @@ SettingsActions App::buildSettingsActions() {
     act.onFloatingTopmost = [this](bool on) { applyFloatingTopmost({}, on); };
     act.onFloatingIgnoreFullscreen = [this](bool on) { applyFloatingIgnoreFullscreen({}, on); };
     act.onFloatingBarScale = [this](int percent) { applyFloatingBarScale(percent); };
+    act.onFloatingBarSecondaryScale = [this](int percent) {
+        applyFloatingBarSecondaryScale(percent);
+    };
+    act.onFloatingBarSecondaryEffects = [this](bool on) { applyFloatingBarSecondaryEffects(on); };
     act.onEmbeddedLength = [this](int percent) { applyEmbeddedLength(percent); };
     act.onFloatingBackgroundOpacity = [this](int percent) {
         applyFloatingBackgroundOpacity(percent);

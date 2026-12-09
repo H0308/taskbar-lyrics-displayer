@@ -56,6 +56,8 @@ struct SettingsState {
     bool floatingCapsuleVertical = false; // 胶囊竖向布局
     bool floatingInvertBackground = false; // 悬浮窗口背景颜色反转
     int floatingBarScale = 100;          // 歌词条等比例缩放百分比
+    int floatingBarSecondaryScale = 100; // 歌词条第二行相对默认字号的百分比
+    bool floatingBarSecondaryEffects = false; // 歌词条第二行沿用光晕与描边
     // 当前配置显示器的内嵌长度百分比；滑块按该显示器的任务栏方向显示其中一项。
     int embeddedWidthPercent = 100;
     int embeddedVerticalLengthPercent = 100;
@@ -201,6 +203,8 @@ struct SettingsActions {
     std::function<void(bool)> onFloatingTopmost;
     std::function<void(bool)> onFloatingIgnoreFullscreen;
     std::function<void(int)> onFloatingBarScale;
+    std::function<void(int)> onFloatingBarSecondaryScale;
+    std::function<void(bool)> onFloatingBarSecondaryEffects;
     std::function<void(int)> onEmbeddedLength;
     std::function<void(int)> onFloatingBackgroundOpacity;
     std::function<void(bool)> onFloatingLocked;
