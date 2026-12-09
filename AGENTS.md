@@ -8,6 +8,7 @@
 - `src/ui/taskbar/placement.*` 负责任务栏占用区间、锚点及悬浮窗口纯几何计算；`src/ui/taskbar/floating_controller.*` 拥有悬浮展示（透明条、胶囊、灵动岛折叠状态机与快捷按钮布局）的运行态与几何规则（含透明歌词条第二行缩放附加高度，由宿主测量字高后写入）；`src/ui/taskbar/floating_renderer.*` 负责悬浮面板与图标的 D2D 绘制及几何缓存，随宿主设备代次释放资源。
 - `src/ui/taskbar/scene_transition.*` 拥有场景快照、布局待更新标记和窗口尺寸时间轴，只产生几何结果，不直接移动窗口或提交画面。歌词行目标、排队及运行阶段由 `LyricTransition` 管理。
 - `src/ui/taskbar/karaoke_timeline.*` 统一提供逐字 token 的命中测试几何与按时间定位、插值；`KaraokeTracker` 与歌词特效各自持有缓存，不再各自实现查找和插值；`src/ui/taskbar/ai_marker_inline.*` 仅对辅助歌词绑定行首标识，不参与逐字时间轴。
+- `src/lyric/word_timing.*` 统一修复各来源逐字时间轴中缺失或过短的词（不足 15 毫秒的占位词按前后空隙或相邻词分配，远短于本行平均词长且后接空闲的词适度延长，空白词不参与），只在歌词进入展示前调用：`PlaybackController` 接收自动与手动歌词时，以及手动搜索预览 `setLines`。各来源解析器、在线缓存与手动歌词文件保持原始数据，不在解析器中各自修补；新增歌词展示入口须接入同一修复。
 - `src/ui/settings/sections_*` 及各页面分节（`*_section.*`）负责行创建、状态同步、禁用原因推导和命令处理；跨页面的显示器作用域栏（`scopeRows`）同样由 `SettingsSections` 拥有并按 `monitorScopeVisible` / `scopeRowOnPage` 决定可见范围。设置窗口负责布局、焦点、编辑器、标题行作用域排布、内联交互提示（含空间不足时临时覆盖作用域栏）、说明行跳转链接（绘制期记录命中区，滚动时同步平移，行禁用时不可点击）、内容合成层局部重绘（`renderContentRegion` 配合 `CompositionRenderer::beginSurfaceDraw` 局部更新）和系统弹窗，不直接改写设置状态。高频滑块拖动走单行局部重绘与 `App` 侧防抖保存，不触发整页重新量测或不必要的全量回刷，对应滑块命令须在 `SettingsSections` 内就地同步 `state`。每个设置行的可用态只由单一权威来源计算，搜索组件只读行数据，选中结果通过回调交给窗口定位。
 - `src/idle/holiday_festival.*` 仅按本地日期与节假日数据推导运行期节日外观枚举（`LyricEggFestival`），不保存配置；`src/lyric/ai_easter_eggs.*` 负责由 AI 结合歌词语境判定彩蛋片段，本地关键词仅作为 AI 候选提示，`LyricEasterEggs` 绘制层只消费歌词行中 AI 判定的 `easterEggs` 片段，不在绘制层直接按关键词触发。
 - `src/ui/onboarding_dialog.*` 只消费只读状态并经回调委托 `src/app/` 保存配置，且必须纳入主题与界面字体统一刷新列表。
