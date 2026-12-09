@@ -414,7 +414,7 @@ void SettingsSections::handleCommand(int id, int option) {
     case kIdCoverEffect:
         if (actions.onCoverEffect)
             actions.onCoverEffect(static_cast<AlbumCoverEffect>(
-                std::clamp(row->selected, 0, static_cast<int>(AlbumCoverEffect::Stack))));
+                std::clamp(row->selected, 0, static_cast<int>(AlbumCoverEffect::Progress))));
         break;
     case kIdTaskbarContextMenu:
         row->checked = !row->checked;

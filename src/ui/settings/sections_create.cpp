@@ -82,7 +82,7 @@ void SettingsSections::createDisplayRows() {
     Row& platformIcon = addToggle(0, kIdPlatformIcon, L"显示平台图标", state.platformIconVisible);
     platformIcon.enabled = state.albumCoverVisible;
     addRadio(0, kIdCoverEffect, L"专辑封面效果", nullptr,
-             {L"默认", L"黑胶唱片", L"呼吸光晕", L"叠放卡片"},
+             {L"默认", L"黑胶唱片", L"呼吸光晕", L"叠放卡片", L"进度环"},
              minimal ? 0 : static_cast<int>(state.coverEffect),
              state.albumCoverVisible && !minimal, kCoverEffectRowH);
     addHeader(0, L"菜单交互");

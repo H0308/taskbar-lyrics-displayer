@@ -705,10 +705,11 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     platformIconVisible_ = j.value("platformIconVisible", false);
     {
         const std::string effect = j.value("albumCoverEffect", std::string("default"));
-        albumCoverEffect_ = effect == "vinyl"   ? AlbumCoverEffect::Vinyl
-                            : effect == "glow"  ? AlbumCoverEffect::Glow
-                            : effect == "stack" ? AlbumCoverEffect::Stack
-                                                : AlbumCoverEffect::Default;
+        albumCoverEffect_ = effect == "vinyl"      ? AlbumCoverEffect::Vinyl
+                            : effect == "glow"     ? AlbumCoverEffect::Glow
+                            : effect == "stack"    ? AlbumCoverEffect::Stack
+                            : effect == "progress" ? AlbumCoverEffect::Progress
+                                                   : AlbumCoverEffect::Default;
     }
     idleTextEnabled_ = j.value("idleTextEnabled", true);
     idleTextMode_ = static_cast<IdleTextMode>(std::clamp(j.value("idleTextMode", 0), 0, 1));
@@ -1062,10 +1063,11 @@ nlohmann::json AppSettings::toJson() const {
     j["songInfoVisible"] = songInfoVisible_;
     j["albumCoverVisible"] = albumCoverVisible_;
     j["platformIconVisible"] = platformIconVisible_;
-    j["albumCoverEffect"] = albumCoverEffect_ == AlbumCoverEffect::Vinyl   ? "vinyl"
-                            : albumCoverEffect_ == AlbumCoverEffect::Glow  ? "glow"
-                            : albumCoverEffect_ == AlbumCoverEffect::Stack ? "stack"
-                                                                           : "default";
+    j["albumCoverEffect"] = albumCoverEffect_ == AlbumCoverEffect::Vinyl      ? "vinyl"
+                            : albumCoverEffect_ == AlbumCoverEffect::Glow     ? "glow"
+                            : albumCoverEffect_ == AlbumCoverEffect::Stack    ? "stack"
+                            : albumCoverEffect_ == AlbumCoverEffect::Progress ? "progress"
+                                                                              : "default";
     j["qqLocalLyricsEnabled"] = qqLocalLyricsEnabled_;
     j["qqLocalLyricsPersistOrder"] = qqLocalLyricsPersistOrder_;
     j["qqLocalLyricsPath"] = utf8Of(qqLocalLyricsPath_);

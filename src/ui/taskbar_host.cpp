@@ -111,6 +111,7 @@ namespace {
 constexpr UINT kFrameMessage = WM_APP + 41;
 constexpr UINT_PTR kTaskbarAttachTimerId = 3;
 constexpr UINT kTimerPausedMs = 33; // 暂停时 ~30fps：超长文本继续滚动，任务栏合成开销减半
+constexpr float kProgressRingMinCoverDip = 20.0f; // 更小的封面留白不足以清晰显示进度环
 constexpr UINT kTaskbarAttachRetryMs = 250;
 constexpr UINT_PTR kPlacementTimerId = 4;
 // 沉浸模式让出任务栏：悬停确认（单次）与显隐过渡/离开检测（轮询）。
@@ -3655,7 +3656,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     bool coverEffectUsesRenderer() const {
         return albumCoverEffect_ == AlbumCoverEffect::Glow ||
-               albumCoverEffect_ == AlbumCoverEffect::Stack;
+               albumCoverEffect_ == AlbumCoverEffect::Stack ||
+               albumCoverEffect_ == AlbumCoverEffect::Progress;
     }
 
     void setSpectrumBands(const std::array<float, TaskbarHost::kSpectrumBands>& bands) {
@@ -4505,10 +4507,29 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                            cardRadius, stack.frontOpacity);
             return;
         }
+        case AlbumCoverEffect::Progress:
+            if (progressRingAvailable(s))
+                coverEffectRenderer_.drawProgressRing(
+                    rt, D2D1::RectF(coverX, coverY, coverX + s, coverY + s), radius,
+                    coverProgressFraction(), scale(), effectColor, lightTheme_);
+            break;
         case AlbumCoverEffect::Default:
             break;
         }
         drawCoverImage(rt, coverX, coverY, s, s, radius, 1.0f);
+    }
+
+    // 较小的封面和灵动岛折叠/变形期间退回普通封面；时长未知时没有可显示的进度。
+    bool progressRingAvailable(float coverSizeDip) const {
+        return media.durationMs > 0 && coverSizeDip >= kProgressRingMinCoverDip &&
+               !floatingIslandShrunk();
+    }
+
+    float coverProgressFraction() const {
+        if (media.durationMs <= 0)
+            return 0.0f;
+        return static_cast<float>(std::clamp(
+            static_cast<double>(positionMs_) / static_cast<double>(media.durationMs), 0.0, 1.0));
     }
 
     void drawPlatformIcon(float coverX, float coverY, float s) {
@@ -8088,6 +8109,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             explicit RenderScope(bool& value) : active(value) { active = true; }
             ~RenderScope() { active = false; }
         } renderScope(rendering_);
+        coverEffectRenderer_.beginFrame();
 
         int currentWidth = 0;
         int currentHeight = 0;
@@ -8909,6 +8931,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return true;
         // 进度背景随播放进度持续推进
         if (media.playing && progressBackgroundActive())
+            return true;
+        // 进度环推进满半个像素才重绘；暂停中的跳转同样经此刷新。
+        if (!songLayerActive && albumCoverEffect_ == AlbumCoverEffect::Progress &&
+            coverEffectRenderer_.progressRingOutdated(coverProgressFraction()))
             return true;
         // 频谱柱等静音衰减到阈值以下才算静止
         if (spectrumVisualsAnimating() || spectrumEffectsAnimating() || lyricEffectsAnimating())

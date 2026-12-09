@@ -26,6 +26,7 @@ enum class AlbumCoverEffect {
     Vinyl,
     Glow,
     Stack,
+    Progress,
 };
 
 enum class LyricAlignment {

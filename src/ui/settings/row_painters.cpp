@@ -139,7 +139,8 @@ void drawCoverEffectRadio(fluent::FluentDialogSurface::Painter& painter,
     const float gridW = row.controlRect.right - row.controlRect.left;
     const float cardW = (gridW - kCoverEffectCardGap) * 0.5f;
     row.optionRects.clear();
-    const size_t count = std::min<size_t>(row.options.size(), 4);
+    const size_t count = std::min<size_t>(row.options.size(),
+                                          static_cast<size_t>(AlbumCoverEffect::Progress) + 1);
     if (count == 0)
         return;
     const size_t rowsCount = (count + 1) / 2;
