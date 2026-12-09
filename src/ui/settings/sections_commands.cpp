@@ -182,6 +182,7 @@ bool SettingsSections::onSpectrumCommand(int id, Row* row) {
         updateProgressBackgroundRowsEnabled();
         break;
     case kIdSpectrumOpacity:
+        state.spectrumOpacity = row->value;
         if (actions.onSpectrumOpacity)
             actions.onSpectrumOpacity(row->value);
         break;
@@ -241,6 +242,7 @@ bool SettingsSections::onSongToastCommand(int id, Row* row) {
             actions.onSongToastEnabled(row->checked);
         break;
     case kIdSongToastDuration:
+        state.songToastDurationSec = row->value;
         if (actions.onSongToastDuration)
             actions.onSongToastDuration(row->value);
         break;
@@ -548,10 +550,12 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onDockBackgroundAdjustment(state.dockBackgroundAdjustment);
         break;
     case kIdImmersiveBackgroundBlur:
+        state.immersiveBackgroundBlur = row->value;
         if (actions.onImmersiveBackgroundBlur)
             actions.onImmersiveBackgroundBlur(row->value);
         break;
     case kIdDockBackgroundBlur:
+        state.dockBackgroundBlur = row->value;
         if (actions.onDockBackgroundBlur)
             actions.onDockBackgroundBlur(row->value);
         break;
@@ -620,6 +624,7 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onTaskbarBackground(row->selected);
         break;
     case kIdCoverBackgroundOpacity:
+        state.coverBackgroundOpacity = row->value;
         if (actions.onCoverBackgroundOpacity)
             actions.onCoverBackgroundOpacity(row->value);
         break;
@@ -630,6 +635,7 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onProgressBackground(row->checked);
         break;
     case kIdProgressBackgroundOpacity:
+        state.progressBackgroundOpacity = row->value;
         if (actions.onProgressBackgroundOpacity)
             actions.onProgressBackgroundOpacity(row->value);
         break;

@@ -502,6 +502,7 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
     // 偏移对应更新区域左上角；平移后调用方仍按整面表面坐标绘制。
     dc->SetTransform(D2D1::Matrix3x2F::Translation((offset.x - update.left) / scale,
                                                    (offset.y - update.top) / scale));
+    surfaceClipPushed_ = false;
     if (updateRect) {
         dc->PushAxisAlignedClip(D2D1::RectF(update.left / scale, update.top / scale,
                                             update.right / scale, update.bottom / scale),
@@ -1327,6 +1328,7 @@ void CompositionRenderer::releaseWindowResources() {
     hwnd_ = nullptr;
     width_ = 0;
     height_ = 0;
+    surfaceClipPushed_ = false;
 }
 
 void CompositionRenderer::discard() {
