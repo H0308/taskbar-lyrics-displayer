@@ -355,6 +355,12 @@ void SettingsSections::createPlayerRows() {
         kIdleAppsBaseH + static_cast<float>(std::max<size_t>(1, visibleCount)) * kIdleAppItemH);
     genericApps.height = genericApps.minHeight;
     genericApps.enabled = state.genericSmtcEnabled && mode != 0;
+
+    addHeader(kPlayerPage, L"插件");
+    addRow(kPlayerPage, kIdPlugins, ControlKind::AppList, L"播放器插件",
+           L"为缺少播放信息的播放器补充数据；插件随本软件附带，安装后才会运行。", 0.0f,
+           kRowTallH);
+    updatePluginRows();
 }
 
 void SettingsSections::createFloatingCardRows() {

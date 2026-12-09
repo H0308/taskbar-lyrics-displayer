@@ -493,7 +493,7 @@ void App::showAddPlayerRuleMenu(PlayerRuleList list) {
 
     constexpr SmtcPlayerType kBuiltinPlayers[] = {
         SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase, SmtcPlayerType::Soda,
-        SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer,
+        SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou,
     };
     auto builtinAlreadyAdded = [&](SmtcPlayerType player) {
         const auto* def = player_source::find(player);
@@ -624,7 +624,7 @@ void App::showAddPlayerRuleMenu(PlayerRuleList list) {
         if (cmd >= kCmdBuiltinBase && cmd < kCmdBuiltinBase + 5) {
             constexpr SmtcPlayerType kBuiltins[] = {
                 SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase, SmtcPlayerType::Soda,
-                SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer,
+                SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou,
             };
             addPlayerRuleBuiltin(list, kBuiltins[cmd - kCmdBuiltinBase]);
             return;

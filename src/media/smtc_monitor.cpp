@@ -1,6 +1,7 @@
 #include "media/smtc_monitor.h"
 #include "media/player_source.h"
 
+#include "media/smtc/kugou_smtc_adapter.h"
 #include "media/smtc/netease_smtc_adapter.h"
 #include "media/smtc/qq_music_smtc_adapter.h"
 #include "media/smtc/sampled_smtc_adapter.h"
@@ -75,6 +76,7 @@ struct SmtcMonitor::Impl {
     SmtcSnapshot snap;
     SmtcSourceSelection sourceSelection;
     SmtcMonitor::ChangeCallback onChange;
+    SmtcMonitor::ChangeCallback onKugouTimelineStatus;
 
     // 新播放器只需实现一个适配器并在这里注册，监控器本身不再增加播放器分支。
     std::vector<std::unique_ptr<smtc::SmtcPlayerAdapter>> adapters;
@@ -88,6 +90,11 @@ struct SmtcMonitor::Impl {
     mutable std::mutex filterMtx;
     GenericSmtcFilterConfig genericFilter;
     std::vector<std::wstring> observedGenericSourceIds;
+
+    // 插件路径在持锁期间编码发送，保证子进程按调用顺序收到最新配置。
+    mutable std::mutex kugouTimelineMtx;
+    std::wstring kugouTimelinePath;
+    KugouTimelineState kugouTimelineState = KugouTimelineState::Disabled;
 
     std::wstring thumbCacheKey_;
     std::shared_ptr<const std::vector<uint8_t>> thumbCache_;
@@ -111,6 +118,7 @@ struct SmtcMonitor::Impl {
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::Soda));
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::Spotify));
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::SaltPlayer));
+        adapters.emplace_back(std::make_unique<smtc::KugouSmtcAdapter>());
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::Generic));
     }
 
@@ -167,6 +175,12 @@ struct SmtcMonitor::Impl {
         host.send(message);
     }
 
+    void sendKugouTimelineConfig() {
+        std::lock_guard<std::mutex> lk(kugouTimelineMtx);
+        auto message = smtc_ipc::encodeKugouTimelineConfig(kugouTimelinePath);
+        host.send(message);
+    }
+
     void sendSourceSelection(const std::wstring& appUserModelId) {
         auto message = smtc_ipc::encodeSelectSource(appUserModelId);
         if (!host.send(message))
@@ -187,6 +201,8 @@ struct SmtcMonitor::Impl {
             auto message = smtc_ipc::encodeSelectSource(preferred);
             host.send(message);
         }
+        // 插件配置先于过滤配置到达：子进程收到过滤配置后才开始选择会话。
+        sendKugouTimelineConfig();
         sendFilterConfig();
     }
 
@@ -257,6 +273,20 @@ struct SmtcMonitor::Impl {
             if (!smtc_ipc::decodeLog(payload, line))
                 return false;
             runtime_log::writef(L"%s", line.c_str());
+            return true;
+        }
+        case MessageType::KugouTimelineStatus: {
+            KugouTimelineState state = KugouTimelineState::Disabled;
+            if (!smtc_ipc::decodeKugouTimelineStatus(payload, state))
+                return false;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lk(kugouTimelineMtx);
+                changed = kugouTimelineState != state;
+                kugouTimelineState = state;
+            }
+            if (changed && onKugouTimelineStatus)
+                onKugouTimelineStatus();
             return true;
         }
         default:
@@ -679,9 +709,10 @@ struct SmtcMonitor::Impl {
 SmtcMonitor::SmtcMonitor() : impl_(std::make_unique<Impl>()) {}
 SmtcMonitor::~SmtcMonitor() = default;
 
-void SmtcMonitor::start(ChangeCallback onChange) {
+void SmtcMonitor::start(ChangeCallback onChange, ChangeCallback onKugouTimelineStatus) {
     writeSmtcControlLog(L"phase=monitor-start");
     impl_->onChange = std::move(onChange);
+    impl_->onKugouTimelineStatus = std::move(onKugouTimelineStatus);
     SmtcHostProcess::Callbacks callbacks;
     callbacks.onLaunched = [impl = impl_.get()] { impl->onHostLaunched(); };
     callbacks.onMessage = [impl = impl_.get()](smtc_ipc::MessageType type,
@@ -710,6 +741,20 @@ void SmtcMonitor::setGenericSmtcEnabled(bool enabled) {
 std::vector<std::wstring> SmtcMonitor::observedGenericSources() const {
     std::lock_guard<std::mutex> lk(impl_->filterMtx);
     return impl_->observedGenericSourceIds;
+}
+
+void SmtcMonitor::setKugouTimelinePlugin(std::wstring executablePath) {
+    std::lock_guard<std::mutex> lk(impl_->kugouTimelineMtx);
+    if (impl_->kugouTimelinePath == executablePath)
+        return;
+    impl_->kugouTimelinePath = std::move(executablePath);
+    auto message = smtc_ipc::encodeKugouTimelineConfig(impl_->kugouTimelinePath);
+    impl_->host.send(message);
+}
+
+KugouTimelineState SmtcMonitor::kugouTimelineState() const {
+    std::lock_guard<std::mutex> lk(impl_->kugouTimelineMtx);
+    return impl_->kugouTimelineState;
 }
 
 SmtcSourceSelection SmtcMonitor::sourceSelection() const {

@@ -191,6 +191,7 @@ add_executable(WindowsTaskbarLyrics
     src/app/application_dialogs.cpp
     src/app/application_cache_cleanup.cpp
     src/app/application_lifecycle.cpp
+    src/app/application_plugins.cpp
     src/app/application_presentation.cpp
     src/app/application_settings.cpp
     src/app/application_support.cpp
@@ -204,10 +205,12 @@ add_executable(WindowsTaskbarLyrics
     src/media/smtc_monitor.cpp
     src/media/smtc_host.cpp
     src/media/smtc_host_process.cpp
+    src/media/kugou_timeline_runner.cpp
     src/media/smtc/smtc_common.cpp
     src/media/smtc/qq_music_smtc_adapter.cpp
     src/media/smtc/netease_smtc_adapter.cpp
     src/media/smtc/sampled_smtc_adapter.cpp
+    src/media/smtc/kugou_smtc_adapter.cpp
     src/media/audio_spectrum.cpp
     src/media/app_volume.cpp
     src/monitor/resource_monitor.cpp
@@ -274,6 +277,31 @@ target_link_libraries(WindowsTaskbarLyrics PRIVATE
     version
 )
 
+# 酷狗音乐进度插件：独立可执行文件，只读访问酷狗进程内存；只依赖协议头文件，不链接主程序代码。
+# 随安装包放在主程序目录的 plugins 子目录，用户在设置中点击安装后复制到配置目录才会运行。
+# 构建目录中同样输出到主程序旁的 plugins 子目录，直接运行构建产物即可安装。
+add_executable(KugouTimelinePlugin WIN32
+    src/plugins/kugou/kugou_timeline_main.cpp
+    src/plugins/kugou/kugou_timeline.rc
+)
+get_property(_kugou_plugin_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_kugou_plugin_multi_config)
+    set(_kugou_plugin_output_dir "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/plugins")
+else()
+    set(_kugou_plugin_output_dir "${CMAKE_CURRENT_BINARY_DIR}/plugins")
+endif()
+set_target_properties(KugouTimelinePlugin PROPERTIES
+    OUTPUT_NAME kugou-timeline
+    RUNTIME_OUTPUT_DIRECTORY "${_kugou_plugin_output_dir}")
+unset(_kugou_plugin_output_dir)
+unset(_kugou_plugin_multi_config)
+# 只构建主程序时也同步产出附带的插件，避免程序目录缺少插件导致设置页无法安装。
+add_dependencies(WindowsTaskbarLyrics KugouTimelinePlugin)
+target_include_directories(KugouTimelinePlugin PRIVATE src)
+target_compile_definitions(KugouTimelinePlugin PRIVATE
+    UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+target_compile_options(KugouTimelinePlugin PRIVATE /utf-8 /EHsc)
+
 if(BUILD_TESTING)
     add_executable(WindowsTaskbarLyricsParserTests
         tests/test_main.cpp
@@ -306,6 +334,7 @@ install(TARGETS WindowsTaskbarLyrics
             ".*[\\\\/][Ss]ystem32[\\\\/].*"
     RUNTIME DESTINATION .)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION .)
+install(TARGETS KugouTimelinePlugin RUNTIME DESTINATION plugins)
 if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
     install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/yaml-cpp/copyright"
             DESTINATION . RENAME LICENSE-yaml-cpp OPTIONAL)

@@ -203,6 +203,10 @@ void App::dispatchAppMessage(const MSG& msg) {
         genericSmtcAppPickerOpen_ = false;
         if (payload && !payload->path.empty())
             addGenericSmtcRuleFromExe(payload->path);
+    } else if (msg.message == kMsgKugouTimelineStatus) {
+        onKugouTimelineStatusChanged();
+    } else if (msg.message == kMsgKugouPluginUninstallRequested) {
+        uninstallKugouTimelinePlugin();
     } else if (msg.message == kMsgIdleQuoteReady) {
         idle_.onIdleQuoteReady(
             std::unique_ptr<IdleQuotePayload>(reinterpret_cast<IdleQuotePayload*>(msg.lParam)));
@@ -407,8 +411,11 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
         return aiTrackMatchOptions(snap, identifyFirst);
     });
     syncGenericSmtcFilterToMonitor();
+    refreshKugouTimelinePluginInstall();
+    syncKugouTimelinePluginToMonitor();
     monitor.start(
-        [window = appMessageHwnd_] { PostMessageW(window, kMsgSmtcChanged, 0, 0); });
+        [window = appMessageHwnd_] { PostMessageW(window, kMsgSmtcChanged, 0, 0); },
+        [window = appMessageHwnd_] { PostMessageW(window, kMsgKugouTimelineStatus, 0, 0); });
     idle_.refreshHolidayCalendar(false);
     syncLyricEggFestival();
     idle_.refreshIdleQuote(false);

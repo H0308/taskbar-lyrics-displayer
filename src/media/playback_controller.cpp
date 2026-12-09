@@ -41,6 +41,8 @@ const wchar_t* playerName(SmtcPlayerType player) {
         return L"Spotify";
     case SmtcPlayerType::SaltPlayer:
         return L"Salt Player";
+    case SmtcPlayerType::KuGou:
+        return L"KuGou";
     case SmtcPlayerType::Generic:
         return L"Generic SMTC";
     default:
@@ -196,8 +198,9 @@ TrackChange PlaybackController::updateTrack(const SmtcSnapshot& snap) {
                 ++state_.requestGeneration_;
             }
         } else if (snap.player == SmtcPlayerType::Spotify ||
+                   snap.player == SmtcPlayerType::KuGou ||
                    snap.player == SmtcPlayerType::Generic) {
-            // Spotify 与 Generic 会话均来自 SMTC 快照，无切歌事件批合并问题，直接请求；
+            // Spotify、酷狗音乐与 Generic 会话均来自 SMTC 快照，无切歌事件批合并问题，直接请求；
             // 不能落入下方 QQ 防抖分支（onLyricDebounce 只放行 QQ/椒盐）。
             cancelLyricDebounce();
             if (!snap.title.empty()) {
@@ -469,6 +472,7 @@ void PlaybackController::dispatchLyricRequest(const SmtcSnapshot& snap, bool for
         using Source = LyricProvider::RequestSource;
         const Source source = snap.player == SmtcPlayerType::SaltPlayer ? Source::SaltPlayer
                               : snap.player == SmtcPlayerType::Spotify  ? Source::Spotify
+                              : snap.player == SmtcPlayerType::KuGou    ? Source::KuGou
                               : snap.player == SmtcPlayerType::Generic  ? Source::Generic
                                                                         : Source::Default;
         provider.requestAsync(snap.title, snap.artist, durationMs, postLyricResult, source,

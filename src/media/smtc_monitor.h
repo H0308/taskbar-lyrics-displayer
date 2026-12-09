@@ -2,6 +2,7 @@
 
 #include "media/audio_target.h"
 #include "media/generic_smtc_filter.h"
+#include "media/kugou_timeline_types.h"
 
 #include <cstdint>
 #include <functional>
@@ -12,7 +13,9 @@
 enum class PlaybackStatus { Stopped, Playing, Paused, Other };
 
 // Generic：白名单外任意 SMTC 会话的兜底类型，走通用采样与元数据歌词路径。
-enum class SmtcPlayerType { Unknown, QQMusic, NetEase, Soda, Spotify, SaltPlayer, Generic };
+// KuGou：酷狗音乐不上报 SMTC 进度，安装进度插件后由插件补齐时间线；歌词与缓存键沿用 Generic。
+// Generic 必须保持为最后一项，IPC 以它作为合法取值上界。
+enum class SmtcPlayerType { Unknown, QQMusic, NetEase, Soda, Spotify, SaltPlayer, KuGou, Generic };
 
 // SMTC 统一快照：锚点进度 + 本机时间，渲染侧据此插值
 struct SmtcSnapshot {
@@ -81,11 +84,15 @@ public:
     SmtcMonitor(const SmtcMonitor&) = delete;
     SmtcMonitor& operator=(const SmtcMonitor&) = delete;
 
-    void start(ChangeCallback onChange);
+    // onKugouTimelineStatus 在酷狗进度插件状态变化后触发（子进程消息读取线程）。
+    void start(ChangeCallback onChange, ChangeCallback onKugouTimelineStatus);
     // 更新通用 SMTC 开关与白名单/黑名单过滤配置（运行期实时生效，无需重启）。
     void setGenericSmtcFilter(GenericSmtcFilterConfig config);
     // 仅开关白名单外通用 SMTC 会话识别的便捷入口。
     void setGenericSmtcEnabled(bool enabled);
+    // 设置酷狗进度插件可执行文件路径；传空值停用插件。子进程重启后自动补发。
+    void setKugouTimelinePlugin(std::wstring executablePath);
+    KugouTimelineState kugouTimelineState() const;
     // 返回运行期间检测到的所有非内置 SMTC 会话来源标识（去重、按最近活跃优先）。
     std::vector<std::wstring> observedGenericSources() const;
     SmtcSourceSelection sourceSelection() const;

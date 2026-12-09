@@ -126,6 +126,9 @@ constexpr float kPageTitleGlyphSize = 20.0f;
 constexpr float kPageTitleIconTextGap = 12.0f;
 constexpr float kIdleAppActionW = 58.0f;
 constexpr float kIdleAppActionGap = 8.0f;
+constexpr float kPluginActionW = 72.0f;
+constexpr float kPluginToggleW = 40.0f;
+constexpr float kPluginToggleGap = 16.0f;
 constexpr float kIdleAppDragThreshold = 5.0f;
 constexpr float kScopeSelectorMinW = 96.0f;
 constexpr float kScopeGap = 12.0f;
@@ -699,7 +702,7 @@ struct SettingsDialog::Impl {
                                &row.addAppRect})
                 shift(*rect);
             for (auto* rects : {&row.appItemRects, &row.appEditRects, &row.appDeleteRects,
-                                &row.optionRects}) {
+                                &row.appToggleRects, &row.optionRects}) {
                 for (auto& rect : *rects)
                     shift(rect);
             }
@@ -1531,6 +1534,7 @@ struct SettingsDialog::Impl {
             row.appItemRects.clear();
             row.appEditRects.clear();
             row.appDeleteRects.clear();
+            row.appToggleRects.clear();
             row.optionRects.clear();
         };
         const float contentTop = pageTitleTop + kPageTitleH + 12.0f;
@@ -1686,6 +1690,34 @@ struct SettingsDialog::Impl {
                     y + rowH - 44.0f,
                     innerX + (innerRight - innerX + 132.0f) * 0.5f,
                     y + rowH - 12.0f);
+                y += rowH + row.gapAfter;
+                continue;
+            }
+            if (row.id == kIdPlugins) {
+                const float titleTop = y + kTitleTopPadding;
+                placeIcon(titleTop);
+                row.labelRect = D2D1::RectF(labelX, titleTop, innerRight,
+                                            titleTop + row.titleHeight);
+                const float hintTop = titleTop + row.titleHeight + kTitleHintGap;
+                row.hintRect = D2D1::RectF(labelX, hintTop, innerRight, hintTop + 30.0f);
+                const float listTop = y + kIdleAppsListTop;
+                const size_t count = sections_.state.plugins.size();
+                row.appItemRects.reserve(count);
+                row.appDeleteRects.reserve(count);
+                row.appToggleRects.reserve(count);
+                for (size_t i = 0; i < count; ++i) {
+                    const float itemTop = listTop + static_cast<float>(i) * kIdleAppItemH;
+                    const float actionLeft = innerRight - kPluginActionW - 12.0f;
+                    const float toggleRight = actionLeft - kPluginToggleGap;
+                    row.appItemRects.push_back(
+                        D2D1::RectF(innerX, itemTop, innerRight, itemTop + 44.0f));
+                    row.appDeleteRects.push_back(
+                        D2D1::RectF(actionLeft, itemTop + 7.0f, innerRight - 12.0f,
+                                    itemTop + 37.0f));
+                    row.appToggleRects.push_back(
+                        D2D1::RectF(toggleRight - kPluginToggleW, itemTop + 12.0f, toggleRight,
+                                    itemTop + 32.0f));
+                }
                 y += rowH + row.gapAfter;
                 continue;
             }
@@ -2324,6 +2356,7 @@ struct SettingsDialog::Impl {
             focusVisible,
         };
         ctx.hoverAmount = hoverAmount();
+        ctx.plugins = sections_.state.plugins;
         ctx.leaveId = leaveId;
         ctx.leaveOption = leaveOption;
         ctx.leaveAmount = leaveAmount();
@@ -2667,6 +2700,10 @@ struct SettingsDialog::Impl {
                 painter.drawText(row.hint, painter.textFormat(fluent::font_sizes::caption, 400), row.hintRect,
                                  row.enabled ? p.textSecondary : p.disabled);
             const auto rowCtx = rowPaintContext();
+            if (row.id == kIdPlugins) {
+                row_painters::drawPluginList(painter, rowCtx, row);
+                continue;
+            }
             if (row.kind == ControlKind::AppList) {
                 row_painters::drawAppList(painter, rowCtx, row);
                 continue;
@@ -2822,6 +2859,26 @@ struct SettingsDialog::Impl {
         for (const auto& row : sections_.rows[activePage]) {
             if (!row.enabled || row.kind == ControlKind::Info)
                 continue;
+            if (row.id == kIdPlugins) {
+                const auto& plugins = sections_.state.plugins;
+                for (size_t i = 0; i < plugins.size(); ++i) {
+                    if (i < row.appDeleteRects.size() && contains(row.appDeleteRects[i], x, y)) {
+                        if (!pluginActionEnabled(plugins[i]))
+                            return 0;
+                        if (option)
+                            *option = static_cast<int>(i);
+                        return row.id;
+                    }
+                    if (i < row.appToggleRects.size() && contains(row.appToggleRects[i], x, y)) {
+                        if (!pluginToggleEnabled(plugins[i]))
+                            return 0;
+                        if (option)
+                            *option = kPluginToggleOptionBase + static_cast<int>(i);
+                        return row.id;
+                    }
+                }
+                continue;
+            }
             if (row.kind == ControlKind::AppList) {
                 if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
                     row.id == kIdAiTrackMatchFirstPlayers) {
@@ -3632,6 +3689,18 @@ void SettingsDialog::show() {
         ShowWindow(impl_->hwnd, SW_SHOW);
         SetForegroundWindow(impl_->hwnd);
         SetFocus(impl_->hwnd);
+    }
+}
+
+void SettingsDialog::revealSetting(int id) {
+    if (!impl_->hwnd)
+        return;
+    for (int page = 0; page < kSettingsPageCount; ++page) {
+        const auto& rows = impl_->sections_.rows[page];
+        if (std::any_of(rows.begin(), rows.end(), [id](const Row& row) { return row.id == id; })) {
+            impl_->revealSetting(page, id);
+            return;
+        }
     }
 }
 

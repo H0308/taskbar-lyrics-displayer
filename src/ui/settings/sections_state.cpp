@@ -331,6 +331,21 @@ void SettingsSections::updateIdleQuoteSourceRow() {
     }
 }
 
+// 列表行本身始终可用，各项的按钮与开关按插件状态单独启用。
+void SettingsSections::updatePluginRows() {
+    auto* row = findRow(kIdPlugins);
+    if (!row)
+        return;
+    const size_t slots = std::max<size_t>(1, state.plugins.size());
+    row->minHeight = kIdleAppsListTop + static_cast<float>(slots) * kIdleAppItemH;
+    row->height = row->minHeight;
+    row->enabled = true;
+    // 插件名称只用于设置搜索匹配，列表项由绘制器按状态绘制。
+    row->options.clear();
+    for (const auto& plugin : state.plugins)
+        row->options.push_back(plugin.name);
+}
+
 void SettingsSections::updateCacheCleanupRow() {
     if (auto* row = findRow(kIdCacheCleanup)) {
         row->hint = state.cacheCleanupStatus.empty()
@@ -627,6 +642,7 @@ void SettingsSections::syncPlayerRows(const SettingsState& s) {
         row->height = row->minHeight;
         row->enabled = s.genericSmtcEnabled && mode != 0;
     }
+    updatePluginRows();
 }
 
 void SettingsSections::update(const SettingsState& s) {

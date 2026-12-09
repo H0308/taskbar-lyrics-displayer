@@ -76,6 +76,7 @@ struct Row {
     std::vector<D2D1_RECT_F> appItemRects;
     std::vector<D2D1_RECT_F> appEditRects;
     std::vector<D2D1_RECT_F> appDeleteRects;
+    std::vector<D2D1_RECT_F> appToggleRects; // 插件列表各项的启用开关
     std::vector<D2D1_RECT_F> optionRects;
     std::vector<std::wstring> optionHints;
     std::vector<InfoLine> infoLines;

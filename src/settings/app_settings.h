@@ -179,6 +179,11 @@ struct AppSettings {
     GenericSmtcFilterMode genericSmtcFilterMode_ = GenericSmtcFilterMode::All;
     std::vector<GenericSmtcAppRule> genericSmtcAllowList_;
     std::vector<GenericSmtcAppRule> genericSmtcBlockList_;
+    // 酷狗进度插件的启用偏好；是否已安装以插件文件为准，不保存。
+    bool kugouTimelinePluginEnabled_ = false;
+    // 播放酷狗音乐时的插件提示各只发出一次：未安装时提示安装，已安装但关闭时提示开启。
+    bool kugouPluginInstallPrompted_ = false;
+    bool kugouPluginEnablePrompted_ = false;
     std::wstring logDirectory_;
     int logRetentionDays_ = 30;
     // 按显示器设备名保存的展示模式与模式专属效果；空时沿用上方全局字段向后兼容。

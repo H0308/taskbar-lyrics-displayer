@@ -91,6 +91,9 @@ inline constexpr int kIdAiEasterEggsEnabled = 557;
 inline constexpr int kIdGenericSmtcEnabled = 518;
 inline constexpr int kIdGenericSmtcFilterMode = 519;
 inline constexpr int kIdGenericSmtcApps = 520;
+inline constexpr int kIdPlugins = 558;
+// 插件列表：选项 i 为第 i 项的安装/卸载按钮，kPluginToggleOptionBase + i 为其启用开关。
+inline constexpr int kPluginToggleOptionBase = 1000;
 inline constexpr int kIdIdleTextEnabled = 446;
 inline constexpr int kIdQuickStartEnabled = 512;
 inline constexpr int kIdIdleQuoteSource = 447;

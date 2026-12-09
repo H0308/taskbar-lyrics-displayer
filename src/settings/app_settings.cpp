@@ -771,6 +771,9 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             ? CustomLocalLyricsScope::SelectedPlayers
             : CustomLocalLyricsScope::All;
     genericSmtcEnabled_ = j.value("genericSmtcEnabled", false);
+    kugouTimelinePluginEnabled_ = j.value("kugouTimelinePluginEnabled", false);
+    kugouPluginInstallPrompted_ = j.value("kugouPluginInstallPrompted", false);
+    kugouPluginEnablePrompted_ = j.value("kugouPluginEnablePrompted", false);
     {
         const std::string mode = j.value("genericSmtcFilterMode", std::string("all"));
         if (mode == "allowlist")
@@ -1040,6 +1043,9 @@ nlohmann::json AppSettings::toJson() const {
     j["customLocalLyricsPath"] = utf8Of(customLocalLyricsPath_);
     j.erase("customLocalLyricsPersistOrder");
     j["genericSmtcEnabled"] = genericSmtcEnabled_;
+    j["kugouTimelinePluginEnabled"] = kugouTimelinePluginEnabled_;
+    j["kugouPluginInstallPrompted"] = kugouPluginInstallPrompted_;
+    j["kugouPluginEnablePrompted"] = kugouPluginEnablePrompted_;
     j["genericSmtcFilterMode"] =
         genericSmtcFilterMode_ == GenericSmtcFilterMode::AllowList ? "allowlist"
         : genericSmtcFilterMode_ == GenericSmtcFilterMode::BlockList ? "blocklist"

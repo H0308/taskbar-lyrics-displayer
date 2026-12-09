@@ -11,6 +11,7 @@
 #include "lyric/sources/netease_lyric_source.h"
 #include "lyric/sources/qq_lyric_source.h"
 #include "lyric/sources/soda_lyric_source.h"
+#include "media/player_source.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -86,7 +87,7 @@ std::wstring manualFileName(const std::wstring& title, const std::wstring& artis
                   static_cast<unsigned long long>(fnv1a64(lyric_detail::toUtf8(key))));
     const wchar_t* prefix = player == SmtcPlayerType::Spotify    ? L"spotify-"
                             : player == SmtcPlayerType::SaltPlayer ? L"saltplayer-"
-                            : player == SmtcPlayerType::Generic    ? L"generic-"
+                            : player_source::usesGenericLyricIdentity(player) ? L"generic-"
                             : player == SmtcPlayerType::Soda       ? L"soda-"
                             : player == SmtcPlayerType::NetEase    ? L"netease-"
                                                                    : L"qq-";
@@ -561,10 +562,11 @@ struct LyricProvider::Impl {
             return false;
         CacheEntry entry;
         if (!loadOverrideFile(path, entry)) {
-            // 只有早期 QQ／网易云保存过无平台前缀的文件；汽水、Spotify、椒盐音乐与 Generic
-            // 从一开始就带前缀，不需要回退到旧命名。
+            // 只有早期 QQ／网易云保存过无平台前缀的文件；汽水、Spotify、椒盐音乐、酷狗音乐与
+            // Generic 从一开始就带前缀，不需要回退到旧命名。
             if (player == SmtcPlayerType::Soda || player == SmtcPlayerType::Spotify ||
-                player == SmtcPlayerType::SaltPlayer || player == SmtcPlayerType::Generic)
+                player == SmtcPlayerType::SaltPlayer ||
+                player_source::usesGenericLyricIdentity(player))
                 return false;
             // 兼容改名前已经存在的无前缀文件；新保存的文件只使用带前缀路径。
             const std::wstring legacyPath = overrideFilePath(key, title, artist, player, true);
@@ -776,10 +778,11 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
                                  OrderPreference order,
                                  const std::wstring& sourceAppUserModelId,
                                  const LyricQueryHint& hint) {
-    // Spotify、椒盐音乐与 Generic 使用带专辑的曲目键走通用多源路径；其它来源沿用 QQ 键。
+    // Spotify、椒盐音乐、酷狗音乐与 Generic 使用带专辑的曲目键走通用多源路径；其它来源沿用
+    // QQ 键。酷狗音乐沿用 Generic 曲目键，只在播放器规则匹配时按酷狗音乐识别。
     const bool sampled = source == RequestSource::Spotify ||
                          source == RequestSource::SaltPlayer ||
-                         source == RequestSource::Generic;
+                         source == RequestSource::KuGou || source == RequestSource::Generic;
     const OrderPreference effectiveOrder =
         order != OrderPreference::Default       ? order
         : source == RequestSource::PreferOnline ? OrderPreference::PreferOnline
@@ -788,6 +791,7 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
     const SmtcPlayerType requestPlayer =
         source == RequestSource::SaltPlayer ? SmtcPlayerType::SaltPlayer
         : source == RequestSource::Spotify  ? SmtcPlayerType::Spotify
+        : source == RequestSource::KuGou    ? SmtcPlayerType::KuGou
         : source == RequestSource::Generic  ? SmtcPlayerType::Generic
                                             : SmtcPlayerType::QQMusic;
     const std::wstring key =
@@ -795,7 +799,7 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
             ? makeSaltPlayerKey(title, artist, album, durationMs)
             : source == RequestSource::Spotify
                   ? makeSpotifyKey(title, artist, album, durationMs)
-                  : source == RequestSource::Generic
+                  : source == RequestSource::KuGou || source == RequestSource::Generic
                         ? makeGenericKey(title, artist, album, durationMs)
                         : makeKey(title, artist, durationMs);
     const uint64_t gen = ++impl_->generation;
@@ -810,6 +814,7 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
         lyric_detail::RequestDiagnosticsScope diagnostics(cb);
         const wchar_t* requestSource = requestPlayer == SmtcPlayerType::SaltPlayer ? L"SaltPlayer"
                                       : requestPlayer == SmtcPlayerType::Spotify   ? L"Spotify"
+                                      : requestPlayer == SmtcPlayerType::KuGou     ? L"KuGou"
                                       : requestPlayer == SmtcPlayerType::Generic   ? L"Generic"
                                                                                    : L"QQ";
         const auto player = requestPlayer;
@@ -1114,7 +1119,8 @@ void LyricProvider::requestOnlineQueryAsync(SmtcPlayerType player, const std::ws
     const std::wstring key =
         player == SmtcPlayerType::SaltPlayer ? makeSaltPlayerKey(title, artist, album, durationMs)
         : player == SmtcPlayerType::Spotify  ? makeSpotifyKey(title, artist, album, durationMs)
-        : player == SmtcPlayerType::Generic  ? makeGenericKey(title, artist, album, durationMs)
+        : player_source::usesGenericLyricIdentity(player)
+            ? makeGenericKey(title, artist, album, durationMs)
         : player == SmtcPlayerType::NetEase
             ? (neteaseSongId.empty()
                    ? L"netease|" + makeKey(title, artist, durationMs) + L'|' + album
@@ -1601,7 +1607,8 @@ void LyricProvider::setManualOverride(const std::wstring& title, const std::wstr
         player == SmtcPlayerType::SaltPlayer
             ? makeSaltPlayerKey(title, artist, album, durationMs)
             : player == SmtcPlayerType::Spotify ? makeSpotifyKey(title, artist, album, durationMs)
-            : player == SmtcPlayerType::Generic ? makeGenericKey(title, artist, album, durationMs)
+            : player_source::usesGenericLyricIdentity(player)
+                ? makeGenericKey(title, artist, album, durationMs)
             : player == SmtcPlayerType::NetEase ? L"netease|" + info.neteaseSongId
             : (player == SmtcPlayerType::Soda ? L"soda|" : L"") + makeKey(title, artist, durationMs);
     auto& stored = impl_->manualOverrides[key]; // 同一首歌重复手动选择时覆盖旧记录

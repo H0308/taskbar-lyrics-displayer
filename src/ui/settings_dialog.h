@@ -4,6 +4,7 @@
 #include "media/generic_smtc_filter.h"
 #include "model/display_types.h"
 #include "ui/fluent_theme.h"
+#include "ui/settings/plugin_info.h"
 #include "ui/spectrum_effects.h"
 #include "ui/lyric_effects.h"
 
@@ -151,6 +152,7 @@ struct SettingsState {
     bool genericSmtcEnabled = false;
     int genericSmtcFilterMode = 0; // 0 全部应用 1 仅白名单 2 排除黑名单
     std::vector<GenericSmtcAppRule> genericSmtcRules;
+    std::vector<SettingsPluginInfo> plugins;
     std::wstring fontDesc;         // 字体设置提示文字（如 "Microsoft YaHei UI, 16px, 常规"）
     UiFontSource uiFontSource = UiFontSource::Independent;
     std::wstring uiFontDesc;
@@ -287,6 +289,9 @@ struct SettingsActions {
     std::function<void(int)> onGenericSmtcFilterMode;
     std::function<void()> onAddGenericSmtcApp;
     std::function<void(int)> onRemoveGenericSmtcApp;
+    std::function<void(const std::wstring&, bool)> onPluginEnabled;
+    std::function<void(const std::wstring&)> onInstallPlugin;
+    std::function<void(const std::wstring&)> onUninstallPlugin;
 };
 
 // 设置窗口：左侧大类目录 + 右侧该类别的设置项（Windows 设置式布局）。
@@ -304,6 +309,8 @@ public:
     void updateState(const SettingsState& state);
     void updateFontDescription(const std::wstring& description);
     void show();
+    // 切到该设置所在页面，滚动到对应行并短暂高亮；与搜索结果跳转相同。
+    void revealSetting(int id);
     void destroy();
     bool isOpen() const;
     HWND hwnd() const;

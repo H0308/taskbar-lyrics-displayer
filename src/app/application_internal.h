@@ -95,6 +95,8 @@ constexpr UINT_PTR kTimerTaskbarDisplayRebuildRetry = 9;
 constexpr UINT_PTR kTimerFullscreenCheck = 10;
 constexpr UINT_PTR kTimerTaskbarMissingMonitorCheck = 11;
 constexpr UINT_PTR kTimerAutoUpdateCheck = 12;
+// 卸载酷狗进度插件时等待插件进程结束后再删除文件，按固定间隔重试。
+constexpr UINT_PTR kTimerKugouPluginRemove = 13;
 constexpr UINT kTaskbarAutoRestoreMs = 1000;
 constexpr UINT kTaskbarDisplayRebuildRetryMs = 500;
 constexpr int kTaskbarDisplayRebuildMaxRetries = 6;
@@ -345,6 +347,17 @@ private:
     std::atomic<bool> cacheTasksStopping_{false};
     std::thread cacheUsageThread_;
     std::thread cacheCleanupThread_;
+
+    // 酷狗进度插件：随安装包附带在程序目录，安装时复制到用户配置目录。是否附带、
+    // 是否已安装以插件文件为准，启动及安装、卸载后重新读取；运行状态由 SMTC 子进程回报，
+    // 安装与卸载结果仅本次运行显示。
+    bool kugouPluginBundled_ = false;
+    bool kugouPluginInstalled_ = false;
+    std::wstring kugouPluginVersion_;
+    bool kugouPluginRemoving_ = false;
+    int kugouPluginRemoveAttempts_ = 0;
+    KugouTimelineState kugouTimelineState_ = KugouTimelineState::Disabled;
+    std::wstring kugouPluginActionStatus_;
 
     bool backgroundBlurSettingsSavePending_ = false;
     bool immersiveBackgroundBlurLogPending_ = false;
@@ -799,6 +812,21 @@ private:
 
     void prepareGenericSmtcRuleIcons(std::vector<GenericSmtcAppRule>& rules) const;
 
+    std::wstring kugouTimelinePluginPath() const;
+    std::wstring bundledKugouTimelinePluginPath() const;
+    void refreshKugouTimelinePluginInstall();
+    void syncKugouTimelinePluginToMonitor();
+    std::wstring kugouTimelinePluginStatusText() const;
+    SettingsPluginInfo kugouTimelinePluginInfo() const;
+    void applyKugouTimelinePluginEnabled(bool on);
+    void installKugouTimelinePlugin();
+    void uninstallKugouTimelinePlugin();
+    void onKugouTimelinePluginRemoveTimer();
+    void onKugouTimelineStatusChanged();
+    // 播放酷狗音乐且插件未安装或已关闭时，各发出一次系统通知提示。
+    void maybePromptKugouTimelinePlugin(const SmtcSnapshot& snap);
+    void revealKugouTimelinePluginSetting();
+
     void refreshIdleWelcome();
 
     void addIdleApp(const std::wstring& path);
@@ -919,6 +947,11 @@ private:
     void notifyUpdateAvailable(const std::wstring& latestVersion);
     void previewUpdateNotification(bool useSystemNotification);
     void showUpdateSystemNotification(const std::wstring& latestVersion, bool preview = false);
+    // 托盘气泡通知只有一个点击入口，记录最后发出的类型用于分流。
+    enum class TrayNotificationKind { Update, KugouPlugin };
+    TrayNotificationKind trayNotificationKind_ = TrayNotificationKind::Update;
+    bool showTrayNotification(TrayNotificationKind kind, const std::wstring& title,
+                              const std::wstring& body);
     void showUpdatePrompt(const std::wstring& latestVersion, bool preview = false);
     void onTaskbarPlacementStatus(TaskbarPlacementStatus status);
     void handleTaskbarNoSpace();

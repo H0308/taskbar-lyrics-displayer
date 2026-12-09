@@ -310,6 +310,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Sync;
     case kIdTickTickDisconnect:
         return Kind::Unplug;
+    case kIdPlugins:
+        return Kind::Connect;
     default:
         return Kind::None;
     }

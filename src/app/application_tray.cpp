@@ -148,6 +148,7 @@ void App::destroyTray() {
         KillTimer(hwnd, kTimerTaskbarMissingMonitorCheck);
         KillTimer(hwnd, kTimerFullscreenCheck);
         KillTimer(hwnd, kTimerAutoUpdateCheck);
+        KillTimer(hwnd, kTimerKugouPluginRemove);
         taskbarAutoRestorePending_ = false;
         idle_.resetTickTickStartupRetry();
         idle_.setTimerWindow(nullptr);
@@ -188,7 +189,15 @@ void App::showUpdateSystemNotification(const std::wstring& latestVersion, bool p
     const std::wstring visibleVersion = update_service::displayVersion(latestVersion);
     const std::wstring title = preview ? L"发现新版本（预览）" : L"发现新版本";
     const std::wstring body = L"检测到新版本 " + visibleVersion + L"，点击打开检查更新页面";
+    const bool ok = showTrayNotification(TrayNotificationKind::Update, title, body);
+    runtime_log::writef(L"[action][update] system-notification version=%s preview=%d ok=%d",
+                        visibleVersion.c_str(), preview ? 1 : 0, ok ? 1 : 0);
+}
 
+bool App::showTrayNotification(TrayNotificationKind kind, const std::wstring& title,
+                               const std::wstring& body) {
+    if (!trayHwnd)
+        return false;
     // 先清除旧通知，避免短时间内重复预览同一内容被系统静默合并。
     NOTIFYICONDATAW clearNid{};
     clearNid.cbSize = sizeof(clearNid);
@@ -209,8 +218,10 @@ void App::showUpdateSystemNotification(const std::wstring& latestVersion, bool p
     wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(nid.szInfo, body.c_str(), _TRUNCATE);
     const BOOL ok = Shell_NotifyIconW(NIM_MODIFY, &nid);
-    runtime_log::writef(L"[action][update] system-notification version=%s preview=%d ok=%d",
-                        visibleVersion.c_str(), preview ? 1 : 0, ok ? 1 : 0);
+    // 托盘只保留最后一条通知，点击时按最后发出的通知类型分流。
+    if (ok)
+        trayNotificationKind_ = kind;
+    return ok != FALSE;
 }
 
 std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
@@ -851,6 +862,10 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             app->startupUpdateCheck_->onTimer();
         return 0;
     }
+    if (msg == WM_TIMER && wp == kTimerKugouPluginRemove) {
+        app->onKugouTimelinePluginRemoveTimer();
+        return 0;
+    }
     if (msg == WM_POWERBROADCAST && wp == PBT_APMRESUMEAUTOMATIC) {
         if (app->startupUpdateCheck_)
             app->startupUpdateCheck_->onSystemResume();
@@ -865,8 +880,13 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == kTrayMsg && LOWORD(lp) == NIN_BALLOONUSERCLICK) {
-        runtime_log::writef(L"[action][update] system-notification-click");
-        app->openOrFocusAbout();
+        if (app->trayNotificationKind_ == TrayNotificationKind::KugouPlugin) {
+            runtime_log::writef(L"[action][kugou-timeline] system-notification-click");
+            app->revealKugouTimelinePluginSetting();
+        } else {
+            runtime_log::writef(L"[action][update] system-notification-click");
+            app->openOrFocusAbout();
+        }
         return 0;
     }
     if (msg == WM_DISPLAYCHANGE) {

@@ -1,4 +1,5 @@
 #include "app/application_internal.h"
+#include "plugins/kugou/kugou_timeline_protocol.h"
 #include "idle/holiday_festival.h"
 #include "settings/display_rules.h"
 #include <cwchar>
@@ -2470,6 +2471,7 @@ SettingsState App::currentSettingsState() const {
     else if (settings_.genericSmtcFilterMode_ == GenericSmtcFilterMode::BlockList)
         st.genericSmtcRules = settings_.genericSmtcBlockList_;
     prepareGenericSmtcRuleIcons(st.genericSmtcRules);
+    st.plugins.push_back(kugouTimelinePluginInfo());
     st.fontDesc = settings_.fontFamily_ + L", " +
                   std::to_wstring(static_cast<int>(std::lround(settings_.fontSize_))) + L"px, " +
                   fontStyleLabel(settings_.fontStyle_);
@@ -2664,6 +2666,18 @@ SettingsActions App::buildSettingsActions() {
     act.onGenericSmtcFilterMode = [this](int mode) { applyGenericSmtcFilterMode(mode); };
     act.onAddGenericSmtcApp = [this] { showAddGenericSmtcAppMenu(); };
     act.onRemoveGenericSmtcApp = [this](int index) { removeGenericSmtcRule(index); };
+    act.onPluginEnabled = [this](const std::wstring& id, bool on) {
+        if (id == kugou_timeline::kPluginId)
+            applyKugouTimelinePluginEnabled(on);
+    };
+    act.onInstallPlugin = [this](const std::wstring& id) {
+        if (id == kugou_timeline::kPluginId)
+            installKugouTimelinePlugin();
+    };
+    act.onUninstallPlugin = [window = appMessageHwnd_](const std::wstring& id) {
+        if (id == kugou_timeline::kPluginId)
+            PostMessageW(window, kMsgKugouPluginUninstallRequested, 0, 0);
+    };
     return act;
 }
 } // namespace lyrics_app

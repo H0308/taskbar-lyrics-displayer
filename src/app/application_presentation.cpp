@@ -358,6 +358,7 @@ void App::onSmtcChanged() {
         return;
     }
     const AudioSessionTarget audioTarget = audioTargetForSnapshot(snap);
+    maybePromptKugouTimelinePlugin(snap);
     if (!audioTarget.empty()) {
         spectrum_.setTarget(audioTarget);
         // 把来源应用与曲目键一起纳入频谱会话键：不同应用播放同一首歌时也切换捕获目标。

@@ -20,7 +20,7 @@ bool hasGenericCustomLocalRule(const std::vector<GenericSmtcAppRule>& rules) {
             const std::vector<GenericSmtcAppRule> single{rule};
             for (SmtcPlayerType builtin : {SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase,
                                            SmtcPlayerType::Soda, SmtcPlayerType::Spotify,
-                                           SmtcPlayerType::SaltPlayer}) {
+                                           SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou}) {
                 if (lyric_detail::matchesCustomLocalPlayerRules(builtin, {}, {}, single)) {
                     matchesBuiltinProc = true;
                     break;
@@ -101,7 +101,7 @@ std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
     };
 
     std::vector<InfoLine> lines;
-    lines.reserve(6);
+    lines.reserve(7);
 
     // 1. QQ 音乐
     {
@@ -152,7 +152,16 @@ std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
         lines.push_back(std::move(line));
     }
 
-    // 6. 其他通用识别播放器
+    // 6. 酷狗音乐
+    {
+        InfoLine line{L"酷狗音乐", false, {{L"手动搜索", InfoBadgeTone::Neutral}}};
+        appendCustomStep(line.steps, builtinCustomApplies(SmtcPlayerType::KuGou),
+                         L"自定义本地");
+        line.steps.push_back({L"在线歌词", InfoBadgeTone::Neutral});
+        lines.push_back(std::move(line));
+    }
+
+    // 7. 其他通用识别播放器
     {
         const bool genericOn = s.genericSmtcEnabled;
         InfoLine line{genericOn ? L"其他通用播放器" : L"其他通用播放器（未开启）",

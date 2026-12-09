@@ -379,6 +379,26 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onAddGenericSmtcApp();
         }
         break;
+    case kIdPlugins: {
+        const bool toggle = option >= kPluginToggleOptionBase;
+        const int index = toggle ? option - kPluginToggleOptionBase : option;
+        if (index < 0 || static_cast<size_t>(index) >= state.plugins.size())
+            break;
+        auto& plugin = state.plugins[static_cast<size_t>(index)];
+        if (toggle) {
+            if (!pluginToggleEnabled(plugin))
+                break;
+            plugin.enabled = !plugin.enabled;
+            if (actions.onPluginEnabled)
+                actions.onPluginEnabled(plugin.id, plugin.enabled);
+        } else if (pluginActionEnabled(plugin)) {
+            const auto& action = plugin.installed ? actions.onUninstallPlugin
+                                                  : actions.onInstallPlugin;
+            if (action)
+                action(plugin.id);
+        }
+        break;
+    }
     case kIdCoverEffect:
         if (actions.onCoverEffect)
             actions.onCoverEffect(static_cast<AlbumCoverEffect>(

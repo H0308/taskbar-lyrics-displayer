@@ -55,6 +55,7 @@ public:
     void updateMediaControlRowsEnabled();
     void updateIdleAppsRowHeight();
     void updateTickTickRows();
+    void updatePluginRows();
     void updateIdleQuoteSourceRow();
     void updateIdleRowsEnabled();
     void updateCompactLyricRows();

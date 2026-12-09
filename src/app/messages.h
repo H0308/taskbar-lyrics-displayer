@@ -26,5 +26,9 @@ constexpr UINT kMsgCacheUsageReady = WM_APP + 22;
 constexpr UINT kMsgCacheCleanupReady = WM_APP + 23;
 constexpr UINT kMsgAiSyllablesReady = WM_APP + 24;
 constexpr UINT kMsgAiEasterEggsReady = WM_APP + 25;
+// 酷狗进度插件运行状态变化（SmtcMonitor 从子进程消息读取线程投递）
+constexpr UINT kMsgKugouTimelineStatus = WM_APP + 27;
+// 设置页请求卸载酷狗进度插件：确认框改由主消息循环弹出，不嵌套在设置窗口的命令处理中。
+constexpr UINT kMsgKugouPluginUninstallRequested = WM_APP + 28;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

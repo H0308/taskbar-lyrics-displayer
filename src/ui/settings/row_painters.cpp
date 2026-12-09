@@ -7,6 +7,7 @@
 #include "ui/media_control_icons.h"
 #include "ui/settings/ids.h"
 #include "ui/settings/section_metrics.h"
+#include "ui/settings_icons.h"
 
 #include <wrl/client.h>
 
@@ -831,6 +832,79 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
     painter.strokeRoundRect(canAdd ? p.accent : p.disabled, row.addAppRect, 1.0f, 7.0f);
     painter.drawText(L"添加应用", painter.textFormat(fluent::font_sizes::label, 600, true, true),
                      row.addAppRect, canAdd ? p.textOnAccent : p.disabled);
+}
+
+// 每项插件：左侧图标、名称与状态说明，右侧为启用开关和安装/卸载按钮。
+void drawPluginList(fluent::FluentDialogSurface::Painter& painter, const RowPaintContext& ctx,
+                    const Row& row) {
+    const auto& p = painter.colors();
+    auto* nameFormat = painter.textFormat(fluent::font_sizes::label, 600, false, true);
+    auto* detailFormat = painter.textFormat(fluent::font_sizes::smallText, 400, false, true);
+    auto* actionFormat = painter.textFormat(fluent::font_sizes::smallText, 600, true, true);
+    if (!nameFormat || !detailFormat || !actionFormat)
+        return;
+    const int hoverOption = ctx.hoverId == row.id ? ctx.hoverOption : -1;
+    const int pressedOption = ctx.pressedId == row.id ? ctx.pressedOption : -1;
+
+    const size_t count = std::min({ctx.plugins.size(), row.appItemRects.size(),
+                                   row.appDeleteRects.size(), row.appToggleRects.size()});
+    for (size_t i = 0; i < count; ++i) {
+        const auto& plugin = ctx.plugins[i];
+        const D2D1_RECT_F item = row.appItemRects[i];
+        painter.fillRoundRect(p.controlFill, item, 7.0f);
+
+        const bool available = plugin.installed || plugin.bundled;
+        const D2D1_RECT_F iconRect = D2D1::RectF(item.left + 12.0f, item.top + 13.0f,
+                                                 item.left + 30.0f, item.top + 31.0f);
+        if (auto* iconBrush = painter.brush(available ? p.textSecondary : p.disabled))
+            settings_icon::draw(painter.target(), settings_icon::Kind::Connect, iconRect,
+                                iconBrush);
+
+        const D2D1_RECT_F toggleRect = row.appToggleRects[i];
+        const float textRight = toggleRect.left - 12.0f;
+        painter.drawTrimmedText(plugin.name, nameFormat,
+                                D2D1::RectF(item.left + 42.0f, item.top + 3.0f, textRight,
+                                            item.top + 23.0f),
+                                available ? p.text : p.disabled);
+        painter.drawTrimmedText(pluginItemDetail(plugin), detailFormat,
+                                D2D1::RectF(item.left + 42.0f, item.top + 22.0f, textRight,
+                                            item.bottom - 3.0f),
+                                available ? p.textSecondary : p.disabled);
+
+        const int toggleOption = kPluginToggleOptionBase + static_cast<int>(i);
+        const bool toggleEnabled = pluginToggleEnabled(plugin);
+        fluent::drawToggleSwitch(painter, toggleRect,
+                                 plugin.installed && plugin.enabled ? 1.0f : 0.0f, toggleEnabled,
+                                 toggleEnabled && hoverOption == toggleOption
+                                     ? hoverWeight(ctx, row.id, toggleOption)
+                                     : 0.0f,
+                                 false);
+
+        const D2D1_RECT_F actionRect = row.appDeleteRects[i];
+        const bool actionEnabled = pluginActionEnabled(plugin);
+        const bool actionHovered = actionEnabled && hoverOption == static_cast<int>(i);
+        const bool actionPressed = actionEnabled && pressedOption == static_cast<int>(i);
+        const D2D1_COLOR_F fill = !actionEnabled ? p.listHover
+                                  : actionPressed ? p.controlPressed
+                                  : actionHovered ? p.controlHover
+                                                  : p.controlFill;
+        painter.fillRoundRect(fill, actionRect, 6.0f);
+        painter.strokeRoundRect(actionEnabled ? p.cardStroke : p.disabled, actionRect, 1.0f,
+                                6.0f);
+        const wchar_t* actionText = plugin.busy        ? L"卸载中…"
+                                    : plugin.installed ? L"卸载"
+                                                       : L"安装";
+        painter.drawText(actionText, actionFormat, actionRect,
+                         actionEnabled ? p.text : p.disabled);
+    }
+
+    if (ctx.plugins.empty()) {
+        const float listTop = row.cardRect.top + kIdleAppsListTop;
+        painter.drawText(L"暂无可用插件", detailFormat,
+                         D2D1::RectF(row.cardRect.left + 24.0f, listTop + 10.0f,
+                                     row.cardRect.right - 24.0f, listTop + 34.0f),
+                         p.textSecondary);
+    }
 }
 
 void drawInfo(fluent::FluentDialogSurface::Painter& painter, const Row& row) {
