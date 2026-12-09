@@ -3,6 +3,8 @@
 #include "logging/runtime_logger.h"
 #include "logging/ui_timing.h"
 
+#include <dxgi1_3.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1369,6 +1371,17 @@ void CompositionRenderer::discard() {
     if (d2dDevice_) {
         d2dDevice_->Release();
         d2dDevice_ = nullptr;
+    }
+    // 同线程仍有其他绘制器持有共享设备时，让驱动交还本窗口释放后留下的临时分配；
+    // 最后一个持有者退出时设备整体销毁，无需裁剪。
+    if (sharedDevice_ && !sharedDevice_->invalid && sharedDevice_.use_count() > 1 &&
+        sharedDevice_->dxgi) {
+        IDXGIDevice3* trimmable = nullptr;
+        if (SUCCEEDED(sharedDevice_->dxgi->QueryInterface(__uuidof(IDXGIDevice3),
+                                                          reinterpret_cast<void**>(&trimmable)))) {
+            trimmable->Trim();
+            trimmable->Release();
+        }
     }
     dxgiDevice_ = nullptr;
     d3d_ = nullptr;
