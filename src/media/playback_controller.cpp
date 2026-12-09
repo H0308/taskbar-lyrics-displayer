@@ -3,6 +3,7 @@
 #include "media/track_identity.h"
 #include "logging/runtime_logger.h"
 #include "lyric/simulated_karaoke.h"
+#include "lyric/word_timing.h"
 #include "util/dominant_color.h"
 #include <algorithm>
 #include <utility>
@@ -271,6 +272,7 @@ void PlaybackController::applyManualLyrics(LyricResult result, const SmtcSnapsho
     cancelLyricDebounce(); // 防止挂起的切歌防抖请求到点后覆盖手动选择
     releaseCurrentLyrics();
     state_.currentLyrics_ = std::move(result.lines);
+    lyric_timing::repairWordTimings(state_.currentLyrics_);
     beginSecondaryForNewLyrics();
     state_.currentLyricsFromLocal_ = false;
     state_.currentLyricsFromManual_ = true;
@@ -546,6 +548,8 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
     state_.lyricDiagnostics_ = payload->result.diagnostics;
     if (payload->result.ok) {
         state_.currentLyrics_ = std::move(payload->result.lines);
+        // 各来源的逐字时间轴在进入展示前统一修复缺失或过短的词，缓存与手动歌词文件保持原始数据。
+        lyric_timing::repairWordTimings(state_.currentLyrics_);
         beginSecondaryForNewLyrics();
         state_.currentLyricsFromLocal_ = payload->result.fromLocal;
         state_.currentLyricsFromManual_ = payload->result.fromManual;
