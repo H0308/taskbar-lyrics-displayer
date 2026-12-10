@@ -178,6 +178,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/media_popup/page_painter_common.cpp
     src/ui/media_popup/media_page_painter.cpp
     src/ui/media_popup/idle_page_painter.cpp
+    src/ui/media_popup/volume_panel.cpp
     src/ui/taskbar/idle_background_renderer.cpp
     src/ui/taskbar/spectrum_renderer.cpp
     src/ui/taskbar/vinyl_renderer.cpp
@@ -229,6 +230,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/media_popup.cpp
     src/ui/progress_popup.cpp
     src/ui/volume_popup.cpp
+    src/ui/app_volume_list.cpp
     src/ui/dock_backdrop.cpp
     src/ui/song_toast.cpp
     src/ui/app_icon.cpp

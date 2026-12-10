@@ -5,6 +5,7 @@
 #include "ui/media_popup/transitions.h"
 #include "ui/media_popup/page_layout.h"
 #include "ui/media_popup/page_painter.h"
+#include "ui/media_popup/volume_panel.h"
 
 #include "graphics/pixel_luminance.h"
 #include "graphics/album_glow.h"
@@ -30,7 +31,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <source_location>
 #include <string>
@@ -56,6 +59,7 @@ constexpr UINT_PTR kCopyFeedbackTimer = 9;
 constexpr UINT_PTR kIdleSmoothScrollTimer = 10;
 constexpr UINT_PTR kAlbumGlowTimer = 11;
 constexpr UINT_PTR kSongOverlayTimer = 12;
+constexpr UINT_PTR kVolumePanelTimer = 13;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
 constexpr UINT kOpenAnimationMs = 180;
@@ -76,6 +80,9 @@ constexpr UINT kScrollTimerMs = 32;
 constexpr UINT kTransitionFrameMs = 16;
 // 音量滑块展开/收起过渡时长
 constexpr float kVolumeSliderMs = 140.0f;
+// 音量面板打开/关闭：媒体内容与面板由 DComp 合成层交叉淡入淡出，面板伴随少量纵向位移
+constexpr float kVolumePanelMs = 180.0f;
+constexpr float kVolumePanelTravelDip = 8.0f;
 constexpr float kAlbumTintAlpha = 0.08f;
 
 
@@ -146,6 +153,8 @@ struct MediaPopup::Impl {
     media_popup_detail::LayerTransition categoryTransition;
     media_popup_detail::PageSnapshot categorySnapshot;
     media_popup_detail::LayerTransition quickExpandTransition;
+    // 音量面板打开/关闭：媒体内容层与面板层交叉淡入淡出，主表面在转场期间保持不变。
+    media_popup_detail::LayerTransition volumePanelTransition;
     // 只用于卡片高度变化后的鼠标连续性判断，不扩大可见范围。
     bool categoryHoverEnvelopeActive = false;
     RECT categoryHoverEnvelope{};
@@ -190,6 +199,16 @@ struct MediaPopup::Impl {
     std::function<void(AppVolumeRequest)> onAppVolume;
     D2D1_RECT_F volumeIconRect{};
     D2D1_RECT_F volumeSliderRect{}; // 滑块轨道矩形（目标值；命中测试自行外扩余量）
+    // 音量面板：开启「音量控制显示其他应用」时点击音量图标打开，替代卡内滑块。
+    AppVolumeList otherVolumes;
+    std::function<void(OtherAppVolumeRequest)> onOtherAppVolume;
+    bool volumePanelOn = false;   // 打开目标状态
+    float volumePanelScroll = 0.0f;
+    int volumePanelDrag = kVolumeRowNone; // 拖动中的行（与 volumeDragging 同时置位）
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> volumePanelIcons;
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> volumePanelIconSources;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtVolumeName;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject> volumeNameTrimmingSign;
     D2D1_RECT_F pageArrowRect{};     // 屏幕客户区坐标，供完整按钮区域命中
     D2D1_RECT_F copyRect{};          // 屏幕客户区坐标，供每日一言复制按钮命中
     OverlayMediaInfo media;
@@ -684,6 +703,16 @@ struct MediaPopup::Impl {
         stopLayerTransition(quickExpandTransition, kIdleQuickExpandTimer);
     }
 
+    void stopVolumePanelTransition() {
+        stopLayerTransition(volumePanelTransition, kVolumePanelTimer);
+    }
+
+    // 任一合成层转场进行中：主表面保持上一张完整卡片，逐帧状态冻结到收尾交接。
+    bool layerTransitionActive() const {
+        return categoryTransition.active() || quickExpandTransition.active() ||
+               volumePanelTransition.active();
+    }
+
     void releaseDeviceResources() {
         songRootAnimationInstalled = false;
         clearSongOverlay();
@@ -692,6 +721,7 @@ struct MediaPopup::Impl {
         idleScrollView.setVisible(false);
         stopCategoryTransition();
         stopQuickExpandTransition();
+        stopVolumePanelTransition();
         releaseVisualResources();
         pet.discardDeviceResources();
         themeDirty = true;
@@ -730,6 +760,8 @@ struct MediaPopup::Impl {
         sourceIconLoadedFor.clear();
         idleIconBitmaps.clear();
         idleIconsDirty = true;
+        volumePanelIcons.clear();
+        volumePanelIconSources.clear();
         sourceIconDirty = true;
         backdrop.releaseCaptureResources();
         brushBackground.Reset();
@@ -759,6 +791,8 @@ struct MediaPopup::Impl {
         fmtTimeRight.Reset();
         fmtTitle.Reset();
         fmtArtist.Reset();
+        volumeNameTrimmingSign.Reset();
+        fmtVolumeName.Reset();
         fmtIcon.Reset();
         fmtIdleHeader.Reset();
         fmtIdleQuote.Reset();
@@ -909,6 +943,19 @@ struct MediaPopup::Impl {
              !media_control::create(factory, controlGeometry))) {
             releaseDrawingResources(L"media-page-resources-failed");
             return false;
+        }
+        if (createMedia) {
+            DWRITE_TRIMMING volumeNameTrimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            if (!createTextFormat(fluent::font_sizes::mediaPopup::source,
+                                  DWRITE_FONT_WEIGHT_NORMAL, fmtVolumeName) ||
+                !renderer.dwrite() ||
+                FAILED(renderer.dwrite()->CreateEllipsisTrimmingSign(
+                    fmtVolumeName.Get(), &volumeNameTrimmingSign)) ||
+                FAILED(fmtVolumeName->SetTrimming(&volumeNameTrimming,
+                                                  volumeNameTrimmingSign.Get()))) {
+                releaseDrawingResources(L"volume-name-format-failed");
+                return false;
+            }
         }
         if (createIdle) {
             if (!createTextFormat(fluent::font_sizes::mediaPopup::idleHeader,
@@ -1455,7 +1502,8 @@ struct MediaPopup::Impl {
         if (updateHitTest)
             pageArrowRect = {};
         if (!rt || !playbackScene || !available || !idlePageAllowed() ||
-            (page != PopupPage::Media && !(page == PopupPage::Idle && idlePanelManual)))
+            (page != PopupPage::Media && !(page == PopupPage::Idle && idlePanelManual)) ||
+            (page == PopupPage::Media && volumePanelOn))
             return;
 
         const D2D1_RECT_F local = D2D1::RectF(w - 44.0f, 7.0f, w - 12.0f, 39.0f);
@@ -1540,18 +1588,274 @@ struct MediaPopup::Impl {
         }
 
         // 图标悬浮底：与播放键一致的圆形
-        if (volume.available &&
-            ((interactive && (hoverVolume || pressedVolume)) || volumeSliderOn)) {
+        const bool iconEnabled = volumeIconEnabled();
+        if (iconEnabled && ((interactive && (hoverVolume || pressedVolume)) || volumeSliderOn ||
+                            volumePanelOn)) {
             media_popup_paint::drawAdaptiveControlSurface(pagePaintContext(), rt, localIconRect,
                                                           16.0f, pressedVolume, page);
         }
         const float iconCx = (localIconRect.left + localIconRect.right) * 0.5f;
-        const int level = !volume.available || volume.muted
-                              ? 0
-                              : volume.percent == 0 ? 1 : volume.percent < 50 ? 2 : 3;
+        // 只有其他应用可控时显示普通音量图标，避免被误读为当前播放器已静音。
+        const int level = !volume.available ? (iconEnabled ? 3 : 0)
+                          : volume.muted     ? 0
+                          : volume.percent == 0 ? 1
+                          : volume.percent < 50 ? 2
+                                                : 3;
         media_control::drawVolume(
             rt, D2D1::Point2F(iconCx, cy), 7.0f,
-            volume.available ? brushSecondary.Get() : brushDisabled.Get(), level);
+            iconEnabled ? brushSecondary.Get() : brushDisabled.Get(), level);
+    }
+
+    // ---- 音量面板 ----
+    // 打开中或正在关闭的转场期间都不响应媒体内容的点击。
+    bool volumePanelBlocksMedia() const {
+        return volumePanelOn || volumePanelTransition.active();
+    }
+
+    // 音量图标可点：当前播放器可控，或开启了其他应用且有可控应用；面板打开时始终可关闭。
+    bool volumeIconEnabled() const {
+        return volume.available ||
+               (otherVolumes.enabled() && (!otherVolumes.empty() || volumePanelOn));
+    }
+
+    media_popup_detail::VolumePanelLayout currentVolumePanelLayout() const {
+        return volumePanelLayout(kPopupWidthDip, otherVolumes.rows().size());
+    }
+
+    bool volumePanelInteractive() const {
+        return volumePanelOn && !layerTransitionActive() && currentPage() == PopupPage::Media;
+    }
+
+    VolumeRowGeometry volumePanelRowGeometry(const VolumePanelLayout& layout, int row) const {
+        return volumeRowGeometry(row == kVolumeRowCurrent
+                                     ? layout.currentRow
+                                     : volumeOtherRowRect(layout, static_cast<size_t>(row),
+                                                          volumePanelScroll));
+    }
+
+    bool volumePanelRowEnabled(int row) const {
+        if (row == kVolumeRowCurrent)
+            return volume.available;
+        const auto& rows = otherVolumes.rows();
+        return row >= 0 && static_cast<size_t>(row) < rows.size() &&
+               rows[static_cast<size_t>(row)].present;
+    }
+
+    // 命中可拖动的滑块所在行；y 为客户区坐标。
+    int hitVolumePanelTrack(float x, float y) const {
+        if (!volumePanelInteractive())
+            return kVolumeRowNone;
+        const auto layout = currentVolumePanelLayout();
+        const float localY = y - cardOriginDip;
+        const int row =
+            volumeRowAt(layout, otherVolumes.rows().size(), localY, volumePanelScroll);
+        if (row == kVolumeRowNone || !volumePanelRowEnabled(row) ||
+            !hitVolumeRowTrack(volumePanelRowGeometry(layout, row), x, localY))
+            return kVolumeRowNone;
+        return row;
+    }
+
+    // 命中其他应用的图标（点击切换静音）。
+    int hitVolumePanelIcon(float x, float y) const {
+        if (!volumePanelInteractive())
+            return kVolumeRowNone;
+        const auto layout = currentVolumePanelLayout();
+        const float localY = y - cardOriginDip;
+        const int row =
+            volumeRowAt(layout, otherVolumes.rows().size(), localY, volumePanelScroll);
+        if (row < 0 || !volumePanelRowEnabled(row) ||
+            !hitVolumeRowIcon(volumePanelRowGeometry(layout, row), x, localY))
+            return kVolumeRowNone;
+        return row;
+    }
+
+    bool pointInVolumePanel(float y) const {
+        return volumePanelOn && y - cardOriginDip >= currentVolumePanelLayout().currentRow.top;
+    }
+
+    void clampVolumePanelScroll() {
+        volumePanelScroll =
+            std::clamp(volumePanelScroll, 0.0f, currentVolumePanelLayout().maxScroll);
+    }
+
+    // 指针位于面板内或拖动期间冻结其他应用的顺序与行数。
+    void syncVolumePanelFrozen(bool pointerInPanel) {
+        if (otherVolumes.setFrozen(volumePanelOn && (pointerInPanel || volumeDragging))) {
+            clampVolumePanelScroll();
+            renderOrDefer();
+        }
+    }
+
+    void applyVolumePanelDragAt(float x) {
+        if (volumePanelDrag == kVolumeRowNone)
+            return;
+        const int percent =
+            volumePercentAt(volumePanelRowGeometry(currentVolumePanelLayout(), volumePanelDrag), x);
+        if (volumePanelDrag == kVolumeRowCurrent) {
+            if (volume.available)
+                applyCurrentVolume(percent);
+            return;
+        }
+        sendOtherVolumeRequest(
+            otherVolumes.setPercent(static_cast<size_t>(volumePanelDrag), percent));
+    }
+
+    void sendOtherVolumeRequest(const std::optional<OtherAppVolumeRequest>& request) {
+        if (!request)
+            return;
+        renderOrDefer();
+        if (onOtherAppVolume)
+            onOtherAppVolume(*request);
+    }
+
+    void endVolumePanelDrag() {
+        volumePanelDrag = kVolumeRowNone;
+        volumeDragging = false;
+        if (hwnd && GetCapture() == hwnd)
+            ReleaseCapture();
+    }
+
+    void toggleVolumePanel() {
+        // 再次点击时先把上一目标交接到主表面，再从该状态反向转场。
+        if (volumePanelTransition.active())
+            finishLayerTransition(volumePanelTransition, kVolumePanelTimer);
+        volumePanelOn = !volumePanelOn;
+        if (volumePanelOn) {
+            volumePanelScroll = 0.0f;
+            hoverButton = -1;
+            pressedButton = -1;
+            hoverPageArrow = false;
+            // 面板覆盖媒体内容，进行中的切歌覆盖层与根动画直接结束。
+            songTransitionPending = false;
+            cancelSongAnimation();
+        } else {
+            otherVolumes.setFrozen(false);
+        }
+        runtime_log::writef(L"[action][media-popup] volume-panel %s others=%zu",
+                            volumePanelOn ? L"open" : L"close", otherVolumes.rows().size());
+        // 交叉淡入淡出交给合成器按刷新率执行：render() 按新状态装层，主表面在
+        // 转场期间保持旧画面，定时器在动画到达终点后收尾交接。
+        if (!clientAnimations || !hwnd || !visibility.visible() || visibility.animating()) {
+            renderOrDefer();
+            return;
+        }
+        volumePanelTransition.begin();
+        SetTimer(hwnd, kVolumePanelTimer, static_cast<UINT>(kVolumePanelMs) + 32, nullptr);
+        render();
+    }
+
+    // 不经过渡关闭（翻页、隐藏、功能关闭）。
+    void closeVolumePanelImmediate() {
+        if (volumePanelDrag != kVolumeRowNone)
+            endVolumePanelDrag();
+        volumePanelOn = false;
+        stopVolumePanelTransition();
+        volumePanelScroll = 0.0f;
+        otherVolumes.reset();
+    }
+
+    // 图标位图按像素缓冲复用；行变化时整批替换，未变化的位图保留。
+    void syncVolumePanelIcons(ID2D1DeviceContext* rt) {
+        const auto& rows = otherVolumes.rows();
+        bool same = rows.size() == volumePanelIconSources.size();
+        for (size_t i = 0; same && i < rows.size(); ++i)
+            same = rows[i].app.iconPixels == volumePanelIconSources[i];
+        if (same || !rt)
+            return;
+        const auto props = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> nextIcons;
+        std::vector<std::shared_ptr<const std::vector<uint8_t>>> nextSources;
+        nextIcons.reserve(rows.size());
+        nextSources.reserve(rows.size());
+        for (const auto& row : rows) {
+            const auto& app = row.app;
+            Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+            for (size_t i = 0; i < volumePanelIconSources.size(); ++i) {
+                if (app.iconPixels && volumePanelIconSources[i] == app.iconPixels) {
+                    bitmap = volumePanelIcons[i];
+                    break;
+                }
+            }
+            if (!bitmap && app.iconPixels && app.iconWidth > 0 && app.iconHeight > 0 &&
+                app.iconPixels->size() >= static_cast<size_t>(app.iconWidth) * app.iconHeight * 4)
+                rt->CreateBitmap(D2D1::SizeU(app.iconWidth, app.iconHeight),
+                                 app.iconPixels->data(), app.iconWidth * 4, &props, &bitmap);
+            nextIcons.push_back(std::move(bitmap));
+            nextSources.push_back(app.iconPixels);
+        }
+        volumePanelIcons = std::move(nextIcons);
+        volumePanelIconSources = std::move(nextSources);
+    }
+
+    void drawVolumePanelContent(ID2D1DeviceContext* rt, float w) {
+        syncVolumePanelIcons(rt);
+        const auto layout = volumePanelLayout(w, otherVolumes.rows().size());
+        const float scroll = std::clamp(volumePanelScroll, 0.0f, layout.maxScroll);
+        std::wstring currentName = sourceLabel(media.sourceAppUserModelId);
+        if (currentName.empty())
+            currentName = L"当前播放器";
+        media_popup_paint::drawVolumePanel(
+            pagePaintContext(), rt,
+            {layout, volume, currentName, otherVolumes.rows(), volumePanelIcons,
+             fmtVolumeName.Get(), scroll, volumePanelDrag});
+    }
+
+    // 音量面板转场：固定背景层为卡片底板、来源行、音量图标与翻页箭头；层 0 为来源行以下的
+    // 媒体内容，层 1 为面板内容。两层整卡大小、只画一次，打开时层 0 淡出、层 1
+    // 自下方少量上移并淡入，关闭时反向；终点状态与主表面稳态绘制一致。
+    bool startVolumePanelLayerTransition(float w) {
+        if (!hwnd || cardWidthPx <= 0 || cardHeightPx <= 0 ||
+            !renderer.ensureTransitionLayers(cardWidthPx, cardHeightPx, cardWidthPx,
+                                             cardHeightPx, kPopupCornerDip * scale()))
+            return false;
+        const float s = scale();
+        const float baseY = cardOriginDip * s;
+        if (!renderer.ensureTransitionBackdrop(cardWidthPx, cardHeightPx, baseY,
+                                               kPopupCornerDip * s))
+            return false;
+        if (auto* dc = renderer.beginTransitionBackdropDraw()) {
+            drawCardBackground(dc, w, popupHeightDip(), PopupPage::Media, false);
+            media_popup_paint::drawSource(pagePaintContext(), dc);
+            drawVolumeControl(dc, w, PopupPage::Media, false);
+            drawPageArrow(dc, w, PopupPage::Media, false);
+            if (!renderer.endTransitionBackdropDraw(dc))
+                return false;
+        } else {
+            return false;
+        }
+        if (auto* dc = renderer.beginTransitionLayerDraw(0)) {
+            media_popup_paint::drawMediaBody(pagePaintContext(), dc, w, false);
+            if (!renderer.endTransitionLayerDraw(0, dc))
+                return false;
+        } else {
+            return false;
+        }
+        if (auto* dc = renderer.beginTransitionLayerDraw(1)) {
+            drawVolumePanelContent(dc, w);
+            if (!renderer.endTransitionLayerDraw(1, dc))
+                return false;
+        } else {
+            return false;
+        }
+
+        // 与页面互切相同的两段提交：新表面先以透明状态进入合成树，再转可见并启动动画。
+        renderer.commit();
+        renderer.waitForCommitCompletion();
+        const bool opening = volumePanelOn;
+        const float travel = kVolumePanelTravelDip * s;
+        const float durationSec = kVolumePanelMs / 1000.0f;
+        if (!renderer.showTransitionBackdrop() ||
+            !renderer.animateTransitionLayer(0, baseY, baseY, opening ? 1.0f : 0.0f,
+                                             opening ? 0.0f : 1.0f, durationSec) ||
+            !renderer.animateTransitionLayer(1, opening ? baseY + travel : baseY,
+                                             opening ? baseY : baseY + travel,
+                                             opening ? 0.0f : 1.0f, opening ? 1.0f : 0.0f,
+                                             durationSec))
+            return false;
+        volumePanelTransition.markComposited();
+        renderer.commit();
+        return true;
     }
 
     void drawIdleSnapshot(ID2D1DeviceContext* rt, float w, const IdlePresentation& content) {
@@ -1616,7 +1920,13 @@ struct MediaPopup::Impl {
 
     void drawPageLayer(ID2D1DeviceContext* rt, float w, PopupPage page, bool oldLayer,
                        bool updateHitTest, bool useCachedLayers) {
-        drawPageContent(rt, w, page, oldLayer, updateHitTest, useCachedLayers);
+        // 音量面板覆盖来源行以下的媒体内容，来源行与音量图标照常绘制。
+        if (page == PopupPage::Media && !oldLayer && volumePanelOn) {
+            media_popup_paint::drawSource(pagePaintContext(), rt);
+            drawVolumePanelContent(rt, w);
+        } else {
+            drawPageContent(rt, w, page, oldLayer, updateHitTest, useCachedLayers);
+        }
         if (page == PopupPage::Media)
             drawVolumeControl(rt, w, page, updateHitTest);
         drawPageArrow(rt, w, page, updateHitTest);
@@ -2098,7 +2408,8 @@ struct MediaPopup::Impl {
         }
         // 合成层已经覆盖卡片时保留主表面；状态会在转场收尾时统一预绘制并交接。
         if ((categoryTransition.active() && categoryTransition.hasLayers()) ||
-            (quickExpandTransition.active() && quickExpandTransition.hasLayers()))
+            (quickExpandTransition.active() && quickExpandTransition.hasLayers()) ||
+            (volumePanelTransition.active() && volumePanelTransition.hasLayers()))
             return true;
         if (presentationUpdateDepth > 0) {
             presentationUpdatePending = true;
@@ -2199,11 +2510,18 @@ struct MediaPopup::Impl {
             stopQuickExpandTransition();
             return render();
         }
+        if (volumePanelTransition.active() && !volumePanelTransition.hasLayers() &&
+            !startVolumePanelLayerTransition(w)) {
+            stopVolumePanelTransition();
+            return render();
+        }
         const bool categoryLayersCoverCard =
             categoryTransition.active() && categoryTransition.hasLayers();
         const bool quickExpandLayersCoverCard =
             quickExpandTransition.active() && quickExpandTransition.hasLayers();
-        if (categoryLayersCoverCard || quickExpandLayersCoverCard) {
+        const bool volumePanelLayersCoverCard =
+            volumePanelTransition.active() && volumePanelTransition.hasLayers();
+        if (categoryLayersCoverCard || quickExpandLayersCoverCard || volumePanelLayersCoverCard) {
             idleScrollView.setVisible(false);
             return true;
         }
@@ -2318,7 +2636,7 @@ struct MediaPopup::Impl {
         nextPositionMs = std::max<int64_t>(nextPositionMs, 0);
         // 层转场期间新页内容承载在静态合成层快照上：进度只挂起不应用，
         // 由 finishLayerTransition 在撤层交接后再落到 positionMs 并重绘。
-        if (categoryTransition.active() || quickExpandTransition.active()) {
+        if (layerTransitionActive()) {
             deferredPositionMs = nextPositionMs;
             return;
         }
@@ -2512,12 +2830,13 @@ struct MediaPopup::Impl {
         const float localY = y - cardOriginDip;
         return available && media.canSeek && media.durationMs > 0 &&
                currentPage() == PopupPage::Media && !categoryTransition.active() &&
+               !volumePanelBlocksMedia() &&
                track.right > track.left && x >= track.left && x <= track.right &&
                localY >= track.top - 5.0f && localY <= track.bottom + 5.0f;
     }
 
     int hitButton(float x, float y) const {
-        if (categoryTransition.active())
+        if (categoryTransition.active() || volumePanelBlocksMedia())
             return -1;
         for (size_t i = 0; i < mediaLayout_.buttons.size(); ++i) {
             if (media_popup_paint::buttonEnabled(available, static_cast<int>(i), media) &&
@@ -2529,7 +2848,7 @@ struct MediaPopup::Impl {
 
     bool hitVolumeIcon(float x, float y) const {
         return !categoryTransition.active() && currentPage() == PopupPage::Media &&
-               volume.available && contains(volumeIconRect, x, y);
+               volumeIconEnabled() && contains(volumeIconRect, x, y);
     }
 
     bool hitVolumeSlider(float x, float y) const {
@@ -2543,7 +2862,7 @@ struct MediaPopup::Impl {
 
     bool hitPageArrow(float x, float y) const {
         return !categoryTransition.active() && playbackScene && idlePageAllowed() &&
-               (currentPage() == PopupPage::Media ||
+               ((currentPage() == PopupPage::Media && !volumePanelBlocksMedia()) ||
                 (currentPage() == PopupPage::Idle && idlePanelManual)) &&
                pageArrowRect.right > pageArrowRect.left && contains(pageArrowRect, x, y);
     }
@@ -2609,6 +2928,8 @@ struct MediaPopup::Impl {
         const PopupPage from = currentPage();
         if (from == target)
             return;
+        // 音量面板只属于媒体页，翻页前直接关闭，转场快照按普通媒体页绘制。
+        closeVolumePanelImmediate();
 
         if (from == PopupPage::Idle) {
             idleScrollOffset = idleScrollView.offset();
@@ -2820,7 +3141,12 @@ struct MediaPopup::Impl {
         const float trackRight = volumeSliderRect.right;
         const float fraction =
             std::clamp((x - trackLeft) / std::max(1.0f, trackRight - trackLeft), 0.0f, 1.0f);
-        const int next = static_cast<int>(std::lround(fraction * 100.0f));
+        applyCurrentVolume(static_cast<int>(std::lround(fraction * 100.0f)));
+    }
+
+    // 当前播放器音量：本地即时反馈并上报（卡内滑块与音量面板首行共用）
+    void applyCurrentVolume(int next) {
+        next = std::clamp(next, 0, 100);
         if (next == volume.percent && !volume.muted)
             return;
         volume.percent = next;
@@ -2953,7 +3279,7 @@ struct MediaPopup::Impl {
 
     void scheduleHide() {
         if (!hwnd || !visibility.visible() || anchorHover || popupHover ||
-            volumeDragging || categoryTransition.active() || quickExpandTransition.active())
+            volumeDragging || layerTransitionActive())
             return;
         KillTimer(hwnd, kShowTimer);
         SetTimer(hwnd, kHideTimer, kHideDelayMs, nullptr);
@@ -2962,7 +3288,7 @@ struct MediaPopup::Impl {
     void renderOrDefer() {
         // DComp 正在独立驱动内容层时，主表面重绘不能更新层内快照；
         // 最终收尾帧会统一提交最新状态。
-        if (categoryTransition.active() || quickExpandTransition.active())
+        if (layerTransitionActive())
             return;
         if (visibility.animating()) {
             deferredRender = true;
@@ -3007,6 +3333,7 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kScrollTimer);
         KillTimer(hwnd, kEnterTimer);
         KillTimer(hwnd, kVolumeTimer);
+        KillTimer(hwnd, kVolumePanelTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
         KillTimer(hwnd, kAlbumGlowTimer);
         albumGlowTimerRunning = false;
@@ -3061,7 +3388,7 @@ struct MediaPopup::Impl {
 
     void hideAnimated() {
         if (!visibility.visible() || visibility.closing() || categoryTransition.active() ||
-            quickExpandTransition.active())
+            quickExpandTransition.active() || volumePanelTransition.active())
             return;
         idleScrollOffset = idleScrollView.offset();
         idleScrollView.stop();
@@ -3070,6 +3397,7 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kEnterTimer);
         KillTimer(hwnd, kScrollTimer);
         KillTimer(hwnd, kVolumeTimer);
+        KillTimer(hwnd, kVolumePanelTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
         KillTimer(hwnd, kAlbumGlowTimer);
         albumGlowTimerRunning = false;
@@ -3157,6 +3485,7 @@ struct MediaPopup::Impl {
         visibility.hide();
         stopCategoryTransition();
         stopQuickExpandTransition();
+        stopVolumePanelTransition();
         categoryHoverEnvelopeActive = false;
         categoryHoverEnvelope = {};
         idleContentTransition = {};
@@ -3166,6 +3495,10 @@ struct MediaPopup::Impl {
         volumeSliderOn = false;
         volumeSliderT = 0.0f;
         volumeDragging = false;
+        volumePanelDrag = kVolumeRowNone;
+        volumePanelOn = false;
+        volumePanelScroll = 0.0f;
+        otherVolumes.reset();
         hoverVolume = false;
         pressedVolume = false;
         hoverIdleApp = -1;
@@ -3200,6 +3533,10 @@ struct MediaPopup::Impl {
                      hitSource(clientDipX(point.x), clientDipY(point.y)) ||
                      hitVolumeIcon(clientDipX(point.x), clientDipY(point.y)) ||
                      hitVolumeSlider(clientDipX(point.x), clientDipY(point.y)) ||
+                     hitVolumePanelTrack(clientDipX(point.x), clientDipY(point.y)) !=
+                         kVolumeRowNone ||
+                     hitVolumePanelIcon(clientDipX(point.x), clientDipY(point.y)) !=
+                         kVolumeRowNone ||
                      hitPageArrow(clientDipX(point.x), clientDipY(point.y)) ||
                      hitCopy(clientDipX(point.x), clientDipY(point.y)) ||
                      hitIdleQuickExpand(clientDipX(point.x), clientDipY(point.y)) ||
@@ -3245,9 +3582,13 @@ struct MediaPopup::Impl {
                 return 0;
             }
             if (volumeDragging) {
-                applyVolumeAt(mx);
+                if (volumePanelDrag != kVolumeRowNone)
+                    applyVolumePanelDragAt(mx);
+                else
+                    applyVolumeAt(mx);
                 return 0;
             }
+            syncVolumePanelFrozen(pointInVolumePanel(my));
             const int button = hitButton(mx, my);
             const bool volHover = hitVolumeIcon(mx, my) || hitVolumeSlider(mx, my);
             const bool arrow = hitPageArrow(mx, my);
@@ -3262,6 +3603,8 @@ struct MediaPopup::Impl {
         case WM_MOUSELEAVE:
             hoverButton = -1;
             hoverVolume = false;
+            if (!volumeDragging)
+                syncVolumePanelFrozen(false);
             hoverIdleApp = -1;
             hoverIdleTask = -1;
             hoverIdleTaskCheckbox = -1;
@@ -3336,6 +3679,19 @@ struct MediaPopup::Impl {
                 volumeDragging = true;
                 SetCapture(hwnd);
                 applyVolumeAt(x);
+                return 0;
+            }
+            if (const int row = hitVolumePanelTrack(x, y); row != kVolumeRowNone) {
+                volumeDragging = true;
+                volumePanelDrag = row;
+                syncVolumePanelFrozen(true);
+                SetCapture(hwnd);
+                applyVolumePanelDragAt(x);
+                renderOrDefer();
+                return 0;
+            }
+            if (const int row = hitVolumePanelIcon(x, y); row >= 0) {
+                sendOtherVolumeRequest(otherVolumes.toggleMuted(static_cast<size_t>(row)));
                 return 0;
             }
             if (hitVolumeIcon(x, y)) {
@@ -3465,10 +3821,17 @@ struct MediaPopup::Impl {
                 return 0;
             }
             if (volumeDragging) {
-                applyVolumeAt(x);
-                volumeDragging = false;
-                if (GetCapture() == hwnd)
-                    ReleaseCapture();
+                if (volumePanelDrag != kVolumeRowNone) {
+                    applyVolumePanelDragAt(x);
+                    endVolumePanelDrag();
+                    syncVolumePanelFrozen(pointInVolumePanel(y));
+                    renderOrDefer();
+                } else {
+                    applyVolumeAt(x);
+                    volumeDragging = false;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                }
                 popupHover = cursorInsidePopupCard();
                 scheduleHide();
                 return 0;
@@ -3477,8 +3840,12 @@ struct MediaPopup::Impl {
                 pressedVolume = false;
                 if (GetCapture() == hwnd)
                     ReleaseCapture();
-                if (hitVolumeIcon(x, y))
-                    toggleVolumeSlider();
+                if (hitVolumeIcon(x, y)) {
+                    if (otherVolumes.enabled())
+                        toggleVolumePanel();
+                    else
+                        toggleVolumeSlider();
+                }
                 renderOrDefer();
                 return 0;
             }
@@ -3518,7 +3885,35 @@ struct MediaPopup::Impl {
                 }
                 return 0;
             }
-            if (onAppVolume && (hitVolumeIcon(x, y) || hitVolumeSlider(x, y))) {
+            if (volumePanelInteractive() && pointInVolumePanel(y)) {
+                const int steps = GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
+                if (steps == 0)
+                    return 0;
+                const auto layout = currentVolumePanelLayout();
+                const float localY = y - cardOriginDip;
+                const int row = volumeRowAt(layout, otherVolumes.rows().size(), localY,
+                                            volumePanelScroll);
+                const bool sliderColumn =
+                    row != kVolumeRowNone &&
+                    x >= volumePanelRowGeometry(layout, row).track.left - 7.0f;
+                // 列表内：滑块与数值列调整该行音量；图标与名称列在可滚动时滚动列表。
+                if (row != kVolumeRowCurrent && layout.maxScroll > 0.0f && !sliderColumn &&
+                    localY >= layout.list.top) {
+                    volumePanelScroll -= static_cast<float>(steps) * 36.0f;
+                    clampVolumePanelScroll();
+                    renderOrDefer();
+                } else if (row == kVolumeRowCurrent) {
+                    if (volume.available)
+                        applyCurrentVolume(volume.percent + steps * 2);
+                } else if (row >= 0) {
+                    const auto& rows = otherVolumes.rows();
+                    sendOtherVolumeRequest(otherVolumes.setPercent(
+                        static_cast<size_t>(row),
+                        rows[static_cast<size_t>(row)].app.percent + steps * 2));
+                }
+                return 0;
+            }
+            if (onAppVolume && volume.available && (hitVolumeIcon(x, y) || hitVolumeSlider(x, y))) {
                 const int steps = GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
                 if (steps != 0) {
                     volume.percent = std::clamp(volume.percent + steps * 2, 0, 100);
@@ -3534,6 +3929,8 @@ struct MediaPopup::Impl {
         case WM_CAPTURECHANGED:
             if (volumeDragging) {
                 volumeDragging = false;
+                volumePanelDrag = kVolumeRowNone;
+                syncVolumePanelFrozen(false);
                 popupHover = cursorInsidePopupCard();
                 scheduleHide();
             }
@@ -3573,7 +3970,7 @@ struct MediaPopup::Impl {
                     showPopup();
             } else if (wp == kHideTimer) {
                 KillTimer(hwnd, kHideTimer);
-                if (volumeDragging || categoryTransition.active() || quickExpandTransition.active())
+                if (volumeDragging || layerTransitionActive())
                     return 0;
                 if (categoryHoverEnvelopeActive) {
                     if (cursorInsidePopupCard()) {
@@ -3623,7 +4020,7 @@ struct MediaPopup::Impl {
                 // 否则收尾帧用推进后的偏移重绘，交接瞬间文字横向跳变。
                 // 冻结只停偏移、计时基准照常推进，避免收尾后第一帧把转场
                 // 时长一次性补进偏移造成二次跳动。
-                if (categoryTransition.active() || quickExpandTransition.active()) {
+                if (layerTransitionActive()) {
                     scrollTickMs = GetTickCount64();
                     return 0;
                 }
@@ -3635,7 +4032,7 @@ struct MediaPopup::Impl {
                     return 0;
                 }
                 // 与文本滚动同理：层转场期间冻结滑块展开进度，保持与层内快照一致。
-                if (categoryTransition.active() || quickExpandTransition.active())
+                if (layerTransitionActive())
                     return 0;
                 advanceVolumeSlider();
             } else if (wp == kCopyFeedbackTimer) {
@@ -3652,18 +4049,20 @@ struct MediaPopup::Impl {
                     return 0;
                 }
                 // 层转场期间冻结流动，保持与合成层快照一致；只同步时间基准避免收尾后跳变。
-                if (categoryTransition.active() || quickExpandTransition.active()) {
+                if (layerTransitionActive()) {
                     albumGlow.advance(false);
                     return 0;
                 }
                 albumGlow.advance(albumGlowFlowing());
                 renderOrDefer();
                 updateAlbumGlowTimer();
-            } else if (wp == kIdleQuickExpandTimer || wp == kCategoryTimer) {
+            } else if (wp == kIdleQuickExpandTimer || wp == kCategoryTimer ||
+                       wp == kVolumePanelTimer) {
                 // 合成器动画已到终点并静止：先隐藏着预绘制最终页面，再撤层完成交接。
                 KillTimer(hwnd, wp);
-                const bool quickExpand = wp == kIdleQuickExpandTimer;
-                auto& transition = quickExpand ? quickExpandTransition : categoryTransition;
+                auto& transition = wp == kIdleQuickExpandTimer ? quickExpandTransition
+                                   : wp == kVolumePanelTimer   ? volumePanelTransition
+                                                               : categoryTransition;
                 if (transition.active()) {
                     finishLayerTransition(transition, wp);
                     if (visibility.visible() && !visibility.animating()) {
@@ -3808,6 +4207,8 @@ void MediaPopup::setAppVolume(const AppVolumeState& state) {
                              state.percent != impl_->volume.percent ||
                              state.muted != impl_->volume.muted;
         impl_->volume = state;
+        if (!state.available && impl_->volumePanelDrag == kVolumeRowCurrent)
+            impl_->endVolumePanelDrag();
         if (!state.available && impl_->volumeSliderOn) {
             // 会话消失：直接收起滑块，不走过渡动画
             impl_->volumeSliderOn = false;
@@ -3827,6 +4228,42 @@ void MediaPopup::setAppVolume(const AppVolumeState& state) {
 void MediaPopup::setAppVolumeCallback(std::function<void(AppVolumeRequest)> cb) {
     enqueue([=, this]() mutable {
         impl_->onAppVolume = std::move(cb);
+    });
+}
+
+void MediaPopup::setAudioMixer(const AudioMixerState& state) {
+    enqueue([=, this]() mutable {
+        auto& impl = *impl_;
+        bool changed = impl.otherVolumes.apply(state);
+        if (!state.enabled) {
+            if (impl.volumePanelOn || impl.volumePanelTransition.active()) {
+                impl.closeVolumePanelImmediate();
+                changed = true;
+            }
+        } else if (impl.volumeSliderOn) {
+            // 开启其他应用后音量图标改为打开面板，直接收起已展开的卡内滑块。
+            if (impl.volumeDragging && impl.volumePanelDrag == kVolumeRowNone) {
+                impl.volumeDragging = false;
+                if (impl.hwnd && GetCapture() == impl.hwnd)
+                    ReleaseCapture();
+            }
+            impl.volumeSliderOn = false;
+            impl.volumeSliderT = 0.0f;
+            if (impl.hwnd)
+                KillTimer(impl.hwnd, kVolumeTimer);
+            changed = true;
+        }
+        if (impl.volumePanelDrag >= 0 && !impl.volumePanelRowEnabled(impl.volumePanelDrag))
+            impl.endVolumePanelDrag();
+        impl.clampVolumePanelScroll();
+        if (changed && impl.visibility.visible())
+            impl.renderOrDefer();
+    });
+}
+
+void MediaPopup::setOtherAppVolumeCallback(std::function<void(OtherAppVolumeRequest)> cb) {
+    enqueue([=, this]() mutable {
+        impl_->onOtherAppVolume = std::move(cb);
     });
 }
 
@@ -4045,7 +4482,8 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
         impl_->songTransitionPending =
             impl_->songTransitionEnabled && animateSongTransition && changed &&
             impl_->visibility.visible() && !impl_->visibility.animating() &&
-            impl_->clientAnimations && !impl_->idleMode && !impl_->categoryTransition.active();
+            impl_->clientAnimations && !impl_->idleMode && !impl_->categoryTransition.active() &&
+            !impl_->volumePanelBlocksMedia();
         if (changed && impl_->visibility.visible() && !impl_->categoryTransition.active() &&
             !impl_->quickExpandTransition.active() && (!impl_->idleMode || dominantColorChanged)) {
             if (impl_->visibility.animating())

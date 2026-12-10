@@ -265,6 +265,22 @@ private:
     AppVolumeController appVolume_;           // 当前音乐应用的独立音量（音量合成器中该应用的一格）
     AppVolumeState appVolumeState_;           // 最近推送给宿主的音量状态（去重用）
     uint64_t appVolumeRequestRevision_ = 0;    // 主线程最近处理的音量请求版本
+    // 会话事件来自 COM 线程，同一时刻最多投递一条音量变化消息。
+    std::shared_ptr<std::atomic_bool> appVolumeChangePending_ =
+        std::make_shared<std::atomic_bool>(false);
+    AudioMixerState audioMixerState_;          // 最近推送给宿主的其他应用音量（去重用）
+    // 其他应用：主线程最近处理的请求版本，以及按分组键缓存的展示名与图标（仅保留仍在列表中的应用）
+    std::unordered_map<std::wstring, uint64_t> otherAppVolumeRevisions_;
+    struct OtherAppIdentity {
+        bool resolved = false;
+        std::wstring exePath;
+        std::wstring sessionName;
+        std::wstring name;
+        std::shared_ptr<const std::vector<uint8_t>> iconPixels;
+        unsigned iconWidth = 0;
+        unsigned iconHeight = 0;
+    };
+    std::unordered_map<std::wstring, OtherAppIdentity> otherAppIdentities_;
     std::unique_ptr<TaskbarHost> taskbarHost; // 具体类型：歌词描边光晕是任务栏独有接口
     std::vector<std::unique_ptr<TaskbarHost>> additionalTaskbarHosts_;
     std::vector<std::wstring> activeTaskbarDisplayIds_;
@@ -686,6 +702,8 @@ private:
 
     void applySongToastSkipFullscreen(bool on);
 
+    void applyShowOtherAppVolumes(bool on);
+
     void applySongToastFollowMouseMonitor(bool follow);
 
     void applySongToastPosition(int position);
@@ -931,6 +949,9 @@ private:
 
     // 读取当前音乐应用的会话音量并推送给各宿主；状态未变时跳过
     void pushAppVolume();
+    // 读取其他应用的会话音量并推送给各宿主；设置关闭时推送空列表，状态未变时跳过
+    void pushAudioMixer();
+    const OtherAppIdentity& otherAppIdentity(const AppVolumeController::OtherSessionGroup& group);
 
     // SMTC 来源播放器切换时更新音量控制目标进程；无会话时清空（音量不可用）
     void syncAppVolumeTarget(const SmtcSnapshot& snap);

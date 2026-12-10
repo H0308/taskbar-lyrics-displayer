@@ -764,6 +764,16 @@ void App::configureTaskbarHostCallbacks(TaskbarHost* host, bool primary) {
                             ok ? L"ok" : L"unavailable");
         pushAppVolume();
     });
+    host->setOtherAppVolumeCallback([this](OtherAppVolumeRequest request) {
+        auto& revision = otherAppVolumeRevisions_[request.key];
+        if (request.revision <= revision)
+            return;
+        revision = request.revision;
+        const bool ok = appVolume_.setOtherVolume(request.key, request.percent, request.muted);
+        runtime_log::writef(L"[action][volume] other set percent=%d muted=%d result=%s",
+                            request.percent, request.muted ? 1 : 0, ok ? L"ok" : L"unavailable");
+        pushAudioMixer();
+    });
     host->setSourceOpenCallback([this](const std::wstring& source) { openSourcePlayer(source); });
     host->setIdleAppOpenCallback([this](const std::wstring& path) { launchIdleApp(path); });
     host->setIdleTaskOpenCallback(
@@ -957,6 +967,7 @@ TaskbarCreateResult App::createTaskbar(HINSTANCE inst, bool allowOverlap) {
 
         host->setAnchor(profile.anchor());
         host->setAppVolume(appVolumeState_);
+        host->setAudioMixer(audioMixerState_);
     });
     applyFontAppearance();
     syncTaskbarOrientation();

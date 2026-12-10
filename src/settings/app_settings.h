@@ -110,6 +110,7 @@ struct AppSettings {
     bool hoverPlaybackControls_ = true;
     HoverControlStyle hoverControlStyle_ = HoverControlStyle::Inline;
     InlineControlDisplayMode inlineControlDisplayMode_ = InlineControlDisplayMode::Hover;
+    bool showOtherAppVolumes_ = false; // 音量浮窗与媒体卡片音量面板同时列出其他正在播放的应用
     MediaPopupTrigger floatingCardTrigger_ = MediaPopupTrigger::Hover;
     MediaPopupBackground floatingCardBackground_ = MediaPopupBackground::Solid;
     bool floatingCardBackgroundColorCustomized_ = false;

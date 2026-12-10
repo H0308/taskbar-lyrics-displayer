@@ -724,6 +724,12 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onInlineControlDisplayMode)
             actions.onInlineControlDisplayMode(state.inlineControlDisplayMode);
         break;
+    case kIdShowOtherAppVolumes:
+        row->checked = !row->checked;
+        state.showOtherAppVolumes = row->checked;
+        if (actions.onShowOtherAppVolumes)
+            actions.onShowOtherAppVolumes(row->checked);
+        break;
     case kIdTaskbarTheme:
         if (actions.onTaskbarTheme)
             actions.onTaskbarTheme(themeModeFromIndex(row->selected));

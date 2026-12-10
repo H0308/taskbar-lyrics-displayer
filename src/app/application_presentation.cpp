@@ -316,13 +316,97 @@ void App::pushAppVolume() {
     AppVolumeState state;
     state.requestRevision = appVolumeRequestRevision_;
     state.available = appVolume_.query(state.percent, state.muted);
-    if (state.requestRevision == appVolumeState_.requestRevision &&
+    const bool unchanged =
+        state.requestRevision == appVolumeState_.requestRevision &&
         state.available == appVolumeState_.available &&
         (!state.available ||
-         (state.percent == appVolumeState_.percent && state.muted == appVolumeState_.muted)))
+         (state.percent == appVolumeState_.percent && state.muted == appVolumeState_.muted));
+    if (!unchanged) {
+        appVolumeState_ = state;
+        forEachHost([&](ILyricHost* host) { host->setAppVolume(state); });
+    }
+    pushAudioMixer();
+}
+
+const App::OtherAppIdentity& App::otherAppIdentity(
+    const AppVolumeController::OtherSessionGroup& group) {
+    auto& identity = otherAppIdentities_[group.key];
+    if (identity.resolved && identity.exePath == group.exePath &&
+        identity.sessionName == group.displayName)
+        return identity;
+    if (identity.exePath != group.exePath) {
+        identity.iconPixels.reset();
+        identity.iconWidth = 0;
+        identity.iconHeight = 0;
+        if (!group.exePath.empty()) {
+            std::vector<BYTE> pixels;
+            UINT width = 0;
+            UINT height = 0;
+            if (platform_icon::readExeIconPixels(group.exePath, pixels, width, height)) {
+                identity.iconPixels =
+                    std::make_shared<const std::vector<uint8_t>>(pixels.begin(), pixels.end());
+                identity.iconWidth = width;
+                identity.iconHeight = height;
+            }
+        }
+    }
+    identity.resolved = true;
+    identity.exePath = group.exePath;
+    identity.sessionName = group.displayName;
+    // 展示名优先使用会话自报名称，其次为可执行文件描述与文件名。
+    identity.name = group.displayName;
+    if (identity.name.empty() && !group.exePath.empty() &&
+        !platform_icon::readExeDisplayName(group.exePath, identity.name))
+        identity.name.clear();
+    if (identity.name.empty() && !group.exePath.empty())
+        identity.name = std::filesystem::path(group.exePath).stem().wstring();
+    if (identity.name.empty())
+        identity.name = L"未知应用";
+    return identity;
+}
+
+void App::pushAudioMixer() {
+    AudioMixerState state;
+    state.enabled = settings_.showOtherAppVolumes_;
+    if (state.enabled) {
+        for (const auto& group : appVolume_.queryOthers()) {
+            const auto& identity = otherAppIdentity(group);
+            OtherAppVolume app;
+            app.key = group.key;
+            app.name = identity.name;
+            app.iconPixels = identity.iconPixels;
+            app.iconWidth = identity.iconWidth;
+            app.iconHeight = identity.iconHeight;
+            app.active = group.active;
+            app.percent = group.percent;
+            app.muted = group.muted;
+            const auto revision = otherAppVolumeRevisions_.find(group.key);
+            app.requestRevision =
+                revision == otherAppVolumeRevisions_.end() ? 0 : revision->second;
+            state.apps.push_back(std::move(app));
+        }
+        // 正在发声的应用排在前面，其余保持首次出现的顺序。
+        std::stable_sort(state.apps.begin(), state.apps.end(),
+                         [](const OtherAppVolume& lhs, const OtherAppVolume& rhs) {
+                             return lhs.active && !rhs.active;
+                         });
+    }
+    const auto present = [&](const std::wstring& key) {
+        return std::any_of(state.apps.begin(), state.apps.end(),
+                           [&](const OtherAppVolume& app) { return app.key == key; });
+    };
+    std::erase_if(otherAppIdentities_, [&](const auto& item) { return !present(item.first); });
+    std::erase_if(otherAppVolumeRevisions_,
+                  [&](const auto& item) { return !present(item.first); });
+    if (state == audioMixerState_)
         return;
-    appVolumeState_ = state;
-    forEachHost([&](ILyricHost* host) { host->setAppVolume(state); });
+    const bool countChanged = state.apps.size() != audioMixerState_.apps.size() ||
+                              state.enabled != audioMixerState_.enabled;
+    audioMixerState_ = state;
+    if (countChanged)
+        runtime_log::writef(L"[volume][mixer] enabled=%d apps=%zu", state.enabled ? 1 : 0,
+                            state.apps.size());
+    forEachHost([&](ILyricHost* host) { host->setAudioMixer(state); });
 }
 
 void App::syncAppVolumeTarget(const SmtcSnapshot& snap) {

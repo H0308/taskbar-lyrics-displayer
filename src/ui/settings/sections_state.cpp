@@ -585,6 +585,8 @@ void SettingsSections::syncMediaControlRows(const SettingsState& s) {
         row->selected = minimal ? 0 : s.hoverControlStyle;
     if (auto* row = findRow(kIdInlineControlDisplayMode))
         row->selected = std::clamp(s.inlineControlDisplayMode, 0, 1);
+    if (auto* row = findRow(kIdShowOtherAppVolumes))
+        row->checked = s.showOtherAppVolumes;
     updateMediaControlRowsEnabled();
 }
 

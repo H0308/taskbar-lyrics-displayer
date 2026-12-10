@@ -618,9 +618,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     // 应用音量（内嵌控件音量图标 + 悬停滑块浮窗）
     AppVolumeState appVolume_;
+    AudioMixerState audioMixer_; // 其他应用的音量，仅转交浮窗与媒体卡片展示
     VolumePopup volumePopup_;
     std::function<void(AppVolumeRequest)> onAppVolume;
     bool volumeHover_ = false;
+
+    // 音量浮窗可展开：当前播放器可控，或开启了其他应用且存在可控的其他应用。
+    bool volumeControlAvailable() const {
+        return appVolume_.available || (audioMixer_.enabled && !audioMixer_.apps.empty());
+    }
     // 播放进度（内嵌控件进度图标 + 悬停单行滑块浮窗）
     ProgressPopup progressPopup_;
     bool progressHover_ = false;
@@ -6437,10 +6443,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         auto* rt = drawTarget();
         if (!rt)
             return;
-        drawInlineControlBackground(4, c, r, appVolume_.available);
-        ID2D1SolidColorBrush* brush =
-            appVolume_.available ? brushBtn_.Get() : brushBtnDisabled_.Get();
-        const int level = !appVolume_.available || appVolume_.muted ? 0
+        const bool enabled = volumeControlAvailable();
+        drawInlineControlBackground(4, c, r, enabled);
+        ID2D1SolidColorBrush* brush = enabled ? brushBtn_.Get() : brushBtnDisabled_.Get();
+        // 只有其他应用可控时显示普通音量图标，避免被误读为当前播放器已静音。
+        const int level = !appVolume_.available ? (enabled ? 3 : 0)
+                          : appVolume_.muted                        ? 0
                           : appVolume_.percent == 0                 ? 1
                           : appVolume_.percent < 50                 ? 2
                                                                     : 3;
@@ -6949,7 +6957,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             break;
         case kImmersiveControlVolume:
-            if (appVolume_.available) {
+            if (volumeControlAvailable()) {
                 hideProgressPopup();
                 trackMouseLeave();
                 volumeHover_ = true;
@@ -10020,7 +10028,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 if (!progHover)
                     progressPopup_.onAnchorLeave();
             }
-            if (volHover && appVolume_.available && immersiveYieldAllowedState()) {
+            if (volHover && volumeControlAvailable() && immersiveYieldAllowedState()) {
                 if (inPinnedControls)
                     mediaPopup.hideImmediate();
                 hideProgressPopup();
@@ -10228,7 +10236,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 return 0;
             }
             if (btn == kImmersiveControlVolume) {
-                if (appVolume_.available) {
+                if (volumeControlAvailable()) {
                     if (pointInPinnedControlsZone(mx, my))
                         mediaPopup.hideImmediate();
                     hideProgressPopup();
@@ -10488,12 +10496,65 @@ void TaskbarHost::setAppVolume(const AppVolumeState& state) {
         impl_->appVolume_ = state;
         impl_->volumePopup_.setVolume(state);
         impl_->mediaPopup.setAppVolume(state);
-        if (!state.available)
+        if (!impl_->volumeControlAvailable())
             impl_->volumePopup_.hide();
         if (changed) {
             impl_->requestFrame();
             impl_->flushRenderRequest();
         }
+    });
+}
+
+void TaskbarHost::setAudioMixer(const AudioMixerState& state) {
+    thread_->invoke([=, this]() mutable {
+        const bool wasAvailable = impl_->volumeControlAvailable();
+        impl_->audioMixer_ = state;
+        impl_->volumePopup_.setMixer(state);
+        impl_->mediaPopup.setAudioMixer(state);
+        const bool available = impl_->volumeControlAvailable();
+        if (!available)
+            impl_->volumePopup_.hide();
+        if (available != wasAvailable) {
+            impl_->requestFrame();
+            impl_->flushRenderRequest();
+        }
+    });
+}
+
+void TaskbarHost::setOtherAppVolumeCallback(std::function<void(OtherAppVolumeRequest)> cb) {
+    if (cb) {
+        // 主线程回调只保留一个待处理任务；每个应用只保留最新的请求。
+        struct PendingVolumes {
+            std::mutex mutex;
+            std::vector<OtherAppVolumeRequest> requests;
+        };
+        auto pending = std::make_shared<PendingVolumes>();
+        auto dispatch = callbacks_->onceCallback([pending, function = std::move(cb)] {
+            std::vector<OtherAppVolumeRequest> requests;
+            {
+                std::lock_guard<std::mutex> lock(pending->mutex);
+                requests.swap(pending->requests);
+            }
+            for (auto& request : requests)
+                function(std::move(request));
+        });
+        cb = [pending, dispatch = std::move(dispatch)](OtherAppVolumeRequest request) {
+            {
+                std::lock_guard<std::mutex> lock(pending->mutex);
+                auto existing = std::find_if(
+                    pending->requests.begin(), pending->requests.end(),
+                    [&](const OtherAppVolumeRequest& item) { return item.key == request.key; });
+                if (existing == pending->requests.end())
+                    pending->requests.push_back(std::move(request));
+                else if (request.revision > existing->revision)
+                    *existing = std::move(request);
+            }
+            dispatch();
+        };
+    }
+    thread_->invoke([=, this]() mutable {
+        impl_->volumePopup_.setOtherCallback(cb);
+        impl_->mediaPopup.setOtherAppVolumeCallback(std::move(cb));
     });
 }
 

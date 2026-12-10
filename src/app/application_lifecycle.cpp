@@ -135,6 +135,7 @@ void App::dispatchAppMessage(const MSG& msg) {
     if (msg.message == kMsgSmtcChanged) {
         onSmtcChanged();
     } else if (msg.message == kMsgAppVolumeChanged) {
+        appVolumeChangePending_->store(false, std::memory_order_release);
         pushAppVolume();
     } else if (msg.message == kMsgLyricReady) {
         playback_.onLyricReady(
@@ -427,8 +428,14 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     idle_.refreshIdleQuote(false);
     idle_.refreshTickTickTasks();
     refreshIdleWelcome();
-    appVolume_.setChangedCallback(
-        [window = appMessageHwnd_] { PostMessageW(window, kMsgAppVolumeChanged, 0, 0); });
+    appVolume_.setChangedCallback([window = appMessageHwnd_, pending = appVolumeChangePending_] {
+        if (pending->exchange(true, std::memory_order_acq_rel))
+            return;
+        if (!PostMessageW(window, kMsgAppVolumeChanged, 0, 0))
+            pending->store(false, std::memory_order_release);
+    });
+    appVolume_.setTrackOthers(settings_.showOtherAppVolumes_);
+    pushAppVolume();
 
     runtime_log::writef(L"%s started, waiting for QQ Music, NetEase Music, Soda Music, Spotify or "
                         L"Salt Player...",

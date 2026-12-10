@@ -402,6 +402,12 @@ void SettingsSections::createMediaControlRows() {
         state.hoverControls && !state.verticalTaskbar && state.hoverControlStyle == 0 &&
             !forcedHoverByMinimal,
         kRowTallH);
+    addHeader(kMediaPopupPage, L"音量");
+    Row& showOtherAppVolumes = addRow(
+        kMediaPopupPage, kIdShowOtherAppVolumes, ControlKind::Toggle, L"音量控制显示其他应用",
+        L"在内嵌控件的音量浮窗和媒体卡片中，同时调节其他正在播放的应用；不含系统主音量与系统声音。",
+        40.0f, kRowTallH);
+    showOtherAppVolumes.checked = state.showOtherAppVolumes;
 }
 
 void SettingsSections::createPlayerRows() {

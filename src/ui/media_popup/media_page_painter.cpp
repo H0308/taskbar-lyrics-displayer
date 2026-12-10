@@ -43,6 +43,14 @@ void drawMediaPet(const PagePaintContext& context, ID2D1DeviceContext* rt, float
 
 void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                       bool useCachedLayers) {
+    if (!rt)
+        return;
+    drawSource(context, rt);
+    drawMediaBody(context, rt, w, useCachedLayers);
+}
+
+void drawMediaBody(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
+                   bool useCachedLayers) {
     auto& media = context.media.media;
     auto& titleLayout = context.resources.titleLayout;
     auto& artistLayout = context.resources.artistLayout;
@@ -55,7 +63,6 @@ void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, f
 
     if (!rt)
         return;
-    drawSource(context, rt);
     if (!context.state.coverHidden)
         drawCover(context, rt, useCachedLayers);
     drawMediaTitles(context, rt, w, titleLayout, titleWidth, titleHeight, titleScrollOffset,

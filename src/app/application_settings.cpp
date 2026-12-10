@@ -1090,6 +1090,14 @@ void App::applySongToastSkipFullscreen(bool on) {
     saveSettings();
 }
 
+void App::applyShowOtherAppVolumes(bool on) {
+    settings_.showOtherAppVolumes_ = on;
+    logSettingBool(L"show-other-app-volumes", on);
+    saveSettings();
+    appVolume_.setTrackOthers(on);
+    pushAppVolume();
+}
+
 void App::applySongToastFollowMouseMonitor(bool follow) {
     settings_.songToastFollowMouseMonitor_ = follow;
     if (songToast_)
@@ -2545,6 +2553,7 @@ SettingsState App::currentSettingsState() const {
     st.hoverControlStyle = settings_.hoverControlStyle_ == HoverControlStyle::Popup ? 1 : 0;
     st.inlineControlDisplayMode =
         settings_.inlineControlDisplayMode_ == InlineControlDisplayMode::Always ? 1 : 0;
+    st.showOtherAppVolumes = settings_.showOtherAppVolumes_;
     st.floatingCardTrigger = settings_.floatingCardTrigger_ == MediaPopupTrigger::Click ? 1 : 0;
     st.floatingCardBackground = static_cast<int>(settings_.floatingCardBackground_);
     st.floatingCardBackgroundColor = effectiveFloatingCardBackgroundColor();
@@ -2755,6 +2764,7 @@ SettingsActions App::buildSettingsActions() {
     act.onHoverControls = [this](bool on) { applyHoverControls(on); };
     act.onHoverControlStyle = [this](int style) { applyHoverControlStyle(style); };
     act.onInlineControlDisplayMode = [this](int mode) { applyInlineControlDisplayMode(mode); };
+    act.onShowOtherAppVolumes = [this](bool on) { applyShowOtherAppVolumes(on); };
     act.onFloatingCardTrigger = [this](int mode) { applyFloatingCardTrigger(mode); };
     act.onFloatingCardBackground = [this](int mode) { applyFloatingCardBackground(mode); };
     act.onFloatingCardBackgroundColor = [this](COLORREF color) {

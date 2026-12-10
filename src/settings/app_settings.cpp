@@ -623,6 +623,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     inlineControlDisplayMode_ = j.value("inlineControlDisplayMode", 0) == 1
                                     ? InlineControlDisplayMode::Always
                                     : InlineControlDisplayMode::Hover;
+    showOtherAppVolumes_ = j.value("showOtherAppVolumes", false);
     const int floatingCardTrigger = j.value("floatingCardTrigger", j.value("mediaPopupTrigger", 0));
     floatingCardTrigger_ =
         floatingCardTrigger == 1 ? MediaPopupTrigger::Click : MediaPopupTrigger::Hover;
@@ -1046,6 +1047,7 @@ nlohmann::json AppSettings::toJson() const {
     j["hoverControlStyle"] = hoverControlStyle_ == HoverControlStyle::Popup ? 1 : 0;
     j["inlineControlDisplayMode"] =
         inlineControlDisplayMode_ == InlineControlDisplayMode::Always ? 1 : 0;
+    j["showOtherAppVolumes"] = showOtherAppVolumes_;
     j["floatingCardTrigger"] = floatingCardTrigger_ == MediaPopupTrigger::Click ? 1 : 0;
     j["floatingCardBackground"] =
         floatingCardBackground_ == MediaPopupBackground::Frosted     ? "frosted"

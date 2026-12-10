@@ -187,6 +187,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Control;
     case kIdInlineControlDisplayMode:
         return Kind::Eye;
+    case kIdShowOtherAppVolumes:
+        return Kind::Apps;
     // 识别播放器
     case kIdGenericSmtcEnabled:
         return Kind::MediaSession;

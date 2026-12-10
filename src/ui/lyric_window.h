@@ -106,6 +106,9 @@ public:
     // 应用音量：state 由宿主缓存展示；用户请求携带版本，回写沿用该版本。
     virtual void setAppVolume(const AppVolumeState& state) = 0;
     virtual void setAppVolumeCallback(std::function<void(AppVolumeRequest)> cb) = 0;
+    // 其他应用的音量（设置「音量控制显示其他应用」）；请求按应用分组键携带各自版本。
+    virtual void setAudioMixer(const AudioMixerState& state) = 0;
+    virtual void setOtherAppVolumeCallback(std::function<void(OtherAppVolumeRequest)> cb) = 0;
 
     virtual std::vector<LyricLine> lyrics() const = 0;
 
