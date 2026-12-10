@@ -119,6 +119,7 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
         floatingPanel ? monitor->floating.panelHeaderVisible && settings.albumCoverVisible_
                       : !floatingBar && settings.albumCoverVisible_;
     result.songTransitionEnabled = settings.songTransitionEnabled_;
+    result.songTransitionStyle = settings.songTransitionStyle_;
     result.platformIconVisible = settings.platformIconVisible_;
     result.contextMenuEnabled = settings.taskbarContextMenuEnabled_;
     result.fontColors = {context.playedColor, context.lyricAppearance.unplayed,

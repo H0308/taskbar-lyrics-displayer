@@ -80,6 +80,7 @@ using taskbar_detail::VerticalLayout;
 #include "platform_icon.h"
 #include "progress_popup.h"
 #include "settings_icons.h"
+#include "song_transition.h"
 #include "volume_popup.h"
 
 #include <d2d1.h>
@@ -158,7 +159,6 @@ constexpr float kVerticalMinLengthDip = 220.0f;
 
 constexpr float kLyricTransitionMs = 280.0f;         // 相邻歌词上下切换时长
 constexpr float kSceneTransitionMs = taskbar_detail::SceneTransition::kDurationMs;
-constexpr float kSongTransitionMs = 220.0f;          // 切歌时新内容滑入时长
 constexpr float kSongTransitionTravelDip = 24.0f;    // 切歌时新内容的水平入场距离
 constexpr float kLyricPreviewGap = 3.0f;             // 普通双行模式的核心行与下一行间距
 constexpr float kLyricPreviewOpacity = 0.90f;        // 下一行预览透明度
@@ -359,8 +359,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         hoverTip_.hide();
         sourceWheelRemainder_ = 0;
         const UpdateScope update(*this);
+        // 关闭切歌动画或更换样式时撤下进行中的转场，新样式从下一次切歌开始。
         const bool disableSongTransition =
-            !value.songTransitionEnabled && (!appearance_ || appearance_->songTransitionEnabled);
+            (!value.songTransitionEnabled &&
+             (!appearance_ || appearance_->songTransitionEnabled)) ||
+            (appearance_ && appearance_->songTransitionStyle != value.songTransitionStyle);
         applyTextAppearance(value);
         applyPopupAppearance(value);
         applyPlaybackVisualAppearance(value);
@@ -400,6 +403,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void applyPopupAppearance(const TaskbarAppearance& value) {
         if (!appearance_ || appearance_->songTransitionEnabled != value.songTransitionEnabled)
             mediaPopup.setSongTransitionEnabled(value.songTransitionEnabled);
+        if (!appearance_ || appearance_->songTransitionStyle != value.songTransitionStyle)
+            mediaPopup.setSongTransitionStyle(value.songTransitionStyle);
         if (!appearance_ || appearance_->controlsOnHover != value.controlsOnHover)
             setControlsOnHover(value.controlsOnHover);
         if (!appearance_ || appearance_->hoverControlStyle != value.hoverControlStyle)
@@ -814,6 +819,20 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         bool finishRequested = false;
     };
     std::optional<SongContentTransition> songContentTransition_;
+    // 淡化、擦除、封面翻转：上一帧画面作为合成覆盖层盖在新内容上。
+    // 封面翻转期间根内容不画封面，由覆盖层的入场翻转层承载新封面。
+    struct SongOverlayTransition {
+        ULONGLONG startMs = 0;
+        bool installed = false;
+        bool hideCover = false;
+        bool coverRecorded = false;
+        D2D1_RECT_F cover{};
+        float coverRadius = 0.0f;
+        // 到时后先提交一帧带封面的根内容，再在下一次定时器撤层，避免封面短暂缺失。
+        bool finishing = false;
+        bool finishPresented = false;
+    };
+    std::optional<SongOverlayTransition> songOverlay_;
     bool songRootAnimationInstalled_ = false;
     int lastPxW_ = 0;
     int lastPxH_ = 0;
@@ -875,7 +894,24 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void setSongTransitionPending(bool pending) { renderState_.setSongTransitionPending(pending); }
 
     bool usesSongContentTransition() const {
-        return isExpandedView() || (!isVerticalTaskbar() && embeddedResourceVisible());
+        return !songTransitionUsesOutgoingFrame() &&
+               (isExpandedView() || (!isVerticalTaskbar() && embeddedResourceVisible()));
+    }
+
+    SongTransitionStyle songTransitionStyle() const {
+        return appearance_ ? appearance_->songTransitionStyle : SongTransitionStyle::Slide;
+    }
+
+    bool songTransitionUsesOutgoingFrame() const {
+        return song_transition::usesOutgoingFrame(songTransitionStyle());
+    }
+
+    float songTransitionDurationMs() const {
+        return song_transition::durationMs(songTransitionStyle());
+    }
+
+    bool songCoverFlipHidesCover() const {
+        return songOverlay_ && songOverlay_->hideCover && !songOverlay_->finishing;
     }
 
     bool immersiveSongContentLayerActive() const {
@@ -1067,7 +1103,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             startFrameTimer();
         } else {
             stopFrameTimer();
-            clearImmersiveSongContentTransition();
+            clearSongTransitionLayers();
             if (hwnd)
                 ShowWindow(hwnd, SW_HIDE);
             if (isAppBarView())
@@ -2540,7 +2576,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (change.styleChanged || change.barScaleChanged || change.barSecondaryScaleChanged ||
             change.orientationChanged || change.panelScaleChanged) {
             resetLyricTransition();
-            clearImmersiveSongContentTransition();
+            clearSongTransitionLayers();
             if (change.orientationChanged) {
                 resetRootVisual();
                 verticalLyricColumns_ = {};
@@ -2984,7 +3020,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         cancelSceneWindowResize();
         setSongTransitionPending(false);
         resetRootVisual();
-        clearImmersiveSongContentTransition();
+        clearSongTransitionLayers();
         renderer.clearTransitionLayers();
         clearLyricDCompState();
         mouseOver_ = false;
@@ -3366,7 +3402,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             renderer.clearTransitionLayers();
             clearLyricDCompState();
         }
-        clearImmersiveSongContentTransition();
+        clearSongTransitionLayers();
         requestInvalidation(RenderInvalidation::Text);
         requestFrameAndFlush();
     }
@@ -3741,7 +3777,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if ((hadImmersivePress || hadToolPress) && GetCapture() == hwnd)
             ReleaseCapture();
         resetRootVisual();
-        clearImmersiveSongContentTransition();
+        clearSongTransitionLayers();
         if (previousMode == TaskbarViewMode::AppBar)
             unregisterAppBar();
         if (destroying_)
@@ -3937,7 +3973,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             resourcePanel_.triggerTransientLabels(monotonicNowMs());
         if (placementChanged) {
             resetLyricTransition();
-            clearImmersiveSongContentTransition();
+            clearSongTransitionLayers();
         }
         if (fontChanged || hideLabelsChanged || isVerticalTaskbar())
             recreateResourceFormat(); // 字号、标签显示或竖向窄栏拟合依赖已启用指标，必须清缓存重建
@@ -4274,10 +4310,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         setSongTransitionPending(songChanged && frame.visible && !isMinimalMode() &&
                                  !isStoppedMode() && clientAnimations_ && !isFloatingView() &&
                                  (!appearance_ || appearance_->songTransitionEnabled));
-        // 叠放卡片只在封面槽内换卡；沉浸整卡转场使用合成层快照，期间不再单独换卡。
+        // 叠放卡片只在封面槽内换卡；沉浸整卡转场使用合成层快照、封面翻转由覆盖层
+        // 承载新封面，这两种情况都不再单独换卡。
         if (songChanged && frame.visible && albumCoverEffect_ == AlbumCoverEffect::Stack &&
             albumCoverVisible_ && clientAnimations_ && !isStoppedMode() &&
-            !(isSongTransitionPending() && usesSongContentTransition())) {
+            !(isSongTransitionPending() &&
+              (usesSongContentTransition() ||
+               songTransitionStyle() == SongTransitionStyle::CoverFlip))) {
             coverEffect_.startShuffle(monotonicNowMs());
             requestFrame();
         }
@@ -5142,7 +5181,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         compactTaskbarHeight_ = compactHeight;
         resetLyricTransition();
-        clearImmersiveSongContentTransition();
+        clearSongTransitionLayers();
         releaseSpectrumEffectResources();
         recreateFormats();
         requestInvalidation(
@@ -5342,6 +5381,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         drawTargetOverride_ = nullptr;
         renderState_.setDeviceResourcePhase(RenderState::DeviceResourcePhase::Uninitialized);
         songContentTransition_.reset();
+        songOverlay_.reset();
         songRootAnimationInstalled_ = false;
         clearLyricDCompState();
         requestInvalidation(
@@ -7036,8 +7076,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     void cancelSongTransition() {
         setSongTransitionPending(false);
-        if (!songRootAnimationInstalled_ && !songContentTransition_)
+        if (!songRootAnimationInstalled_ && !songContentTransition_ && !songOverlay_)
             return;
+        clearSongOverlayTransition();
         if (songRootAnimationInstalled_)
             resetRootVisual();
         if (immersiveSongContentLayerActive())
@@ -7060,13 +7101,119 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         songContentTransition_.reset();
     }
 
+    // 覆盖层撤除随下一次 present 提交；封面翻转被打断时需要补一帧带封面的根内容。
+    void clearSongOverlayTransition() {
+        if (!songOverlay_)
+            return;
+        renderer.clearOutgoingFrame();
+        const bool coverHidden = songOverlay_->hideCover;
+        songOverlay_.reset();
+        if (coverHidden)
+            requestFrame();
+    }
+
+    // 模式、尺寸、字体等变化时撤下所有切歌转场层，内容直接显示最终状态。
+    void clearSongTransitionLayers() {
+        clearImmersiveSongContentTransition();
+        clearSongOverlayTransition();
+    }
+
+    // 绘制新一帧之前保存上一帧画面；截取失败时本次切歌直接替换内容。
+    void prepareSongOverlayTransition() {
+        if (!isSongTransitionPending() || !songTransitionUsesOutgoingFrame() || isMinimalMode() ||
+            isFloatingView())
+            return;
+        renderer.clearOutgoingFrame();
+        songOverlay_.reset();
+        if (!renderer.captureOutgoingFrame())
+            return;
+        songOverlay_ = SongOverlayTransition{};
+        songOverlay_->hideCover = songTransitionStyle() == SongTransitionStyle::CoverFlip;
+    }
+
+    void recordSongFlipCover(float x, float y, float size, float radius) {
+        songOverlay_->cover = D2D1::RectF(x, y, x + size, y + size);
+        songOverlay_->coverRadius = radius;
+        songOverlay_->coverRecorded = true;
+    }
+
+    // 新帧绘制完成、Present 之前挂载覆盖层，使旧画面与新内容随同一次提交生效。
+    void installSongOverlayTransition() {
+        auto& overlay = *songOverlay_;
+        CompositionRenderer::OutgoingFrameAnimation animation;
+        animation.durationSec = songTransitionDurationMs() / 1000.0f;
+        switch (songTransitionStyle()) {
+        case SongTransitionStyle::Wipe:
+            animation.effect = isVerticalTaskbar()
+                                   ? CompositionRenderer::OutgoingFrameEffect::WipeVertical
+                                   : CompositionRenderer::OutgoingFrameEffect::WipeHorizontal;
+            break;
+        case SongTransitionStyle::CoverFlip:
+            animation.effect = CompositionRenderer::OutgoingFrameEffect::Flip;
+            break;
+        default:
+            animation.effect = CompositionRenderer::OutgoingFrameEffect::Fade;
+            break;
+        }
+        bool flipInReady = false;
+        if (overlay.hideCover && overlay.coverRecorded) {
+            const float s = scale();
+            animation.flipRect = {static_cast<LONG>(std::floor(overlay.cover.left * s)),
+                                  static_cast<LONG>(std::floor(overlay.cover.top * s)),
+                                  static_cast<LONG>(std::ceil(overlay.cover.right * s)),
+                                  static_cast<LONG>(std::ceil(overlay.cover.bottom * s))};
+            if (ID2D1DeviceContext* coverRt = renderer.beginOutgoingFlipInDraw()) {
+                ID2D1DeviceContext* previousTarget = std::exchange(drawTargetOverride_, coverRt);
+                const float size = overlay.cover.right - overlay.cover.left;
+                drawAlbumCover(coverRt, overlay.cover.left, overlay.cover.top, size,
+                               overlay.coverRadius);
+                drawPlatformIcon(overlay.cover.left, overlay.cover.top, size);
+                drawTargetOverride_ = previousTarget;
+                flipInReady = renderer.endOutgoingFlipInDraw(coverRt);
+            }
+            if (!flipInReady)
+                animation.flipRect = {};
+        }
+        if (!renderer.animateOutgoingFrame(animation)) {
+            clearSongOverlayTransition();
+            return;
+        }
+        overlay.installed = true;
+        overlay.startMs = monotonicNowMs();
+        // 没有封面可翻转时只保留淡化部分；本帧已省略封面，需要补画一帧。
+        if (overlay.hideCover && !flipInReady) {
+            overlay.hideCover = false;
+            requestFrame();
+        }
+    }
+
+    void finishSongOverlayTransitionIfNeeded() {
+        if (!songOverlay_ || !songOverlay_->installed)
+            return;
+        if (songOverlay_->finishing) {
+            if (!songOverlay_->finishPresented)
+                return;
+            renderer.clearOutgoingFrame();
+            songOverlay_.reset();
+            requestFrame();
+            return;
+        }
+        const ULONGLONG now = monotonicNowMs();
+        if (now < songOverlay_->startMs ||
+            now - songOverlay_->startMs <
+                static_cast<ULONGLONG>(std::ceil(songTransitionDurationMs())))
+            return;
+        songOverlay_->finishing = true;
+        requestFrame();
+    }
+
     void finishImmersiveSongContentTransitionIfNeeded() {
         if (!immersiveSongContentLayerActive() || songContentTransition_->finishRequested)
             return;
         const ULONGLONG now = monotonicNowMs();
         if (now < songContentTransition_->startMs ||
             now - songContentTransition_->startMs <
-                static_cast<ULONGLONG>(std::ceil(kSongTransitionMs)))
+                static_cast<ULONGLONG>(std::ceil(songTransitionDurationMs())))
             return;
         renderer.clearTransitionLayers();
         songContentTransition_.reset();
@@ -7075,8 +7222,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     // D2D 回退路径：沉浸模式的遮罩、控件和频谱保持静止，只把封面、歌曲信息
-    // 和歌词作为一组内容在 D2D 坐标系内滑入。
-    bool applyImmersiveSongContentTransform(ID2D1DeviceContext* rt) {
+    // 和歌词作为一组内容在 D2D 坐标系内滑入或缩放入场。
+    bool applyImmersiveSongContentTransform(ID2D1DeviceContext* rt, float w, float h) {
         if (!rt || !usesSongContentTransition() || !songContentTransition_ ||
             songContentTransition_->compositorLayer)
             return false;
@@ -7085,13 +7232,25 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (now < songContentTransition_->startMs)
             now = songContentTransition_->startMs;
         const float progress = std::clamp(
-            static_cast<float>(now - songContentTransition_->startMs) / kSongTransitionMs, 0.0f,
-            1.0f);
+            static_cast<float>(now - songContentTransition_->startMs) /
+                songTransitionDurationMs(),
+            0.0f, 1.0f);
         if (progress >= 1.0f) {
             songContentTransition_.reset();
             return false;
         }
 
+        if (songTransitionStyle() == SongTransitionStyle::Zoom) {
+            const float remaining = 1.0f - progress;
+            const float eased = 1.0f - remaining * remaining * remaining;
+            const float zoom =
+                song_transition::kZoomFromScale + (1.0f - song_transition::kZoomFromScale) * eased;
+            const float centerX =
+                (embeddedResourceLeftOffset() + w - embeddedResourceRightExtra()) * 0.5f;
+            rt->SetTransform(
+                D2D1::Matrix3x2F::Scale(zoom, zoom, D2D1::Point2F(centerX, h * 0.5f)));
+            return true;
+        }
         const float offset = kSongTransitionTravelDip * (1.0f - smoothStep(progress));
         rt->SetTransform(D2D1::Matrix3x2F::Translation(offset, 0.0f));
         return true;
@@ -7279,7 +7438,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             renderer.clearTransitionLayers();
             clearLyricDCompState();
         }
-        clearImmersiveSongContentTransition();
+        clearSongTransitionLayers();
         requestFrameAndFlush();
     }
 
@@ -8370,15 +8529,24 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 // 展开视图的根视觉只承载沉浸模式显隐过渡，切歌不能把它复位。
                 if (!isExpandedView())
                     resetRootVisual();
-                if (!isMinimalMode() && !usesSongContentTransition()) {
-                    const float travel = kSongTransitionTravelDip * scale();
-                    const bool vertical = isVerticalTaskbar();
-                    const float fromX = vertical ? 0.0f : travel;
-                    const float fromY =
-                        vertical ? (taskbarEdge_ == ABE_LEFT ? -travel : travel) : 0.0f;
-                    songRootAnimationInstalled_ =
-                        renderer.animateRoot(fromX, 0.0f, fromY, 0.0f, 0.0f, 1.0f,
-                                             kSongTransitionMs / 1000.0f);
+                if (!isMinimalMode() && songOverlay_ && !songOverlay_->installed) {
+                    installSongOverlayTransition();
+                } else if (!isMinimalMode() && !usesSongContentTransition() &&
+                           !songTransitionUsesOutgoingFrame()) {
+                    const float durationSec = songTransitionDurationMs() / 1000.0f;
+                    if (songTransitionStyle() == SongTransitionStyle::Zoom) {
+                        songRootAnimationInstalled_ = renderer.animateRootScale(
+                            song_transition::kZoomFromScale, lastPxW_ * 0.5f, lastPxH_ * 0.5f,
+                            0.0f, durationSec);
+                    } else {
+                        const float travel = kSongTransitionTravelDip * scale();
+                        const bool vertical = isVerticalTaskbar();
+                        const float fromX = vertical ? 0.0f : travel;
+                        const float fromY =
+                            vertical ? (taskbarEdge_ == ABE_LEFT ? -travel : travel) : 0.0f;
+                        songRootAnimationInstalled_ = renderer.animateRoot(
+                            fromX, 0.0f, fromY, 0.0f, 0.0f, 1.0f, durationSec);
+                    }
                     if (!songRootAnimationInstalled_)
                         resetRootVisual();
                 }
@@ -8389,6 +8557,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 return false;
             }
             runtime_log::recordTaskbarFrame(reinterpret_cast<uintptr_t>(hwnd), frameDisplayName_, displayRefreshHz_);
+            if (songOverlay_ && songOverlay_->finishing)
+                songOverlay_->finishPresented = true;
             // 只有真正 Present 成功后才消费该阶段；设备丢失时保留 Pending，
             // 下一次资源重建仍会以同一首歌的完整帧启动转场。
             if (finishSongContent && startSongTransition) {
@@ -8439,8 +8609,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             scene_ != DisplayScene::Idle && scene_ != DisplayScene::NoPlayback;
         if (layout.coverSize > 0.0f && playbackScene) {
             const float s = layout.coverSize;
-            drawAlbumCover(rt, layout.coverX, layout.coverY, s, std::min(4.0f, s * 0.18f));
-            drawPlatformIcon(layout.coverX, layout.coverY, layout.coverSize);
+            const float radius = std::min(4.0f, s * 0.18f);
+            if (songCoverFlipHidesCover()) {
+                recordSongFlipCover(layout.coverX, layout.coverY, s, radius);
+            } else {
+                drawAlbumCover(rt, layout.coverX, layout.coverY, s, radius);
+                drawPlatformIcon(layout.coverX, layout.coverY, layout.coverSize);
+            }
         }
 
         const float infoHeight = layout.songInfo.bottom - layout.songInfo.top;
@@ -8595,6 +8770,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 requestLyricDCompEnd();
             if (songContentTransition_ && songContentTransition_->compositorLayer)
                 clearImmersiveSongContentTransition();
+            clearSongOverlayTransition();
             if (vertical && pxW != lastPxW_) {
                 requestInvalidation(RenderInvalidation::SongInfo);
                 recreateResourceFormat();
@@ -8663,6 +8839,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             renderFloatingIsland(dip(pxW), dip(pxH), invalidation);
             return;
         }
+
+        prepareSongOverlayTransition();
 
         if (vertical) {
             if (isInvalidated(RenderInvalidation::Text) ||
@@ -8789,7 +8967,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         bool contentTransitionActive = false;
         if (!compositorSongContent) {
-            contentTransitionActive = applyImmersiveSongContentTransform(rt);
+            contentTransitionActive = applyImmersiveSongContentTransform(rt, w, h);
         }
 
         // 左侧封面
@@ -8797,7 +8975,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             float s = coverSize();
             float coverX = songContentLeft + kCoverPadding;
             float coverY = (h - s) * 0.5f;
-            if (albumCoverVisible_ && !idleScene) {
+            if (albumCoverVisible_ && !idleScene && songCoverFlipHidesCover()) {
+                recordSongFlipCover(coverX, coverY, s, 4.0f);
+            } else if (albumCoverVisible_ && !idleScene) {
                 drawAlbumCover(rt, coverX, coverY, s, 4.0f);
                 // 平台图标必须在封面之后绘制，保证它位于专辑封面的最顶层。
                 drawPlatformIcon(coverX, coverY, s);
@@ -8984,11 +9164,20 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 layerReady = renderer.endTransitionLayerDraw(0, layerRt);
             }
             if (layerReady) {
-                const float travelPx = kSongTransitionTravelDip * scale();
-                layerReady = renderer.animateTransitionLayerX(
-                    0, travelPx, 0.0f, 0.0f, 1.0f, 1.0f, kSongTransitionMs / 1000.0f,
-                    clipSongContent && !embeddedResourceAtStart() ? songContentRight * scale()
-                                                                  : 0.0f);
+                const float durationSec = songTransitionDurationMs() / 1000.0f;
+                const float clipRight = clipSongContent && !embeddedResourceAtStart()
+                                            ? songContentRight * scale()
+                                            : 0.0f;
+                if (songTransitionStyle() == SongTransitionStyle::Zoom) {
+                    layerReady = renderer.animateTransitionLayerScale(
+                        0, song_transition::kZoomFromScale,
+                        (songContentLeft + songContentRight) * 0.5f * scale(), h * 0.5f * scale(),
+                        0.0f, durationSec, clipRight);
+                } else {
+                    const float travelPx = kSongTransitionTravelDip * scale();
+                    layerReady = renderer.animateTransitionLayerX(
+                        0, travelPx, 0.0f, 0.0f, 1.0f, 1.0f, durationSec, clipRight);
+                }
             }
             if (layerReady && songContentTransition_) {
                 songContentTransition_->compositorLayer = true;
@@ -9023,7 +9212,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 if (clipSongContent)
                     rt->PushAxisAlignedClip(D2D1::RectF(songContentLeft, 0.0f, songContentRight, h),
                                             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                contentTransitionActive = applyImmersiveSongContentTransform(rt);
+                contentTransitionActive = applyImmersiveSongContentTransform(rt, w, h);
                 // 失败回退时仍需绘制歌曲内容；这里复用与快照相同的绘制入口，
                 // 避免回退路径和正常路径再次产生视觉差异。
                 drawHorizontalSongContent(rt, w, h, leftW, lyricAreaX, lyricAreaW, lyricBlockH,
@@ -9308,7 +9497,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             releaseCoverBackgroundResources();
             // 切歌转场只改变合成器根视觉；进入极简时立即恢复到静止位置。
             setSongTransitionPending(false);
-            clearImmersiveSongContentTransition();
+            clearSongTransitionLayers();
             resetRootVisual();
         }
         if (mode == RenderMode::Stopped) {
@@ -9449,6 +9638,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (spectrumVisible_ && spectrumReader_)
             spectrum_.setBands(spectrumReader_());
         finishImmersiveSongContentTransitionIfNeeded();
+        finishSongOverlayTransitionIfNeeded();
         // TrafficMonitor 可能在两次渲染之间调整自己的任务栏子窗口 Z 序；
         // 即使当前画面静止，也要及时把沉浸宿主恢复到最上层。
         ensureImmersiveZOrder();

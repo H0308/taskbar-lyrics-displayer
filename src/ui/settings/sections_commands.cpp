@@ -438,8 +438,15 @@ void SettingsSections::handleCommand(int id, int option) {
     case kIdSongTransitionEnabled:
         row->checked = !row->checked;
         state.songTransitionEnabled = row->checked;
+        if (auto* style = findRow(kIdSongTransitionStyle))
+            style->enabled = row->checked;
         if (actions.onSongTransitionEnabled)
             actions.onSongTransitionEnabled(row->checked);
+        break;
+    case kIdSongTransitionStyle:
+        state.songTransitionStyle = std::clamp(row->selected, 0, 4);
+        if (actions.onSongTransitionStyle)
+            actions.onSongTransitionStyle(state.songTransitionStyle);
         break;
     case kIdTaskbarMonitor:
         if (state.multiMonitorConnected && actions.onChooseTaskbarMonitor)

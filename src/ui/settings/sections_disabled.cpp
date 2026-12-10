@@ -332,6 +332,9 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return requireOption(kIdFloatingCardBackground, L"磨砂玻璃");
     }
 
+    case kIdSongTransitionStyle:
+        return requireOn(kIdSongTransitionEnabled);
+
     case kIdSongToastDuration:
     case kIdSongToastSkipFullscreen:
     case kIdSongToastPosition:

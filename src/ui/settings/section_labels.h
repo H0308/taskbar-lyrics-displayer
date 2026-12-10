@@ -288,6 +288,7 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Search;
     // 切歌行为
     case kIdSongTransitionEnabled:
+    case kIdSongTransitionStyle:
         return Kind::Transition;
     case kIdSongToast:
         return Kind::Toast;

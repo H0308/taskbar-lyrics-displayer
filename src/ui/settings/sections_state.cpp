@@ -604,6 +604,10 @@ void SettingsSections::syncSongToastRows(const SettingsState& s) {
     const bool minimal = s.renderMode == kRenderModeMinimal;
     if (auto* row = findRow(kIdSongTransitionEnabled))
         row->checked = s.songTransitionEnabled;
+    if (auto* row = findRow(kIdSongTransitionStyle)) {
+        row->selected = std::clamp(s.songTransitionStyle, 0, 4);
+        row->enabled = s.songTransitionEnabled;
+    }
     if (auto* row = findRow(kIdSongToast)) {
         row->checked = minimal ? false : s.songToastEnabled;
         row->enabled = !minimal;

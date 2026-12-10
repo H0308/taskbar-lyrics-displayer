@@ -56,7 +56,8 @@ void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, f
     if (!rt)
         return;
     drawSource(context, rt);
-    drawCover(context, rt, useCachedLayers);
+    if (!context.state.coverHidden)
+        drawCover(context, rt, useCachedLayers);
     drawMediaTitles(context, rt, w, titleLayout, titleWidth, titleHeight, titleScrollOffset,
                     artistLayout, artistWidth, artistHeight, artistScrollOffset);
     drawMediaPet(context, rt, w);

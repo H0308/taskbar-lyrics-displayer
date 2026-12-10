@@ -224,6 +224,14 @@ void App::applySongTransitionEnabled(bool on) {
     commitAppearanceSettings();
 }
 
+void App::applySongTransitionStyle(int style) {
+    const int clamped =
+        std::clamp(style, 0, static_cast<int>(SongTransitionStyle::CoverFlip));
+    settings_.songTransitionStyle_ = static_cast<SongTransitionStyle>(clamped);
+    logSettingInt(L"song-transition-style", clamped);
+    commitAppearanceSettings();
+}
+
 void App::applyAppBarEdgeForMonitor(const std::wstring& deviceName, int edge) {
     const AppBarEdge targetEdge = edge == 1 ? AppBarEdge::Bottom : AppBarEdge::Top;
     const auto displays = enumerateTaskbarDisplays();
@@ -2456,6 +2464,7 @@ SettingsState App::currentSettingsState() const {
     st.spectrumHostAvailable = editingProfile.viewMode != TaskbarViewMode::Floating;
     st.taskbarViewMode = static_cast<int>(editingProfile.viewMode);
     st.songTransitionEnabled = settings_.songTransitionEnabled_;
+    st.songTransitionStyle = static_cast<int>(settings_.songTransitionStyle_);
     st.taskbarMonitorLabel = taskbarMonitorLabel();
     st.mediaSessionAlive = monitor.snapshot().sessionAlive;
     st.appBarEdge = editingProfile.appBarEdge == AppBarEdge::Bottom ? 1 : 0;
@@ -2649,6 +2658,7 @@ SettingsActions App::buildSettingsActions() {
     act.onCoverEffect = [this](AlbumCoverEffect effect) { applyCoverEffect(effect); };
     act.onTaskbarViewMode = [this](int mode) { applyTaskbarViewMode(mode); };
     act.onSongTransitionEnabled = [this](bool on) { applySongTransitionEnabled(on); };
+    act.onSongTransitionStyle = [this](int style) { applySongTransitionStyle(style); };
     act.onChooseTaskbarMonitor = [this] { showTaskbarMonitorMenu(); };
     act.onMonitorEnabled = [this](bool on) { applyMonitorEnabled(on); };
     act.onApplyMonitorSettingsToAll = [this] { applyMonitorSettingsToAll(); };

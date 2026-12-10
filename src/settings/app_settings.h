@@ -89,6 +89,7 @@ struct AppSettings {
     TaskbarAnchorEdge taskbarAnchorEdge_ = TaskbarAnchorEdge::End;
     TaskbarViewMode taskbarViewMode_ = TaskbarViewMode::Embedded;
     bool songTransitionEnabled_ = true;
+    SongTransitionStyle songTransitionStyle_ = SongTransitionStyle::Slide;
     std::wstring taskbarMonitorId_;
     AppBarEdge appBarEdge_ = AppBarEdge::Top;
     int immersiveBackgroundBlur_ = 88;

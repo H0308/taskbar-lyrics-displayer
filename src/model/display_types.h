@@ -30,6 +30,15 @@ enum class AlbumCoverEffect {
     Progress,
 };
 
+// 切歌内容转场样式。横向滑入保持原默认行为；淡化、擦除和翻转由上一首画面过渡到新内容。
+enum class SongTransitionStyle {
+    Slide,
+    Zoom,
+    Crossfade,
+    Wipe,
+    CoverFlip,
+};
+
 enum class LyricAlignment {
     Left,
     Center,

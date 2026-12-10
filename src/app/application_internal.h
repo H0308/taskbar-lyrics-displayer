@@ -550,6 +550,7 @@ private:
     void applyTaskbarViewMode(int mode);
     void applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mode);
     void applySongTransitionEnabled(bool on);
+    void applySongTransitionStyle(int style);
 
     void applyAppBarEdge(int edge);
     void applyAppBarEdgeForMonitor(const std::wstring& deviceName, int edge);

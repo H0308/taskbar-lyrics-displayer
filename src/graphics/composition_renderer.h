@@ -7,6 +7,7 @@
 #include <dxgi1_2.h>
 #include <dcomp.h>
 #include <dwrite.h>
+#include <wrl/client.h>
 
 #include <memory>
 #include <cstdint>
@@ -98,12 +99,21 @@ public:
                                     float clipFromBottom, float clipToBottom,
                                     float durationSec, float fromOpacity = 1.0f,
                                     float toOpacity = 1.0f);
+    // 缩放入场：层定位在原点，以 (centerX, centerY) 物理像素为中心从 fromScale 放大到 1，
+    // 同时从 fromOpacity 淡入；clipRight 大于 0 时固定层的右裁剪边。
+    bool animateTransitionLayerScale(int index, float fromScale, float centerX, float centerY,
+                                     float fromOpacity, float durationSec,
+                                     float clipRight = 0.0f);
     void clearTransitionLayers();
     // 弹出式宿主的根视觉动画：只改变合成器位移和透明度，不触发布局。
     enum class RootAnimationCurve { SmoothStep, EaseOutQuadratic, EaseOutCubic };
     bool animateRoot(float fromX, float toX, float fromY, float toY,
                      float fromOpacity, float toOpacity, float durationSec,
                      RootAnimationCurve curve = RootAnimationCurve::SmoothStep);
+    // 根视觉缩放入场：以 (centerX, centerY)（根视觉坐标，物理像素）为中心从 fromScale
+    // 放大到 1，同时淡入；resetRoot() 撤除缩放。
+    bool animateRootScale(float fromScale, float centerX, float centerY, float fromOpacity,
+                          float durationSec);
     void resetRoot();
     // 直接设置根视觉透明度（取消其上的透明度动画），不改变位移。
     void setRootOpacity(float opacity);
@@ -120,6 +130,27 @@ public:
     // 转场层仍受原圆角裁剪。
     bool setRootShadow(int padding, float top, float bottom, float cornerRadius, float opacity,
                        int contentOffsetX, int contentOffsetY);
+
+    // 旧画面覆盖层：在绘制新一帧之前调用 captureOutgoingFrame() 保存当前上屏画面，
+    // 新帧绘制完成后 animateOutgoingFrame() 把它作为最上层合成层盖在新内容上，
+    // 由合成器按刷新率淡出、擦除或翻转。交换链模式读取最近一次 Present 的缓冲；
+    // 合成表面模式直接接管旧表面，下一次绘制改用新表面。覆盖层的挂载与撤除
+    // 都随调用方下一次 present()/commit() 提交。
+    enum class OutgoingFrameEffect { Fade, WipeHorizontal, WipeVertical, Flip };
+    struct OutgoingFrameAnimation {
+        OutgoingFrameEffect effect = OutgoingFrameEffect::Fade;
+        float durationSec = 0.0f;
+        // Flip 专用（物理像素）：旧画面中该区域绕竖轴转出，入场层同位置转入，
+        // 其余部分淡出；区域为空时按 Fade 处理。
+        RECT flipRect{};
+    };
+    bool captureOutgoingFrame();
+    // Flip 入场层：与旧画面同尺寸的透明表面，调用方按窗口坐标（DIP）绘制转入的内容。
+    ID2D1DeviceContext* beginOutgoingFlipInDraw();
+    bool endOutgoingFlipInDraw(ID2D1DeviceContext* dc);
+    bool animateOutgoingFrame(const OutgoingFrameAnimation& animation);
+    void clearOutgoingFrame();
+
     bool commit();
     // 等待上一批 DComposition 命令被合成器处理完，用于交换链与覆盖层交接。
     void waitForCommitCompletion();
@@ -156,6 +187,16 @@ private:
         int height = 0;
     };
 
+    struct OutgoingFrame {
+        Microsoft::WRL::ComPtr<IDCompositionSurface> surface;
+        Microsoft::WRL::ComPtr<IDCompositionSurface> flipInSurface;
+        Microsoft::WRL::ComPtr<IDCompositionVisual> container;
+        Microsoft::WRL::ComPtr<IDCompositionVisual> flipOut;
+        Microsoft::WRL::ComPtr<IDCompositionVisual> flipIn;
+        int width = 0;
+        int height = 0;
+    };
+
     bool createFactories();
     bool createDevice();
     bool ensureSwapchain(HWND hwnd, int width, int height);
@@ -163,6 +204,10 @@ private:
     void releaseTransitionLayers();
     bool addSmoothStep(IDCompositionAnimation* animation, double begin, double end, float from,
                        float to);
+    HRESULT createFlipVisual(IDCompositionSurface* content, const RECT* clipRect,
+                             const D2D1_RECT_F& pivot, float fromAngle, float toAngle,
+                             bool visibleFirstHalf, double duration,
+                             Microsoft::WRL::ComPtr<IDCompositionVisual>& out);
     bool applyRootTransform3D();
 
     ID2D1Factory1* d2d1_ = nullptr;
@@ -186,6 +231,9 @@ private:
     bool rootTransform3DSet_ = false;
     TransitionLayer transitionBackdrop_;
     TransitionLayer transitionLayers_[4];
+    OutgoingFrame outgoing_;
+    // 交换链自创建或改尺寸后至少成功 Present 过一次，最近上屏的缓冲才有完整内容。
+    bool framePresented_ = false;
     ID2D1Bitmap1* backBmp_ = nullptr;
     HWND hwnd_ = nullptr;
     int width_ = 0;

@@ -482,8 +482,12 @@ void SettingsSections::createSongToastRows() {
     addHeader(kSongToastPage, L"内容动画");
     Row& songTransition = addRow(
         kSongToastPage, kIdSongTransitionEnabled, ControlKind::Toggle, L"切歌动画",
-        L"切歌时在任务栏和媒体卡片中滑入新内容。", 40.0f, kRowTallH);
+        L"切歌时在任务栏和媒体卡片中播放内容过渡动画。", 40.0f, kRowTallH);
     songTransition.checked = state.songTransitionEnabled;
+    addRadio(kSongToastPage, kIdSongTransitionStyle, L"切歌动画样式",
+             L"淡化、擦除和翻转由上一首画面过渡到新内容；翻转只作用于专辑封面，其余内容淡化。",
+             {L"滑入", L"缩放", L"淡化", L"擦除", L"翻转"},
+             std::clamp(state.songTransitionStyle, 0, 4), state.songTransitionEnabled, kRowTallH);
     addHeader(kSongToastPage, L"切歌弹窗");
     Row& songToast =
         addRow(kSongToastPage, kIdSongToast, ControlKind::Toggle, L"切歌时弹出歌曲信息",

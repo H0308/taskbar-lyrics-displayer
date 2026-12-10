@@ -112,6 +112,8 @@ struct PagePaintState {
     bool playbackScene;
     bool idlePanelManual;
     const media_popup_detail::LayerTransition& categoryTransition;
+    // 封面翻转转场期间主表面不画封面，新封面由合成覆盖层承载。
+    bool coverHidden;
 };
 struct PagePaintContext {
     IDWriteFactory* factory;

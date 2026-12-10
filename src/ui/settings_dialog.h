@@ -39,6 +39,7 @@ struct SettingsState {
     AlbumCoverEffect coverEffect = AlbumCoverEffect::Default;
     int taskbarViewMode = 0; // 0 内嵌 1 沉浸 2 AppBar 3 悬浮
     bool songTransitionEnabled = true;
+    int songTransitionStyle = 0; // 0 滑入 1 缩放 2 淡化 3 擦除 4 封面翻转
     std::wstring taskbarMonitorLabel;
     bool multiMonitorConnected = false;        // 当前连接了多台显示器
     bool monitorEnabled = true;                // 当前编辑的显示器是否启用显示
@@ -199,6 +200,7 @@ struct SettingsActions {
     std::function<void(AlbumCoverEffect)> onCoverEffect;
     std::function<void(int)> onTaskbarViewMode;
     std::function<void(bool)> onSongTransitionEnabled;
+    std::function<void(int)> onSongTransitionStyle;
     std::function<void()> onChooseTaskbarMonitor;
     std::function<void(bool)> onMonitorEnabled;
     std::function<void()> onApplyMonitorSettingsToAll;

@@ -65,6 +65,7 @@ struct TaskbarAppearance {
     int embeddedVerticalLengthPercent = kEmbeddedLengthPercentDefault;
     bool albumCoverVisible{};
     bool songTransitionEnabled = true;
+    SongTransitionStyle songTransitionStyle = SongTransitionStyle::Slide;
     bool platformIconVisible{};
     bool contextMenuEnabled{};
     struct FontColors {

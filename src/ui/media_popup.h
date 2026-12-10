@@ -44,6 +44,7 @@ public:
     // 低渲染模式下动态凝光保持静态渐变，不驱动流动定时器。
     void setAlbumGlowStatic(bool on);
     void setSongTransitionEnabled(bool on);
+    void setSongTransitionStyle(SongTransitionStyle style);
     void refreshTheme();
     // animateSongTransition 只由完整展示帧在确认切歌时传入；媒体字段异步补齐不触发转场。
     void setMedia(const OverlayMediaInfo& info, bool available,

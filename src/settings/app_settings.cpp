@@ -452,6 +452,14 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                                   : (j.value("taskbarImmersive", false) ? 1 : 0);
     taskbarViewMode_ = static_cast<TaskbarViewMode>(std::clamp(savedViewMode, 0, 3));
     songTransitionEnabled_ = j.value("songTransitionEnabled", true);
+    {
+        const std::string style = j.value("songTransitionStyle", std::string("slide"));
+        songTransitionStyle_ = style == "zoom"        ? SongTransitionStyle::Zoom
+                               : style == "crossfade" ? SongTransitionStyle::Crossfade
+                               : style == "wipe"      ? SongTransitionStyle::Wipe
+                               : style == "coverFlip" ? SongTransitionStyle::CoverFlip
+                                                      : SongTransitionStyle::Slide;
+    }
     taskbarMonitorId_ = wideOf(j.value("taskbarMonitor", std::string()));
     appBarEdge_ = j.value("appBarEdge", 0) == 1 ? AppBarEdge::Bottom : AppBarEdge::Top;
     const int legacyImmersiveMaskOpacity = std::clamp(j.value("immersiveMaskOpacity", 88), 0, 100);
@@ -930,6 +938,12 @@ nlohmann::json AppSettings::toJson() const {
     }
     j["taskbarViewMode"] = static_cast<int>(taskbarViewMode_);
     j["songTransitionEnabled"] = songTransitionEnabled_;
+    j["songTransitionStyle"] =
+        songTransitionStyle_ == SongTransitionStyle::Zoom        ? "zoom"
+        : songTransitionStyle_ == SongTransitionStyle::Crossfade ? "crossfade"
+        : songTransitionStyle_ == SongTransitionStyle::Wipe      ? "wipe"
+        : songTransitionStyle_ == SongTransitionStyle::CoverFlip ? "coverFlip"
+                                                                 : "slide";
     j["taskbarMonitor"] = utf8Of(taskbarMonitorId_);
     j["appBarEdge"] = appBarEdge_ == AppBarEdge::Bottom ? 1 : 0;
     j.erase("taskbarImmersive");

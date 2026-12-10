@@ -16,6 +16,7 @@
 #include "graphics/composition_renderer.h"
 #include "media_control_icons.h"
 #include "platform_icon.h"
+#include "song_transition.h"
 #include "logging/runtime_logger.h"
 #include "logging/ui_timing.h"
 
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <source_location>
 #include <string>
 #include <utility>
@@ -53,12 +55,12 @@ constexpr UINT_PTR kCategoryTimer = 8;
 constexpr UINT_PTR kCopyFeedbackTimer = 9;
 constexpr UINT_PTR kIdleSmoothScrollTimer = 10;
 constexpr UINT_PTR kAlbumGlowTimer = 11;
+constexpr UINT_PTR kSongOverlayTimer = 12;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
 constexpr UINT kOpenAnimationMs = 180;
 constexpr UINT kCloseAnimationMs = 140;
 constexpr UINT kCopyFeedbackMs = 900;
-constexpr float kSongTransitionMs = 220.0f;
 constexpr float kSongTransitionTravelDip = 24.0f;
 constexpr float kCategoryTransitionMs = 240.0f;
 // 页面互切保留方向感，但不把稀疏的卡片内容整体推到可视区外；主要变化由
@@ -131,8 +133,16 @@ struct MediaPopup::Impl {
     UINT scrollTimerInterval = 0; // kScrollTimer 当前实际间隔，用于按驱动目的切换帧率
     bool clientAnimations = true;
     bool songTransitionEnabled = true;
+    SongTransitionStyle songTransitionStyle = SongTransitionStyle::Slide;
     bool songTransitionPending = false;
     bool songRootAnimationInstalled = false;
+    // 淡化、擦除、封面翻转：旧卡片表面作为覆盖层，到时由 kSongOverlayTimer 撤除。
+    // 封面翻转期间主表面不画封面，由覆盖层的入场翻转层承载新封面。
+    struct SongOverlay {
+        bool installed = false;
+        bool hideCover = false;
+    };
+    std::optional<SongOverlay> songOverlay;
     media_popup_detail::LayerTransition categoryTransition;
     media_popup_detail::PageSnapshot categorySnapshot;
     media_popup_detail::LayerTransition quickExpandTransition;
@@ -338,7 +348,8 @@ struct MediaPopup::Impl {
                  pressedIdleQuickExpand},
                 {cardOriginDip, copyRect, idleListRect, idleScrollTrackRect, idleScrollThumbRect,
                  idleQuickExpandRect, idleQuickTabRects, mediaLayout_},
-                {available, playbackScene, idlePanelManual, categoryTransition}};
+                {available, playbackScene, idlePanelManual, categoryTransition,
+                 songOverlay && songOverlay->hideCover}};
     }
 
     PopupPage currentPage() const {
@@ -645,6 +656,7 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kCategoryTimer);
         KillTimer(hwnd, kCopyFeedbackTimer);
         KillTimer(hwnd, kAlbumGlowTimer);
+        KillTimer(hwnd, kSongOverlayTimer);
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         visibility.finishOpen();
@@ -674,6 +686,7 @@ struct MediaPopup::Impl {
 
     void releaseDeviceResources() {
         songRootAnimationInstalled = false;
+        clearSongOverlay();
         idleScrollOffset = idleScrollView.offset();
         idleScrollView.stop();
         idleScrollView.setVisible(false);
@@ -1983,11 +1996,94 @@ struct MediaPopup::Impl {
         if (on)
             return;
         songTransitionPending = false;
-        if (songRootAnimationInstalled) {
+        cancelSongAnimation();
+    }
+
+    void setSongTransitionStyle(SongTransitionStyle style) {
+        if (songTransitionStyle == style)
+            return;
+        songTransitionStyle = style;
+        cancelSongAnimation();
+    }
+
+    // 关闭或更换样式时撤下进行中的切歌动画；封面翻转被打断时重绘补回封面。
+    void cancelSongAnimation() {
+        const bool hadOverlay = songOverlay.has_value();
+        const bool coverHidden = hadOverlay && songOverlay->hideCover;
+        clearSongOverlay();
+        if (!songRootAnimationInstalled && !hadOverlay)
+            return;
+        if (songRootAnimationInstalled)
             resetRootVisual();
-            if (!renderer.commit())
-                releaseDrawingResources(L"song-animation-reset-commit-failed");
+        if (coverHidden && render())
+            return;
+        if (!renderer.commit())
+            releaseDrawingResources(L"song-animation-reset-commit-failed");
+    }
+
+    // 只记录覆盖层撤除，随调用方下一次 commit 生效。
+    void clearSongOverlay() {
+        if (hwnd)
+            KillTimer(hwnd, kSongOverlayTimer);
+        if (!songOverlay)
+            return;
+        songOverlay.reset();
+        renderer.clearOutgoingFrame();
+    }
+
+    // 新卡片表面绘制完成、提交之前挂载旧表面覆盖层；返回 false 表示本帧省略了封面，需要补画。
+    bool installSongOverlay() {
+        CompositionRenderer::OutgoingFrameAnimation animation;
+        const float durationMs = song_transition::durationMs(songTransitionStyle);
+        animation.durationSec = durationMs / 1000.0f;
+        animation.effect =
+            songTransitionStyle == SongTransitionStyle::Wipe
+                ? CompositionRenderer::OutgoingFrameEffect::WipeHorizontal
+            : songTransitionStyle == SongTransitionStyle::CoverFlip
+                ? CompositionRenderer::OutgoingFrameEffect::Flip
+                : CompositionRenderer::OutgoingFrameEffect::Fade;
+        bool flipInReady = false;
+        if (songOverlay->hideCover) {
+            const float s = scale();
+            const D2D1_RECT_F cover = mediaLayout_.cover;
+            animation.flipRect = {static_cast<LONG>(std::floor(cover.left * s)),
+                                  static_cast<LONG>(std::floor((cover.top + cardOriginDip) * s)),
+                                  static_cast<LONG>(std::ceil(cover.right * s)),
+                                  static_cast<LONG>(std::ceil((cover.bottom + cardOriginDip) * s))};
+            if (ID2D1DeviceContext* coverRt = renderer.beginOutgoingFlipInDraw()) {
+                D2D1_MATRIX_3X2_F base{};
+                coverRt->GetTransform(&base);
+                coverRt->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, cardOriginDip) * base);
+                media_popup_paint::drawCover(pagePaintContext(), coverRt, false);
+                flipInReady = renderer.endOutgoingFlipInDraw(coverRt);
+            }
+            if (!flipInReady)
+                animation.flipRect = {};
         }
+        const bool coverHidden = songOverlay->hideCover;
+        if (!renderer.animateOutgoingFrame(animation)) {
+            clearSongOverlay();
+            return !coverHidden;
+        }
+        songOverlay->installed = true;
+        // 没有入场封面时只保留淡化部分，封面回到主表面绘制。
+        if (coverHidden && !flipInReady)
+            songOverlay->hideCover = false;
+        if (hwnd)
+            SetTimer(hwnd, kSongOverlayTimer, static_cast<UINT>(std::ceil(durationMs)) + 16,
+                     nullptr);
+        return !coverHidden || flipInReady;
+    }
+
+    void finishSongOverlay() {
+        if (!songOverlay)
+            return;
+        const bool coverHidden = songOverlay->hideCover;
+        clearSongOverlay();
+        // 合成表面与视觉树在同一事务内生效：补回封面的新表面和撤层一起提交。
+        if (coverHidden && render())
+            return;
+        renderer.commit();
     }
 
     bool render() {
@@ -2113,6 +2209,13 @@ struct MediaPopup::Impl {
         }
 
         pendingIdleScrollSync_ = {};
+        // 覆盖层样式在新表面绘制前接管旧卡片表面；截取失败时本次切歌直接替换内容。
+        if (songTransitionPending && song_transition::usesOutgoingFrame(songTransitionStyle)) {
+            clearSongOverlay();
+            if (renderer.captureOutgoingFrame())
+                songOverlay = SongOverlay{false,
+                                          songTransitionStyle == SongTransitionStyle::CoverFlip};
+        }
         auto* rt = renderer.beginSurfaceDraw(hwnd, pxW, pxH);
         if (!rt) {
             releaseDrawingResources(L"surface-begin-failed");
@@ -2134,21 +2237,39 @@ struct MediaPopup::Impl {
         const bool showIdleScrollView =
             pendingIdleScrollSync_.action == PendingIdleScrollSync::Action::Show;
         syncIdleScrollViewAfterSurfaceDraw();
+        bool redrawCover = false;
         if (songTransitionPending) {
             songTransitionPending = false;
             resetRootVisual();
-            const float travel = kSongTransitionTravelDip * scale();
-            songRootAnimationInstalled =
-                renderer.animateRoot(travel, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
-                                     kSongTransitionMs / 1000.0f);
-            if (!songRootAnimationInstalled)
-                resetRootVisual();
+            if (songOverlay && !songOverlay->installed) {
+                redrawCover = !installSongOverlay();
+            } else if (!song_transition::usesOutgoingFrame(songTransitionStyle)) {
+                const float durationSec =
+                    song_transition::durationMs(songTransitionStyle) / 1000.0f;
+                if (songTransitionStyle == SongTransitionStyle::Zoom) {
+                    // 缩放中心取卡片中心（阴影容器坐标）。
+                    const float centerX = static_cast<float>(cardOffsetXPx) +
+                                          static_cast<float>(cardWidthPx) * 0.5f;
+                    const float centerY = static_cast<float>(cardOffsetYPx) + cardTopPx +
+                                          static_cast<float>(cardHeightPx) * 0.5f;
+                    songRootAnimationInstalled = renderer.animateRootScale(
+                        song_transition::kZoomFromScale, centerX, centerY, 0.0f, durationSec);
+                } else {
+                    const float travel = kSongTransitionTravelDip * scale();
+                    songRootAnimationInstalled = renderer.animateRoot(
+                        travel, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, durationSec);
+                }
+                if (!songRootAnimationInstalled)
+                    resetRootVisual();
+            }
         }
 
         if (!renderer.commit()) {
             releaseDrawingResources(L"render-commit-failed");
             return false;
         }
+        if (redrawCover)
+            return render();
         if (showIdleScrollView)
             idleScrollView.setVisible(true);
         updateAlbumGlowTimer();
@@ -2530,6 +2651,7 @@ struct MediaPopup::Impl {
         scrollTickMs = 0;
         // 类别转场优先于歌曲横向转场；后续完整帧仍会按最新歌曲状态继续更新。
         songTransitionPending = false;
+        clearSongOverlay();
         if (hwnd)
             KillTimer(hwnd, kCopyFeedbackTimer);
         resetPageInteractionState();
@@ -3040,6 +3162,7 @@ struct MediaPopup::Impl {
         idleContentTransition = {};
         categorySnapshot = {};
         songTransitionPending = false;
+        clearSongOverlay();
         volumeSliderOn = false;
         volumeSliderT = 0.0f;
         volumeDragging = false;
@@ -3519,6 +3642,9 @@ struct MediaPopup::Impl {
                 KillTimer(hwnd, kCopyFeedbackTimer);
                 copySucceeded = false;
                 renderOrDefer();
+            } else if (wp == kSongOverlayTimer) {
+                KillTimer(hwnd, kSongOverlayTimer);
+                finishSongOverlay();
             } else if (wp == kAlbumGlowTimer) {
                 if (visibility.animating() || !visibility.visible()) {
                     KillTimer(hwnd, kAlbumGlowTimer);
@@ -3842,6 +3968,10 @@ void MediaPopup::setAutoTextContrast(bool on) {
 
 void MediaPopup::setSongTransitionEnabled(bool on) {
     enqueue([=, this] { impl_->setSongTransitionEnabled(on); });
+}
+
+void MediaPopup::setSongTransitionStyle(SongTransitionStyle style) {
+    enqueue([=, this] { impl_->setSongTransitionStyle(style); });
 }
 
 void MediaPopup::setAlbumGlowStatic(bool on) {
