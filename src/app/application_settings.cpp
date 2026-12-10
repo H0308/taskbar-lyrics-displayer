@@ -2458,9 +2458,15 @@ SettingsState App::currentSettingsState() const {
     st.monitorDisableAllowed = multiMonitor && otherEnabledCount > 0;
     st.editingMonitorHasTaskbar = editingHasTaskbar;
     st.editingMonitorVertical = editingVertical;
-    st.anyEmbeddedHostActive = anyEmbeddedHostConfigured();
-    st.anyHorizontalEmbeddedHostActive = anyHorizontalEmbeddedHostConfigured();
-    st.anyAlignmentEditableHostActive = anyAlignmentEditableHostConfigured();
+    const bool editingVerticalOrNoTaskbar = editingVertical || !editingHasTaskbar;
+    st.editingMonitorInlineLayout =
+        display_rules::hostUsesInlineLayout(editingProfile.viewMode, editingVerticalOrNoTaskbar);
+    st.editingMonitorHorizontalInline = display_rules::hostUsesHorizontalInlineLayout(
+        editingProfile.viewMode, editingProfile.floating.style,
+        editingProfile.floating.capsuleVertical, editingVerticalOrNoTaskbar);
+    st.editingMonitorAlignmentEditable = display_rules::lyricAlignmentEditable(
+        editingProfile.viewMode, editingProfile.floating.style,
+        editingProfile.floating.capsuleVertical, editingVerticalOrNoTaskbar);
     st.spectrumHostAvailable = editingProfile.viewMode != TaskbarViewMode::Floating;
     st.taskbarViewMode = static_cast<int>(editingProfile.viewMode);
     st.songTransitionEnabled = settings_.songTransitionEnabled_;

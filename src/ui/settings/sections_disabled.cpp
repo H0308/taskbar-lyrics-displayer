@@ -291,16 +291,22 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return say(L"正在清除缓存，完成后可再次操作");
 
     case kIdHoverControls:
-        return say(L"需要在「展示模式」中至少保留一台内嵌或悬浮模式的显示器");
+        return say(state.multiMonitorConnected
+                       ? L"当前配置的显示器为沉浸或 Dock 模式，使用固定的播放控件；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                       : L"沉浸模式和 Dock 模式使用固定的播放控件，切换到内嵌或悬浮模式后可调整");
     case kIdHoverControlStyle:
-        if (!state.anyEmbeddedHostActive)
-            return say(L"需要在「展示模式」中至少保留一台内嵌或悬浮模式的显示器");
+        if (!state.editingMonitorInlineLayout)
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为沉浸或 Dock 模式，不支持内嵌控件和媒体卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                           : L"沉浸模式和 Dock 模式不支持内嵌控件和媒体卡片，切换到内嵌或悬浮模式后可调整");
         if (!checked(kIdHoverControls))
             return requireOn(kIdHoverControls);
         return minimal ? minimalMode() : NoticeParts{};
     case kIdInlineControlDisplayMode:
-        if (!state.anyHorizontalEmbeddedHostActive)
-            return say(L"需要至少一台横向内嵌或横向悬浮模式的显示器");
+        if (!state.editingMonitorHorizontalInline)
+            return say(state.multiMonitorConnected
+                           ? L"仅横向内嵌模式和横向悬浮模式可调整，当前配置的显示器不支持；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                           : L"仅横向内嵌模式和横向悬浮模式可调整");
         if (!checked(kIdHoverControls))
             return requireOn(kIdHoverControls);
         if (minimal && state.hoverControlStyle == 1)
@@ -321,6 +327,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingCardAutoTextContrast: {
         if (minimal)
             return minimalMode();
+        if (!state.editingMonitorInlineLayout)
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为沉浸或 Dock 模式，不展开悬浮卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                           : L"沉浸模式和 Dock 模式不展开悬浮卡片，切换到内嵌或悬浮模式后可调整");
         const bool mediaCard = checked(kIdHoverControls) && selected(kIdHoverControlStyle) == 1;
         if (!state.idleTextEnabled && !state.quickStartEnabled && !state.tickTickEnabled &&
             !mediaCard)
@@ -392,7 +402,9 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdAlignment:
         if (state.verticalTaskbar)
             return say(kVerticalTaskbar);
-        return say(L"仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐，其他模式固定居中");
+        return say(state.multiMonitorConnected
+                       ? L"当前配置的显示器所用模式固定居中，仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                       : L"仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐，其他模式固定居中");
     case kIdSecondaryOn:
         return state.compactTaskbar ? say(kCompactTaskbar) : NoticeParts{};
     case kIdSecondaryType:

@@ -121,8 +121,7 @@ bool App::anyEmbeddedHostConfigured() const {
     for (const auto& display : displays) {
         const auto profile = monitorSettingsForDisplay(display);
         const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
-        if (display_rules::viewModeUsesInlineLayout(
-                display_rules::effectiveTaskbarViewMode(profile.viewMode, vertical)))
+        if (display_rules::hostUsesInlineLayout(profile.viewMode, vertical))
             return true;
     }
     return false;
@@ -135,16 +134,11 @@ bool App::anyHorizontalEmbeddedHostConfigured() const {
                !taskbarVertical_;
     for (const auto& display : displays) {
         const auto profile = monitorSettingsForDisplay(display);
-        if (profile.viewMode == TaskbarViewMode::Floating) {
-            if (!(profile.floating.style == FloatingStyle::Capsule &&
-                  profile.floating.capsuleVertical))
-                return true;
-            continue;
-        }
         const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
-        if (!vertical &&
-            display_rules::effectiveTaskbarViewMode(profile.viewMode, false) ==
-                TaskbarViewMode::Embedded)
+        if (display_rules::hostUsesHorizontalInlineLayout(profile.viewMode,
+                                                          profile.floating.style,
+                                                          profile.floating.capsuleVertical,
+                                                          vertical))
             return true;
     }
     return false;
@@ -156,17 +150,9 @@ bool App::anyAlignmentEditableHostConfigured() const {
         return settings_.taskbarViewMode_ == TaskbarViewMode::Embedded && !taskbarVertical_;
     for (const auto& display : displays) {
         const auto profile = monitorSettingsForDisplay(display);
-        if (profile.viewMode == TaskbarViewMode::Floating) {
-            if ((profile.floating.style == FloatingStyle::Capsule &&
-                 !profile.floating.capsuleVertical) ||
-                profile.floating.style == FloatingStyle::LyricPanel)
-                return true;
-            continue;
-        }
         const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
-        if (!vertical &&
-            display_rules::effectiveTaskbarViewMode(profile.viewMode, false) ==
-                TaskbarViewMode::Embedded)
+        if (display_rules::lyricAlignmentEditable(profile.viewMode, profile.floating.style,
+                                                  profile.floating.capsuleVertical, vertical))
             return true;
     }
     return false;

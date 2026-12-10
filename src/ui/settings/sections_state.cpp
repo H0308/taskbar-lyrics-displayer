@@ -31,10 +31,10 @@ bool SettingsSections::isScopeRow(int id) const {
 bool SettingsSections::monitorScopeVisible(int page) const {
     return state.multiMonitorConnected &&
            (page == kTaskbarModePage || page == kSpectrumPage || page == kLyricsPage ||
-            page == kAiPage);
+            page == kAiPage || page == kMediaPopupPage || page == kFloatingCardPage);
 }
 
-// 「在此显示器显示」和同步只属于展示模式；频谱、歌词与 AI 页仅切换要按哪台显示器的模式配置。
+// 「在此显示器显示」和同步只属于展示模式；其余页面仅切换要按哪台显示器的模式配置。
 bool SettingsSections::scopeRowOnPage(int page, int id) const {
     if (!monitorScopeVisible(page) || !isScopeRow(id))
         return false;
@@ -55,9 +55,11 @@ void SettingsSections::updateFloatingCardRowsEnabled() {
     const auto* style = findRow(kIdHoverControlStyle);
     const auto* background = findRow(kIdFloatingCardBackground);
     const bool mediaCardEnabled = controls && controls->checked && style && style->selected == 1;
+    // 沉浸与 Dock 模式不展开任何卡片，按当前配置显示器的模式判断。
     const bool cardEnabled =
-        !minimalModeActive() && (state.idleTextEnabled || state.quickStartEnabled ||
-                                state.tickTickEnabled || mediaCardEnabled);
+        !minimalModeActive() && state.editingMonitorInlineLayout &&
+        (state.idleTextEnabled || state.quickStartEnabled || state.tickTickEnabled ||
+         mediaCardEnabled);
     const bool frosted = cardEnabled && background && background->selected == 1;
     if (auto* row = findRow(kIdFloatingCardTrigger))
         row->enabled = cardEnabled;
@@ -273,21 +275,22 @@ void SettingsSections::syncResourceMetricsRow(bool enabled, bool appBarEnabled) 
 }
 
 void SettingsSections::updateMediaControlRowsEnabled() {
-    const bool anyEmbedded = state.anyEmbeddedHostActive;
-    const bool anyHorizontalEmbedded = state.anyHorizontalEmbeddedHostActive;
+    // 按当前配置显示器的模式判断；沉浸与 Dock 模式使用固定播放控件。
+    const bool inlineLayout = state.editingMonitorInlineLayout;
+    const bool horizontalInline = state.editingMonitorHorizontalInline;
     const bool minimal = minimalModeActive();
     auto* controls = findRow(kIdHoverControls);
     if (controls)
-        controls->enabled = anyEmbedded;
+        controls->enabled = inlineLayout;
     auto* style = findRow(kIdHoverControlStyle);
     if (style)
-        style->enabled = anyEmbedded && controls && controls->checked && !minimal;
+        style->enabled = inlineLayout && controls && controls->checked && !minimal;
     if (auto* inlineMode = findRow(kIdInlineControlDisplayMode)) {
         const bool forcedHoverByMinimal = minimal && state.hoverControlStyle == 1;
-        inlineMode->selected = (!anyHorizontalEmbedded || forcedHoverByMinimal)
+        inlineMode->selected = (!horizontalInline || forcedHoverByMinimal)
                                    ? 0
                                    : std::clamp(state.inlineControlDisplayMode, 0, 1);
-        inlineMode->enabled = anyHorizontalEmbedded && controls && controls->checked &&
+        inlineMode->enabled = horizontalInline && controls && controls->checked &&
                               state.hoverControlStyle == 0;
     }
 }

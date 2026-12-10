@@ -226,7 +226,7 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         .enabled = !doubleLineDisabled;
     syncAlignmentOptions(
         builder.addRadio(kIdAlignment, L"歌词对齐", nullptr, {L"左对齐", L"居中", L"右对齐"},
-                         displayedLyricAlignment(state), state.anyAlignmentEditableHostActive,
+                         displayedLyricAlignment(state), state.editingMonitorAlignmentEditable,
                          kRowH),
         state);
     builder.addHeader(L"颜色与效果");
@@ -347,8 +347,8 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     if (auto* row = findRow(kIdAlignment)) {
         row->selected = displayedLyricAlignment(s);
         syncAlignmentOptions(*row, s);
-        // 仅横向内嵌模式、横向悬浮胶囊和歌词面板可调整对齐，由应用层统一计算。
-        row->enabled = s.anyAlignmentEditableHostActive;
+        // 按当前配置显示器的模式判断，沉浸与 Dock 等固定居中的模式禁用，由应用层统一计算。
+        row->enabled = s.editingMonitorAlignmentEditable;
     }
     if (auto* row = findRow(kIdSecondaryOn))
         row->checked = s.secondaryEnabled;
