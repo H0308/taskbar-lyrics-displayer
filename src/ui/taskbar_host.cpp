@@ -127,6 +127,7 @@ constexpr UINT_PTR kImmersivePresenceTimerId = 6;
 constexpr UINT_PTR kRepeatHintTimerId = 7;
 constexpr UINT kRepeatHintMs = 1600;
 constexpr UINT kImmersiveYieldDelayMs = 100;   // 悬停非控件区多久后让出任务栏
+constexpr float kImmersiveControlHitSlopDip = 4.0f; // 沉浸控件命中半径在按钮半径外的余量
 constexpr UINT kImmersiveHideMs = TaskbarPresence::kHideMs; // 淡出时长
 constexpr UINT kImmersiveShowMs = TaskbarPresence::kShowMs; // 淡入时长
 constexpr UINT kImmersivePresencePollMs = 20;
@@ -6191,8 +6192,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return true;
     }
 
-    // includeDisabled：让出任务栏的判定把暂不可用的按钮也算作控件区域。
-    int hitImmersiveControl(float x, float y, bool includeDisabled = false) const {
+    int hitImmersiveControl(float x, float y) const {
         D2D1_POINT_2F centers[kExpandedControlCount]{};
         float cy = 0.0f;
         float r = 0.0f;
@@ -6231,9 +6231,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             default:
                 break;
             }
-            if (!enabled && !includeDisabled)
+            if (!enabled)
                 continue;
-            if (std::hypot(logicalX - centers[i].x, logicalY - centers[i].y) <= r + 4.0f)
+            if (std::hypot(logicalX - centers[i].x, logicalY - centers[i].y) <=
+                r + kImmersiveControlHitSlopDip)
                 return i;
         }
         return -1;
@@ -6742,13 +6743,46 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                presence_.phase() == ImmersivePresence::Showing;
     }
 
-    // 鼠标移动时更新让出判定：只有停在播放控件以外的区域才开始计时，
+    // 让出判定的控件区：整组播放控件的横向范围（含按钮之间的间隙，暂不可用的按钮也算）
+    // 与可点击的专辑封面。停在这些区域不会让出任务栏。
+    bool immersiveYieldExemptAt(float clientX, float clientY) const {
+        if (hitAlbumCover(clientX, clientY))
+            return true;
+        D2D1_POINT_2F centers[kExpandedControlCount]{};
+        float cy = 0.0f;
+        float r = 0.0f;
+        if (!immersiveControlsLayout(centers, cy, r))
+            return false;
+        bool found = false;
+        float left = 0.0f;
+        float right = 0.0f;
+        for (int i = 0; i < kExpandedControlCount; ++i) {
+            if (!expandedControlVisible(i))
+                continue;
+            const float controlLeft = centers[i].x - r - kImmersiveControlHitSlopDip;
+            const float controlRight = centers[i].x + r + kImmersiveControlHitSlopDip;
+            left = found ? std::min(left, controlLeft) : controlLeft;
+            right = found ? std::max(right, controlRight) : controlRight;
+            found = true;
+        }
+        float logicalX = 0.0f;
+        float logicalY = 0.0f;
+        clientPointToLogicalDip(clientX, clientY, logicalX, logicalY);
+        return found && logicalX >= left && logicalX <= right;
+    }
+
+    // 按住播放控件或专辑封面期间不让出任务栏。
+    bool immersiveYieldPressActive() const {
+        return immersiveControlPressed_ >= 0 || !pressedCoverSource_.empty();
+    }
+
+    // 鼠标移动时更新让出判定：只有停在控件区以外的区域才开始计时，
     // 划过控件之间的空隙去点按钮不会误触发。
-    void updateImmersiveYield(int hoveredControl) {
-        if (immersiveYieldAvailable() && (hoveredControl >= 0 || immersiveControlPressed_ >= 0))
+    void updateImmersiveYield(bool overControls) {
+        if (immersiveYieldAvailable() && (overControls || immersiveYieldPressActive()))
             cancelImmersiveHide();
-        if (!immersiveYieldAvailable() || !immersiveYieldAllowedState() || hoveredControl >= 0 ||
-            immersiveControlPressed_ >= 0) {
+        if (!immersiveYieldAvailable() || !immersiveYieldAllowedState() || overControls ||
+            immersiveYieldPressActive()) {
             cancelImmersiveYield();
             return;
         }
@@ -6760,7 +6794,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void onImmersiveYieldTimer() {
         cancelImmersiveYield();
         if (!immersiveYieldAvailable() || !immersiveYieldAllowedState() ||
-            immersiveControlPressed_ >= 0)
+            immersiveYieldPressActive())
             return;
         POINT cursor{};
         RECT windowRect{};
@@ -6769,8 +6803,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         POINT client = cursor;
         ScreenToClient(hwnd, &client);
-        if (hitImmersiveControl(static_cast<float>(client.x), static_cast<float>(client.y), true) >=
-            0)
+        if (immersiveYieldExemptAt(static_cast<float>(client.x), static_cast<float>(client.y)))
             return;
         beginImmersiveHide();
     }
@@ -9957,7 +9990,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 requestFrameAndFlush();
             }
             if (viewMode_ == TaskbarViewMode::Immersive)
-                updateImmersiveYield(hitImmersiveControl(mouseX, mouseY, true));
+                updateImmersiveYield(immersiveYieldExemptAt(mouseX, mouseY));
             // 内嵌控件的音量按钮：悬停弹出音量滑块浮窗
             const int inlineHover = hitInlineControl(mouseX, mouseY);
             if (!coverHovered) {
