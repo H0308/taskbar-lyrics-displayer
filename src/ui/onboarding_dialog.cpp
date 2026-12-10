@@ -255,8 +255,8 @@ struct OnboardingDialog::Impl {
                               : L"正在播放《" + state.trackTitle + L"》，任务栏会显示这首歌的歌词。";
             cards.push_back(std::move(status));
             cards.push_back({kCardBuiltinPlayers, CardKind::Info,
-                             L"QQ 音乐、汽水音乐、Spotify、椒盐音乐",
-                             L"打开并播放歌曲即可识别，无需额外配置。"});
+                             L"QQ 音乐、汽水音乐、Spotify、椒盐音乐、酷狗音乐",
+                             L"打开并播放歌曲即可识别。酷狗音乐需在设置的「识别播放器」页安装进度插件，歌词才会随播放滚动。"});
             cards.push_back({kCardNetease, CardKind::Link, L"网易云音乐",
                              L"需要先安装 BetterNCM 和 InfLink-rs 插件，点击打开文档中心查看配置方法。"});
             Card generic{kCardGenericSmtc, CardKind::Toggle, L"浏览器和其他播放器",
