@@ -403,7 +403,11 @@ void App::onSmtcChanged() {
 }
 
 void App::onFrame() {
-    syncTaskbarOrientation();
+    if (taskbarHost) {
+        const TaskbarHost::FrameLayout layout = taskbarHost->lastFrameLayout();
+        if (layout.vertical != taskbarVertical_ || layout.compact != taskbarCompact_)
+            syncTaskbarOrientation();
+    }
     SmtcSnapshot snap = monitor.snapshot();
     if (runtimeLogDialog && runtimeLogDialog->isOpen()) {
         static ULONGLONG lastDiagnosticUpdate = 0;

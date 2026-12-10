@@ -9,6 +9,8 @@
 #include "ui/ui_dispatcher.h"
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -92,6 +94,13 @@ public:
     // 系统任务栏本身是否位于左右两侧，与悬浮窗口方向无关；用于判断沉浸模式是否可用。
     bool isVerticalSystemTaskbar() const;
     bool isCompactTaskbar() const;
+    // 宿主线程在每帧 tick 前发布的排版方向快照，供主线程逐帧轮询而不同步等待宿主线程；
+    // 需要当前权威值时仍使用 isVerticalTaskbar / isCompactTaskbar。
+    struct FrameLayout {
+        bool vertical = false;
+        bool compact = false;
+    };
+    FrameLayout lastFrameLayout() const;
     std::wstring monitorDeviceName() const;
     int currentLine() const override;
     std::wstring statusText() const override;
@@ -145,7 +154,11 @@ public:
 
 private:
     struct Impl;
+    static constexpr unsigned kFrameLayoutVertical = 1u;
+    static constexpr unsigned kFrameLayoutCompact = 2u;
     std::unique_ptr<UiDispatcher> callbacks_;
     std::unique_ptr<UiThread> thread_;
     std::shared_ptr<Impl> impl_;
+    std::shared_ptr<std::atomic<unsigned>> frameLayout_ =
+        std::make_shared<std::atomic<unsigned>>(0u);
 };

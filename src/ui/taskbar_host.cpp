@@ -570,6 +570,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     // 交互
     std::function<void()> tick;
+    std::shared_ptr<std::atomic<unsigned>> frameLayout_;
     std::function<void(MediaControl, uint64_t, int64_t)> onControl;
     std::function<void(const std::wstring&)> onSourceOpen;
     TaskbarTooltip hoverTip_;
@@ -9438,6 +9439,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                 timerMs_, GetCurrentThreadId());
         }
         lastFrameTick_ = tickNow;
+        if (frameLayout_)
+            frameLayout_->store((isVerticalTaskbar() ? kFrameLayoutVertical : 0u) |
+                                    (compactTaskbarHeight_ > 0.0f ? kFrameLayoutCompact : 0u),
+                                std::memory_order_relaxed);
         if (tick)
             tick();
         advancePlaybackClock();
@@ -10169,6 +10174,7 @@ TaskbarHost::TaskbarHost()
       thread_(std::make_unique<UiThread>(L"taskbar")) {
     thread_->invoke([this] {
         impl_ = std::make_shared<Impl>();
+        impl_->frameLayout_ = frameLayout_;
         runtime_log::writef(L"[ui][thread] role=taskbar thread=%lu", GetCurrentThreadId());
     });
 }
@@ -10222,8 +10228,9 @@ void TaskbarHost::applyPresentationFrame(const PresentationFrame& frame) {
 }
 
 void TaskbarHost::applyPlaybackPatch(const PlaybackPatch& patch) {
-    thread_->invoke([=, this]() mutable {
-        impl_->acceptPlaybackPatch(patch);
+    thread_->post([patch, weak = std::weak_ptr<Impl>(impl_)] {
+        if (const auto impl = weak.lock())
+            impl->acceptPlaybackPatch(patch);
     });
 }
 
@@ -10467,6 +10474,11 @@ bool TaskbarHost::isCompactTaskbar() const {
     return thread_->invoke([=, this]() mutable {
         return impl_ && impl_->compactTaskbarHeight_ > 0.0f;
     });
+}
+
+TaskbarHost::FrameLayout TaskbarHost::lastFrameLayout() const {
+    const unsigned flags = frameLayout_->load(std::memory_order_relaxed);
+    return {(flags & kFrameLayoutVertical) != 0, (flags & kFrameLayoutCompact) != 0};
 }
 
 std::wstring TaskbarHost::monitorDeviceName() const {
