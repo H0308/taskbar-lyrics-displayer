@@ -155,6 +155,7 @@ constexpr UINT kCmdFloatingLocked = 149;
 // 显示器菜单占用 kCmdTaskbarMonitorBase 起的连续编号，新增命令使用其前方空闲编号。
 constexpr UINT kCmdFloatingCapsuleHorizontal = 142;
 constexpr UINT kCmdFloatingCapsuleVertical = 104;
+constexpr UINT kCmdFloatingStylePanel = 103;
 constexpr int kCmdTaskbarMonitorAll = 150;
 constexpr int kCmdTaskbarMonitorBase = 151;
 constexpr int kDockQuickAppCommandBase = 21000;
@@ -570,6 +571,14 @@ private:
     void applyFloatingBarScale(int percent);
     void applyFloatingBarSecondaryScale(int percent);
     void applyFloatingBarSecondaryEffects(bool on);
+    void applyFloatingPanelScale(int percent);
+    void applyFloatingPanelLines(int lines);
+    void applyFloatingPanelPitch(int degrees);
+    void applyFloatingPanelYaw(int degrees);
+    void applyFloatingPanelTiltPreset(int preset);
+    void applyFloatingPanelHeader(bool on);
+    void applyFloatingPanelArrangement(int arrangement);
+    void applyFloatingPanelFanCurvature(int percent);
     // 按当前配置显示器的任务栏方向写入内嵌宽度或高度百分比；拖动期间合并保存。
     void applyEmbeddedLength(int percent);
     void applyFloatingBackgroundOpacity(int percent);

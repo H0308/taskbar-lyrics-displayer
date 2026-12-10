@@ -130,7 +130,7 @@ void SettingsSections::createTaskbarModeRows() {
     addHeader(kTaskbarModePage, L"悬浮模式");
     const bool floatingActive = monitorActive && state.taskbarViewMode == 3;
     addRadio(kTaskbarModePage, kIdFloatingStyle, L"悬浮样式", nullptr,
-             {L"透明歌词条", L"胶囊"}, std::clamp(state.floatingStyle, 0, 1),
+             {L"透明歌词条", L"胶囊", L"歌词面板"}, std::clamp(state.floatingStyle, 0, 2),
              floatingActive, kRowH);
     Row& floatingScale =
         addSlider(kTaskbarModePage, kIdFloatingBarScale, L"歌词条缩放", state.floatingBarScale,
@@ -153,6 +153,62 @@ void SettingsSections::createTaskbarModeRows() {
         L"第二行沿用歌词字体颜色与效果中的光晕和描边。", 40.0f, kRowTallH);
     floatingSecondaryEffects.checked = state.floatingBarSecondaryEffects;
     floatingSecondaryEffects.enabled = floatingActive && state.floatingStyle == 0;
+    const bool panelActive = floatingActive && state.floatingStyle == 2;
+    Row& panelScale = addSlider(kTaskbarModePage, kIdFloatingPanelScale, L"面板缩放",
+                                state.floatingPanelScale, panelActive, nullptr, kRowH);
+    panelScale.minValue = kFloatingPanelScaleMin;
+    panelScale.maxValue = kFloatingPanelScaleMax;
+    panelScale.value =
+        std::clamp(state.floatingPanelScale, kFloatingPanelScaleMin, kFloatingPanelScaleMax);
+    Row& panelLines = addSlider(kTaskbarModePage, kIdFloatingPanelLines, L"显示行数",
+                                state.floatingPanelLines, panelActive,
+                                L"按含辅助歌词的行高确定面板高度；没有辅助歌词时可显示更多行。",
+                                kRowTallH);
+    panelLines.minValue = kFloatingPanelLinesMin;
+    panelLines.maxValue = kFloatingPanelLinesMax;
+    panelLines.value =
+        std::clamp(state.floatingPanelLines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
+    panelLines.valueSuffix = L" 行";
+    Row& panelHeader = addRow(kTaskbarModePage, kIdFloatingPanelHeader, ControlKind::Toggle,
+                              L"显示封面与歌曲信息",
+                              L"在面板顶部显示专辑封面、歌名与歌手；封面同时受显示页的专辑封面开关控制。",
+                              40.0f, kRowTallH);
+    panelHeader.checked = state.floatingPanelHeader;
+    panelHeader.enabled = panelActive;
+    addRadio(kTaskbarModePage, kIdFloatingPanelArrangement, L"歌词排列",
+             L"扇形时各行绕同一圆心展开，播放中像指针一样转动；转动方向跟随歌词对齐。",
+             {L"平行", L"扇形"}, std::clamp(state.floatingPanelArrangement, 0, 1), panelActive,
+             kRowTallH);
+    Row& panelFanCurvature = addSlider(
+        kTaskbarModePage, kIdFloatingPanelFanCurvature, L"弯曲程度",
+        state.floatingPanelFanCurvature, panelActive && state.floatingPanelArrangement == 1,
+        nullptr, kRowH);
+    panelFanCurvature.minValue = kFloatingPanelFanCurvatureMin;
+    panelFanCurvature.maxValue = kFloatingPanelFanCurvatureMax;
+    panelFanCurvature.value = std::clamp(state.floatingPanelFanCurvature,
+                                         kFloatingPanelFanCurvatureMin,
+                                         kFloatingPanelFanCurvatureMax);
+    // 预设只做一次性套用，不保留选中态；实际角度以下方两个滑块为准。
+    addRadio(kTaskbarModePage, kIdFloatingPanelTiltPreset, L"倾斜预设",
+             L"一键套用常用角度，可再用下方两个滑块微调。",
+             {L"正视", L"左侧斜放", L"右侧斜放", L"仰视", L"俯视"}, -1, panelActive, kRowTallH);
+    Row& panelYaw = addSlider(kTaskbarModePage, kIdFloatingPanelYaw, L"左右转向",
+                              state.floatingPanelYaw, panelActive,
+                              L"正值右侧后退，适合放在屏幕左侧；负值左侧后退。", kRowTallH);
+    panelYaw.minValue = -kFloatingPanelTiltMax;
+    panelYaw.maxValue = kFloatingPanelTiltMax;
+    panelYaw.value =
+        std::clamp(state.floatingPanelYaw, -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+    panelYaw.valueSuffix = L"°";
+    Row& panelPitch = addSlider(kTaskbarModePage, kIdFloatingPanelPitch, L"上下仰俯",
+                                state.floatingPanelPitch, panelActive,
+                                L"正值上沿后仰，呈仰视效果；负值下沿后仰，呈俯视效果。",
+                                kRowTallH);
+    panelPitch.minValue = -kFloatingPanelTiltMax;
+    panelPitch.maxValue = kFloatingPanelTiltMax;
+    panelPitch.value =
+        std::clamp(state.floatingPanelPitch, -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+    panelPitch.valueSuffix = L"°";
     addSlider(kTaskbarModePage, kIdFloatingBackgroundOpacity, L"背景不透明度",
               state.floatingBackgroundOpacity, floatingActive, nullptr, kRowH);
     Row& floatingInvert = addRow(kTaskbarModePage, kIdFloatingInvertBackground,
@@ -511,6 +567,9 @@ void SettingsSections::create() {
                          kIdProgressBackgroundOpacity, kIdCoverBackgroundOpacity,
                          kIdIdleQuoteBackgroundScope, kIdAppBarEdge, kIdFloatingBarScale,
                          kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects,
+                         kIdFloatingPanelScale, kIdFloatingPanelLines, kIdFloatingPanelHeader,
+                         kIdFloatingPanelArrangement, kIdFloatingPanelFanCurvature,
+                         kIdFloatingPanelTiltPreset, kIdFloatingPanelYaw, kIdFloatingPanelPitch,
                          kIdDockResourcePlacement, kIdIdleQuote, kIdIdleCustomWelcome,
                          kIdIdleQuoteSource, kIdIdleQuoteRefreshInterval, kIdIdleQuoteAlignment,
                          kIdHoverControlStyle, kIdInlineControlDisplayMode,

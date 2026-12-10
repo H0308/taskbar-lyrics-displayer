@@ -1,4 +1,5 @@
 #include "ui/settings/sections.h"
+#include "ui/settings/lyric_section.h"
 #include "settings/display_rules.h"
 #include "ui/lyric_effects.h"
 #include "ui/spectrum_effects.h"
@@ -61,6 +62,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             if (option == 1 && state.editingMonitorVertical)
                 return say(L"沉浸模式只支持横向任务栏");
         }
+        if (id == kIdAlignment && option == 1 && settings_ui::fanPanelAlignmentRestricted(state))
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为扇形歌词面板，扇形以一侧为圆心转动，只支持左对齐和右对齐"
+                           : L"扇形歌词面板以一侧为圆心转动，只支持左对齐和右对齐；切换到平行排列后可选居中");
         return {};
     }
     const bool minimal = minimalModeActive();
@@ -94,6 +99,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
                 return say(state.multiMonitorConnected
                                ? L"当前配置的显示器为悬浮胶囊模式，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                                : L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
+            if (state.taskbarViewMode == 3 && state.floatingStyle == 2)
+                return say(state.multiMonitorConnected
+                               ? L"当前配置的显示器为悬浮歌词面板，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                               : L"悬浮歌词面板中停用，切换到透明歌词条或其他展示模式后恢复");
             return say(kAiNotConfigured);
         case kIdAiTrackMatchFirstPlayers:
             return requireOn(kIdAiTrackMatchEnabled);
@@ -139,7 +148,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (state.verticalTaskbar &&
             (effect == LyricEffect::WordWave || effect == LyricEffect::PopIn))
             return say(kVerticalTaskbar);
-        if (stardust && state.doubleLineLyrics)
+        if (stardust && state.doubleLineLyrics && !settings_ui::panelDoubleLineRestricted(state))
             return requireOff(kIdDoubleLine);
         return {};
     }
@@ -220,6 +229,14 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingBarSecondaryEffects:
     case kIdFloatingCapsuleAutoHide:
     case kIdFloatingCapsuleOrientation:
+    case kIdFloatingPanelScale:
+    case kIdFloatingPanelLines:
+    case kIdFloatingPanelHeader:
+    case kIdFloatingPanelArrangement:
+    case kIdFloatingPanelFanCurvature:
+    case kIdFloatingPanelTiltPreset:
+    case kIdFloatingPanelYaw:
+    case kIdFloatingPanelPitch:
         if (viewMode != 3)
             return requireOption(kIdTaskbarViewMode, L"悬浮");
         if (id == kIdFloatingBarScale || id == kIdFloatingBarSecondaryScale ||
@@ -227,6 +244,15 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return requireOption(kIdFloatingStyle, L"透明歌词条");
         if (id == kIdFloatingCapsuleAutoHide || id == kIdFloatingCapsuleOrientation)
             return requireOption(kIdFloatingStyle, L"胶囊");
+        if (id == kIdFloatingPanelScale || id == kIdFloatingPanelLines ||
+            id == kIdFloatingPanelHeader || id == kIdFloatingPanelArrangement ||
+            id == kIdFloatingPanelFanCurvature || id == kIdFloatingPanelTiltPreset ||
+            id == kIdFloatingPanelYaw || id == kIdFloatingPanelPitch) {
+            if (state.floatingStyle != 2)
+                return requireOption(kIdFloatingStyle, L"歌词面板");
+            if (id == kIdFloatingPanelFanCurvature && state.floatingPanelArrangement != 1)
+                return requireOption(kIdFloatingPanelArrangement, L"扇形");
+        }
         return {};
     case kIdEmbeddedResourceMonitor:
     case kIdDockResourcePlacement:
@@ -353,11 +379,17 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return id == kIdTickTickRefresh ? say(L"需要先连接滴答清单") : NoticeParts{};
 
     case kIdDoubleLine:
-        return say(state.verticalTaskbar ? kVerticalTaskbar : kCompactTaskbar);
+        if (state.verticalTaskbar)
+            return say(kVerticalTaskbar);
+        if (settings_ui::panelDoubleLineRestricted(state))
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为悬浮歌词面板，面板已显示多行歌词，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                           : L"悬浮歌词面板已显示多行歌词，暂时停用，切换到其他展示模式后恢复");
+        return say(kCompactTaskbar);
     case kIdAlignment:
         if (state.verticalTaskbar)
             return say(kVerticalTaskbar);
-        return say(L"仅横向内嵌模式和悬浮胶囊可调整对齐，其他模式固定居中");
+        return say(L"仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐，其他模式固定居中");
     case kIdSecondaryOn:
         return state.compactTaskbar ? say(kCompactTaskbar) : NoticeParts{};
     case kIdSecondaryType:

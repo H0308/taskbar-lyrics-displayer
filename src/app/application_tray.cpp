@@ -381,6 +381,10 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             sub.text = L"胶囊";
             sub.checked = floating.style == FloatingStyle::Capsule;
             style.submenu.push_back(sub);
+            sub.id = kCmdFloatingStylePanel;
+            sub.text = L"歌词面板";
+            sub.checked = floating.style == FloatingStyle::LyricPanel;
+            style.submenu.push_back(sub);
             items.push_back(std::move(style));
             if (floating.style == FloatingStyle::Capsule) {
                 fluent::FluentMenuItem orientation;
@@ -671,6 +675,9 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
         break;
     case kCmdFloatingStyleCapsule:
         applyFloatingStyle(menuMonitorId, 1);
+        break;
+    case kCmdFloatingStylePanel:
+        applyFloatingStyle(menuMonitorId, 2);
         break;
     case kCmdFloatingCapsuleAutoHide:
         applyFloatingCapsuleAutoHide(

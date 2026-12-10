@@ -119,6 +119,22 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Font;
     case kIdFloatingBarSecondaryEffects:
         return Kind::Glow;
+    case kIdFloatingPanelScale:
+        return Kind::Scale;
+    case kIdFloatingPanelLines:
+        return Kind::DoubleLine;
+    case kIdFloatingPanelHeader:
+        return Kind::SongInfo;
+    case kIdFloatingPanelArrangement:
+        return Kind::Order;
+    case kIdFloatingPanelFanCurvature:
+        return Kind::Metronome;
+    case kIdFloatingPanelTiltPreset:
+        return Kind::Cube;
+    case kIdFloatingPanelYaw:
+        return Kind::Position;
+    case kIdFloatingPanelPitch:
+        return Kind::Shapes;
     case kIdFloatingInvertBackground:
         return Kind::Invert;
     case kIdFloatingCapsuleOrientation:

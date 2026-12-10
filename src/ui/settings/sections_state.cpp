@@ -154,17 +154,29 @@ void SettingsSections::updateImmersiveRowsEnabled() {
         row->enabled = floatingEnabled;
     {
         const auto* style = findRow(kIdFloatingStyle);
-        const bool capsule = style && style->selected == 1;
+        const int selectedStyle = style ? style->selected : 0;
+        const bool bar = selectedStyle == 0;
+        const bool capsule = selectedStyle == 1;
+        const bool panel = selectedStyle == 2;
         if (auto* row = findRow(kIdFloatingBarScale))
-            row->enabled = floatingEnabled && !capsule;
+            row->enabled = floatingEnabled && bar;
         for (const int id : {kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects}) {
             if (auto* row = findRow(id))
-                row->enabled = floatingEnabled && !capsule;
+                row->enabled = floatingEnabled && bar;
         }
         if (auto* row = findRow(kIdFloatingCapsuleAutoHide))
             row->enabled = floatingEnabled && capsule;
         if (auto* row = findRow(kIdFloatingCapsuleOrientation))
             row->enabled = floatingEnabled && capsule;
+        for (const int id : {kIdFloatingPanelScale, kIdFloatingPanelLines, kIdFloatingPanelHeader,
+                             kIdFloatingPanelArrangement, kIdFloatingPanelTiltPreset,
+                             kIdFloatingPanelYaw, kIdFloatingPanelPitch}) {
+            if (auto* row = findRow(id))
+                row->enabled = floatingEnabled && panel;
+        }
+        const auto* arrangement = findRow(kIdFloatingPanelArrangement);
+        if (auto* row = findRow(kIdFloatingPanelFanCurvature))
+            row->enabled = floatingEnabled && panel && arrangement && arrangement->selected == 1;
     }
     for (const int id : {kIdFloatingBackgroundOpacity, kIdFloatingInvertBackground,
                          kIdFloatingTopmost, kIdFloatingIgnoreFullscreen, kIdFloatingLocked}) {
@@ -479,7 +491,7 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
     if (auto* row = findRow(kIdAppBarEdge))
         row->selected = std::clamp(s.appBarEdge, 0, 1);
     if (auto* row = findRow(kIdFloatingStyle))
-        row->selected = std::clamp(s.floatingStyle, 0, 1);
+        row->selected = std::clamp(s.floatingStyle, 0, 2);
     if (auto* row = findRow(kIdFloatingBarScale))
         row->value = std::clamp(s.floatingBarScale, kFloatingBarScaleMin, kFloatingBarScaleMax);
     if (auto* row = findRow(kIdFloatingBarSecondaryScale))
@@ -487,6 +499,27 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
                                 kFloatingBarSecondaryScaleMax);
     if (auto* row = findRow(kIdFloatingBarSecondaryEffects))
         row->checked = s.floatingBarSecondaryEffects;
+    if (auto* row = findRow(kIdFloatingPanelScale))
+        row->value =
+            std::clamp(s.floatingPanelScale, kFloatingPanelScaleMin, kFloatingPanelScaleMax);
+    if (auto* row = findRow(kIdFloatingPanelLines))
+        row->value =
+            std::clamp(s.floatingPanelLines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
+    if (auto* row = findRow(kIdFloatingPanelHeader))
+        row->checked = s.floatingPanelHeader;
+    if (auto* row = findRow(kIdFloatingPanelArrangement))
+        row->selected = std::clamp(s.floatingPanelArrangement, 0, 1);
+    if (auto* row = findRow(kIdFloatingPanelFanCurvature))
+        row->value = std::clamp(s.floatingPanelFanCurvature, kFloatingPanelFanCurvatureMin,
+                                kFloatingPanelFanCurvatureMax);
+    if (auto* row = findRow(kIdFloatingPanelTiltPreset))
+        row->selected = -1;
+    if (auto* row = findRow(kIdFloatingPanelYaw))
+        row->value =
+            std::clamp(s.floatingPanelYaw, -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+    if (auto* row = findRow(kIdFloatingPanelPitch))
+        row->value =
+            std::clamp(s.floatingPanelPitch, -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
     if (auto* row = findRow(kIdFloatingBackgroundOpacity))
         row->value = std::clamp(s.floatingBackgroundOpacity, 0, 100);
     if (auto* row = findRow(kIdFloatingCapsuleAutoHide))

@@ -284,10 +284,12 @@ void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
 }
 
 void App::applyFloatingStyle(const std::wstring& deviceName, int style) {
-    const FloatingStyle target = style == 1 ? FloatingStyle::Capsule : FloatingStyle::LyricBar;
+    const FloatingStyle target = style == 1   ? FloatingStyle::Capsule
+                                 : style == 2 ? FloatingStyle::LyricPanel
+                                              : FloatingStyle::LyricBar;
     updateFloatingLayoutForMonitor(
         deviceName, [target](FloatingLayout& layout) { layout.style = target; }, L"floating-style",
-        target == FloatingStyle::Capsule ? 1 : 0);
+        static_cast<int>(target));
 }
 
 void App::applyFloatingCapsuleAutoHide(const std::wstring& deviceName, bool on) {
@@ -341,6 +343,69 @@ void App::applyFloatingBarSecondaryEffects(bool on) {
         L"floating-bar-secondary-effects", on ? 1 : 0);
 }
 
+void App::applyFloatingPanelScale(int percent) {
+    const int value = std::clamp(percent, kFloatingPanelScaleMin, kFloatingPanelScaleMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.panelScalePercent = value; },
+        L"floating-panel-scale", value, true);
+}
+
+void App::applyFloatingPanelLines(int lines) {
+    const int value = std::clamp(lines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.panelVisibleLines = value; },
+        L"floating-panel-lines", value, true);
+}
+
+void App::applyFloatingPanelPitch(int degrees) {
+    const int value = std::clamp(degrees, -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.panelPitch = value; },
+        L"floating-panel-pitch", value, true);
+}
+
+void App::applyFloatingPanelYaw(int degrees) {
+    const int value = std::clamp(degrees, -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.panelYaw = value; }, L"floating-panel-yaw",
+        value, true);
+}
+
+void App::applyFloatingPanelTiltPreset(int preset) {
+    if (preset < 0 || static_cast<size_t>(preset) >= kFloatingPanelTiltPresets.size())
+        return;
+    const FloatingPanelTiltPreset tilt = kFloatingPanelTiltPresets[static_cast<size_t>(preset)];
+    updateFloatingLayoutForMonitor(
+        {},
+        [tilt](FloatingLayout& layout) {
+            layout.panelPitch = tilt.pitch;
+            layout.panelYaw = tilt.yaw;
+        },
+        L"floating-panel-tilt-preset", preset);
+}
+
+void App::applyFloatingPanelHeader(bool on) {
+    updateFloatingLayoutForMonitor(
+        {}, [on](FloatingLayout& layout) { layout.panelHeaderVisible = on; },
+        L"floating-panel-header", on ? 1 : 0);
+}
+
+void App::applyFloatingPanelArrangement(int arrangement) {
+    const FloatingPanelArrangement target =
+        arrangement == 1 ? FloatingPanelArrangement::Fan : FloatingPanelArrangement::Parallel;
+    updateFloatingLayoutForMonitor(
+        {}, [target](FloatingLayout& layout) { layout.panelArrangement = target; },
+        L"floating-panel-arrangement", static_cast<int>(target));
+}
+
+void App::applyFloatingPanelFanCurvature(int percent) {
+    const int value =
+        std::clamp(percent, kFloatingPanelFanCurvatureMin, kFloatingPanelFanCurvatureMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.panelFanCurvature = value; },
+        L"floating-panel-fan-curvature", value, true);
+}
+
 void App::applyEmbeddedLength(int percent) {
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring targetId = resolveEditingMonitorDeviceName(displays);
@@ -371,7 +436,7 @@ void App::applyEmbeddedLength(int percent) {
         flushBackgroundBlurSettingsSave();
 }
 
-// 两种样式的默认背景不同，滑块只调整当前所选样式的值。
+// 各样式的默认背景不同，滑块只调整当前所选样式的值。
 void App::applyFloatingBackgroundOpacity(int percent) {
     const int value = std::clamp(percent, 0, 100);
     updateFloatingLayoutForMonitor(
@@ -379,6 +444,8 @@ void App::applyFloatingBackgroundOpacity(int percent) {
         [value](FloatingLayout& layout) {
             if (layout.style == FloatingStyle::Capsule)
                 layout.capsuleBackgroundOpacity = value;
+            else if (layout.style == FloatingStyle::LyricPanel)
+                layout.panelBackgroundOpacity = value;
             else
                 layout.barBackgroundOpacity = value;
         },
@@ -398,15 +465,26 @@ void App::onFloatingLayoutDragged(TaskbarHost* host, const FloatingLayout& layou
             profile.floating.barCenterY = layout.barCenterY;
             profile.floating.capsuleCenterX = layout.capsuleCenterX;
             profile.floating.capsuleCenterY = layout.capsuleCenterY;
+            profile.floating.panelCenterX = layout.panelCenterX;
+            profile.floating.panelCenterY = layout.panelCenterY;
         }))
         return;
     // 拖动期间可能有其他外观更新带着旧位置到达宿主；回写一次合并后的完整偏好。
     host->applyAppearance(appearanceForHost(host));
-    const bool capsule = layout.style == FloatingStyle::Capsule;
+    const wchar_t* styleName = L"bar";
+    double centerX = layout.barCenterX;
+    double centerY = layout.barCenterY;
+    if (layout.style == FloatingStyle::Capsule) {
+        styleName = L"capsule";
+        centerX = layout.capsuleCenterX;
+        centerY = layout.capsuleCenterY;
+    } else if (layout.style == FloatingStyle::LyricPanel) {
+        styleName = L"panel";
+        centerX = layout.panelCenterX;
+        centerY = layout.panelCenterY;
+    }
     runtime_log::writef(L"[action][floating] moved monitor=%s style=%s x=%.4f y=%.4f",
-                        deviceName.c_str(), capsule ? L"capsule" : L"bar",
-                        capsule ? layout.capsuleCenterX : layout.barCenterX,
-                        capsule ? layout.capsuleCenterY : layout.barCenterY);
+                        deviceName.c_str(), styleName, centerX, centerY);
     saveSettings();
     refreshSettingsDialog(true);
 }
@@ -487,6 +565,12 @@ void App::flushBackgroundBlurSettingsSave() {
         logSettingInt(L"floating-bar-secondary-scale", profile.floating.barSecondaryScalePercent);
         logSettingInt(L"floating-bar-opacity", profile.floating.barBackgroundOpacity);
         logSettingInt(L"floating-capsule-opacity", profile.floating.capsuleBackgroundOpacity);
+        logSettingInt(L"floating-panel-scale", profile.floating.panelScalePercent);
+        logSettingInt(L"floating-panel-lines", profile.floating.panelVisibleLines);
+        logSettingInt(L"floating-panel-pitch", profile.floating.panelPitch);
+        logSettingInt(L"floating-panel-yaw", profile.floating.panelYaw);
+        logSettingInt(L"floating-panel-opacity", profile.floating.panelBackgroundOpacity);
+        logSettingInt(L"floating-panel-fan-curvature", profile.floating.panelFanCurvature);
     }
     if (embeddedLengthLogPending_) {
         embeddedLengthLogPending_ = false;
@@ -2375,18 +2459,28 @@ SettingsState App::currentSettingsState() const {
     st.taskbarMonitorLabel = taskbarMonitorLabel();
     st.mediaSessionAlive = monitor.snapshot().sessionAlive;
     st.appBarEdge = editingProfile.appBarEdge == AppBarEdge::Bottom ? 1 : 0;
-    st.floatingStyle = editingProfile.floating.style == FloatingStyle::Capsule ? 1 : 0;
+    st.floatingStyle = static_cast<int>(editingProfile.floating.style);
     st.floatingCapsuleAutoHide = editingProfile.floating.capsuleAutoHide;
     st.floatingCapsuleVertical = editingProfile.floating.capsuleVertical;
     st.floatingInvertBackground = editingProfile.floating.invertBackground;
     st.floatingBarScale = editingProfile.floating.barScalePercent;
     st.floatingBarSecondaryScale = editingProfile.floating.barSecondaryScalePercent;
     st.floatingBarSecondaryEffects = editingProfile.floating.barSecondaryEffects;
+    st.floatingPanelScale = editingProfile.floating.panelScalePercent;
+    st.floatingPanelLines = editingProfile.floating.panelVisibleLines;
+    st.floatingPanelPitch = editingProfile.floating.panelPitch;
+    st.floatingPanelYaw = editingProfile.floating.panelYaw;
+    st.floatingPanelHeader = editingProfile.floating.panelHeaderVisible;
+    st.floatingPanelArrangement = static_cast<int>(editingProfile.floating.panelArrangement);
+    st.floatingPanelFanCurvature = editingProfile.floating.panelFanCurvature;
     st.embeddedWidthPercent = editingProfile.embeddedWidthPercent;
     st.embeddedVerticalLengthPercent = editingProfile.embeddedVerticalLengthPercent;
-    st.floatingBackgroundOpacity = editingProfile.floating.style == FloatingStyle::Capsule
-                                       ? editingProfile.floating.capsuleBackgroundOpacity
-                                       : editingProfile.floating.barBackgroundOpacity;
+    st.floatingBackgroundOpacity =
+        editingProfile.floating.style == FloatingStyle::Capsule
+            ? editingProfile.floating.capsuleBackgroundOpacity
+        : editingProfile.floating.style == FloatingStyle::LyricPanel
+            ? editingProfile.floating.panelBackgroundOpacity
+            : editingProfile.floating.barBackgroundOpacity;
     st.floatingTopmost = editingProfile.floating.topmost;
     st.floatingIgnoreFullscreen = editingProfile.floating.ignoreFullscreenRenderMode;
     st.floatingLocked = editingProfile.floating.locked;
@@ -2572,6 +2666,18 @@ SettingsActions App::buildSettingsActions() {
         applyFloatingBarSecondaryScale(percent);
     };
     act.onFloatingBarSecondaryEffects = [this](bool on) { applyFloatingBarSecondaryEffects(on); };
+    act.onFloatingPanelScale = [this](int percent) { applyFloatingPanelScale(percent); };
+    act.onFloatingPanelLines = [this](int lines) { applyFloatingPanelLines(lines); };
+    act.onFloatingPanelPitch = [this](int degrees) { applyFloatingPanelPitch(degrees); };
+    act.onFloatingPanelYaw = [this](int degrees) { applyFloatingPanelYaw(degrees); };
+    act.onFloatingPanelTiltPreset = [this](int preset) { applyFloatingPanelTiltPreset(preset); };
+    act.onFloatingPanelHeader = [this](bool on) { applyFloatingPanelHeader(on); };
+    act.onFloatingPanelArrangement = [this](int arrangement) {
+        applyFloatingPanelArrangement(arrangement);
+    };
+    act.onFloatingPanelFanCurvature = [this](int percent) {
+        applyFloatingPanelFanCurvature(percent);
+    };
     act.onEmbeddedLength = [this](int percent) { applyEmbeddedLength(percent); };
     act.onFloatingBackgroundOpacity = [this](int percent) {
         applyFloatingBackgroundOpacity(percent);

@@ -25,27 +25,38 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     // 胶囊高度有限：星尘跟唱需要下沉歌词的空间，歌词彩蛋需要背景区域，均临时停用并保留偏好。
     const bool floatingCapsule = monitor && monitor->viewMode == TaskbarViewMode::Floating &&
                                  monitor->floating.style == FloatingStyle::Capsule;
+    // 歌词面板自行排布多行歌词：双行歌词与背景彩蛋临时停用，每日一言固定居中，歌词沿用
+    // 用户的对齐方式；封面与歌曲信息改由面板头部开关决定，均不改写用户偏好。
+    const bool floatingPanel = monitor && monitor->viewMode == TaskbarViewMode::Floating &&
+                               monitor->floating.style == FloatingStyle::LyricPanel;
+    const bool centeredFloating = floatingBar || floatingPanel;
+    // 扇形面板的圆心在歌词区一侧，居中没有明确的转动方向：保存的居中偏好临时按左对齐显示。
+    const bool fanPanel =
+        floatingPanel && monitor->floating.panelArrangement == FloatingPanelArrangement::Fan;
     TaskbarAppearance result;
     result.frameRate = settings.frameRate_;
     result.secondaryLyricMode = {
         settings.secondaryLyricEnabled_ && !settings.preferRomanization_,
         settings.secondaryLyricEnabled_ && settings.preferRomanization_};
-    result.doubleLineLyrics = vertical ? false : settings.doubleLineLyricsEnabled_;
+    result.doubleLineLyrics = vertical || floatingPanel ? false : settings.doubleLineLyricsEnabled_;
     result.lyricEffects =
         floatingCapsule ? settings.lyricEffects_ & ~lyricEffectBit(LyricEffect::Stardust)
                         : settings.lyricEffects_;
-    result.lyricEasterEggs =
-        !floatingCapsule && settings.aiServiceEnabled_ && settings.aiEasterEggsEnabled_;
+    result.lyricEasterEggs = !floatingCapsule && !floatingPanel && settings.aiServiceEnabled_ &&
+                             settings.aiEasterEggsEnabled_;
     result.lyricEggFestival = result.lyricEasterEggs ? context.festival : LyricEggFestival::None;
     result.lyricPlayedGradient = settings.lyricPlayedGradient_;
     result.simulateWordByWordLyrics = minimal ? false : settings.simulateWordByWordLyrics_;
     result.lyricAlignment = vertical      ? LyricAlignment::Left
                             : floatingBar ? LyricAlignment::Center
-                                          : settings.lyricAlignment_;
-    result.idleQuoteAlignment = vertical      ? LyricAlignment::Left
-                                : floatingBar ? LyricAlignment::Center
-                                              : settings.idleQuoteAlignment_;
-    result.songInfoVisible = !floatingBar && settings.songInfoVisible_;
+                            : fanPanel && settings.lyricAlignment_ == LyricAlignment::Center
+                                ? LyricAlignment::Left
+                                : settings.lyricAlignment_;
+    result.idleQuoteAlignment = vertical           ? LyricAlignment::Left
+                                : centeredFloating ? LyricAlignment::Center
+                                                   : settings.idleQuoteAlignment_;
+    result.songInfoVisible = floatingPanel ? monitor->floating.panelHeaderVisible
+                                           : !floatingBar && settings.songInfoVisible_;
     result.controlsOnHover = settings.hoverPlaybackControls_;
     result.hoverControlStyle = minimal ? HoverControlStyle::Inline : settings.hoverControlStyle_;
     result.inlineControlDisplayMode =
@@ -104,7 +115,9 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
         monitor ? std::clamp(monitor->embeddedVerticalLengthPercent,
                              kEmbeddedVerticalLengthPercentMin, kEmbeddedVerticalLengthPercentMax)
                 : kEmbeddedLengthPercentDefault;
-    result.albumCoverVisible = !floatingBar && settings.albumCoverVisible_;
+    result.albumCoverVisible =
+        floatingPanel ? monitor->floating.panelHeaderVisible && settings.albumCoverVisible_
+                      : !floatingBar && settings.albumCoverVisible_;
     result.songTransitionEnabled = settings.songTransitionEnabled_;
     result.platformIconVisible = settings.platformIconVisible_;
     result.contextMenuEnabled = settings.taskbarContextMenuEnabled_;

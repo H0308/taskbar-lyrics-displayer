@@ -508,8 +508,10 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                 entry.value("appBarEdge", appBarEdge_ == AppBarEdge::Bottom ? 1 : 0) == 1
                     ? AppBarEdge::Bottom
                     : AppBarEdge::Top;
-            profile.floating.style = entry.value("floatingStyle", 0) == 1 ? FloatingStyle::Capsule
-                                                                         : FloatingStyle::LyricBar;
+            const int floatingStyle = entry.value("floatingStyle", 0);
+            profile.floating.style = floatingStyle == 1   ? FloatingStyle::Capsule
+                                     : floatingStyle == 2 ? FloatingStyle::LyricPanel
+                                                          : FloatingStyle::LyricBar;
             const FloatingLayout defaultFloating;
             const auto floatingRatio = [&](const char* key, double fallback) {
                 const double value = entry.value(key, fallback);
@@ -541,6 +543,33 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             profile.floating.ignoreFullscreenRenderMode =
                 entry.value("floatingIgnoreFullscreen", false);
             profile.floating.locked = entry.value("floatingLocked", false);
+            profile.floating.panelCenterX =
+                floatingRatio("floatingPanelX", defaultFloating.panelCenterX);
+            profile.floating.panelCenterY =
+                floatingRatio("floatingPanelY", defaultFloating.panelCenterY);
+            profile.floating.panelScalePercent =
+                std::clamp(entry.value("floatingPanelScale", defaultFloating.panelScalePercent),
+                           kFloatingPanelScaleMin, kFloatingPanelScaleMax);
+            profile.floating.panelVisibleLines =
+                std::clamp(entry.value("floatingPanelLines", defaultFloating.panelVisibleLines),
+                           kFloatingPanelLinesMin, kFloatingPanelLinesMax);
+            profile.floating.panelPitch =
+                std::clamp(entry.value("floatingPanelPitch", defaultFloating.panelPitch),
+                           -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+            profile.floating.panelYaw =
+                std::clamp(entry.value("floatingPanelYaw", defaultFloating.panelYaw),
+                           -kFloatingPanelTiltMax, kFloatingPanelTiltMax);
+            profile.floating.panelBackgroundOpacity = std::clamp(
+                entry.value("floatingPanelOpacity", defaultFloating.panelBackgroundOpacity), 0,
+                100);
+            profile.floating.panelHeaderVisible =
+                entry.value("floatingPanelHeader", defaultFloating.panelHeaderVisible);
+            profile.floating.panelArrangement = entry.value("floatingPanelArrangement", 0) == 1
+                                                    ? FloatingPanelArrangement::Fan
+                                                    : FloatingPanelArrangement::Parallel;
+            profile.floating.panelFanCurvature = std::clamp(
+                entry.value("floatingPanelFanCurvature", defaultFloating.panelFanCurvature),
+                kFloatingPanelFanCurvatureMin, kFloatingPanelFanCurvatureMax);
             profile.embeddedWidthPercent =
                 std::clamp(entry.value("embeddedWidthPercent", kEmbeddedLengthPercentDefault),
                            kEmbeddedWidthPercentMin, kEmbeddedWidthPercentMax);
@@ -935,7 +964,7 @@ nlohmann::json AppSettings::toJson() const {
                 {"viewMode", static_cast<int>(profile.viewMode)},
                 {"taskbarPosition", profile.taskbarPosition},
                 {"appBarEdge", profile.appBarEdge == AppBarEdge::Bottom ? 1 : 0},
-                {"floatingStyle", profile.floating.style == FloatingStyle::Capsule ? 1 : 0},
+                {"floatingStyle", static_cast<int>(profile.floating.style)},
                 {"floatingBarX", profile.floating.barCenterX},
                 {"floatingBarY", profile.floating.barCenterY},
                 {"floatingCapsuleX", profile.floating.capsuleCenterX},
@@ -951,6 +980,16 @@ nlohmann::json AppSettings::toJson() const {
                 {"floatingTopmost", profile.floating.topmost},
                 {"floatingIgnoreFullscreen", profile.floating.ignoreFullscreenRenderMode},
                 {"floatingLocked", profile.floating.locked},
+                {"floatingPanelX", profile.floating.panelCenterX},
+                {"floatingPanelY", profile.floating.panelCenterY},
+                {"floatingPanelScale", profile.floating.panelScalePercent},
+                {"floatingPanelLines", profile.floating.panelVisibleLines},
+                {"floatingPanelPitch", profile.floating.panelPitch},
+                {"floatingPanelYaw", profile.floating.panelYaw},
+                {"floatingPanelOpacity", profile.floating.panelBackgroundOpacity},
+                {"floatingPanelHeader", profile.floating.panelHeaderVisible},
+                {"floatingPanelArrangement", static_cast<int>(profile.floating.panelArrangement)},
+                {"floatingPanelFanCurvature", profile.floating.panelFanCurvature},
                 {"embeddedWidthPercent", profile.embeddedWidthPercent},
                 {"embeddedVerticalLengthPercent", profile.embeddedVerticalLengthPercent},
                 {"immersiveBackgroundBlur", profile.immersiveBackgroundBlur},

@@ -41,6 +41,16 @@ bool editingFloatingCapsule(const SettingsState& state) {
 bool lyricEffectCapsuleRestricted(const SettingsState& state, int effect) {
     return editingFloatingCapsule(state) && static_cast<LyricEffect>(effect) == LyricEffect::Stardust;
 }
+} // namespace
+
+bool panelDoubleLineRestricted(const SettingsState& state) {
+    return state.taskbarViewMode == 3 && state.floatingStyle == 2;
+}
+
+namespace {
+bool doubleLineRowDisabled(const SettingsState& state) {
+    return state.verticalTaskbar || panelDoubleLineRestricted(state);
+}
 
 // 临时限制只让开关置灰，勾选状态仍显示保存的偏好。
 bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
@@ -49,7 +59,7 @@ bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
         return false;
     switch (static_cast<LyricEffect>(effect)) {
     case LyricEffect::Stardust:
-        return vertical || !state.doubleLineLyrics;
+        return doubleLineRowDisabled(state) || !state.doubleLineLyrics;
     case LyricEffect::WordWave:
         return !vertical && !state.compactTaskbar;
     case LyricEffect::PopIn:
@@ -183,17 +193,42 @@ std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
 
 } // namespace
 
+bool fanPanelAlignmentRestricted(const SettingsState& state) {
+    return state.taskbarViewMode == 3 && state.floatingStyle == 2 &&
+           state.floatingPanelArrangement == 1;
+}
+
+namespace {
+// 设置页显示的对齐选项：竖向固定左对齐，扇形面板把居中显示为左对齐，均不改写保存值。
+int displayedLyricAlignment(const SettingsState& state) {
+    if (state.verticalTaskbar)
+        return 0;
+    if (fanPanelAlignmentRestricted(state) && state.lyricAlignment == 1)
+        return 0;
+    return state.lyricAlignment;
+}
+
+void syncAlignmentOptions(Row& row, const SettingsState& state) {
+    row.optionEnabled.assign(row.options.size(), true);
+    if (fanPanelAlignmentRestricted(state) && row.optionEnabled.size() > 1)
+        row.optionEnabled[1] = false;
+}
+} // namespace
+
 std::vector<Row> createLyricRows(const SettingsState& state) {
     std::vector<Row> rows;
     RowBuilder builder(rows);
-    const bool vertical = state.verticalTaskbar;
     const bool minimal = state.renderMode == kRenderModeMinimal;
     builder.addHeader(L"排版");
-    builder.addToggle(kIdDoubleLine, L"双行歌词", vertical ? false : state.doubleLineLyrics)
-        .enabled = !vertical;
-    builder.addRadio(kIdAlignment, L"歌词对齐", nullptr, {L"左对齐", L"居中", L"右对齐"},
-                     vertical ? 0 : state.lyricAlignment,
-                     state.anyAlignmentEditableHostActive, kRowH);
+    const bool doubleLineDisabled = doubleLineRowDisabled(state);
+    builder.addToggle(kIdDoubleLine, L"双行歌词",
+                      doubleLineDisabled ? false : state.doubleLineLyrics)
+        .enabled = !doubleLineDisabled;
+    syncAlignmentOptions(
+        builder.addRadio(kIdAlignment, L"歌词对齐", nullptr, {L"左对齐", L"居中", L"右对齐"},
+                         displayedLyricAlignment(state), state.anyAlignmentEditableHostActive,
+                         kRowH),
+        state);
     builder.addHeader(L"颜色与效果");
     builder.addButton(kIdFontColor, L"歌词字体颜色与效果", nullptr, L"打开…");
     builder.addToggle(kIdFollowAlbum, L"歌词已播放颜色跟随专辑", state.followAlbum);
@@ -289,7 +324,6 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
 
 void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     auto findRow = [&](int id) { return settings_ui::findRow(rows, id); };
-    const bool vertical = s.verticalTaskbar;
     const bool minimal = s.renderMode == kRenderModeMinimal;
     if (auto* row = findRow(kIdFollowAlbum))
         row->checked = s.followAlbum;
@@ -300,8 +334,9 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
         row->enabled = !minimal;
     }
     if (auto* row = findRow(kIdDoubleLine)) {
-        row->checked = vertical ? false : s.doubleLineLyrics;
-        row->enabled = !vertical;
+        const bool doubleLineDisabled = doubleLineRowDisabled(s);
+        row->checked = doubleLineDisabled ? false : s.doubleLineLyrics;
+        row->enabled = !doubleLineDisabled;
     }
     for (int i = 0; i < kLyricEffectCount; ++i) {
         if (auto* row = findRow(kIdLyricEffectFirst + i)) {
@@ -310,8 +345,9 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
         }
     }
     if (auto* row = findRow(kIdAlignment)) {
-        row->selected = vertical ? 0 : s.lyricAlignment;
-        // 仅横向内嵌模式和横向悬浮胶囊可调整对齐，由应用层统一计算。
+        row->selected = displayedLyricAlignment(s);
+        syncAlignmentOptions(*row, s);
+        // 仅横向内嵌模式、横向悬浮胶囊和歌词面板可调整对齐，由应用层统一计算。
         row->enabled = s.anyAlignmentEditableHostActive;
     }
     if (auto* row = findRow(kIdSecondaryOn))

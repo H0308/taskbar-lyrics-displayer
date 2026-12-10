@@ -111,6 +111,9 @@ public:
     bool animateRootScroll(float from, float to, float velocity, float frequency);
     // 给窗口的根视觉设置物理像素圆角裁剪；未调用时根视觉保持矩形。
     bool setRootRoundedClip(float top, float bottom, float cornerRadius);
+    // 根视觉的 3D 投影（物理像素，行向量约定）；nullptr 撤除。记录目标值，根效果组随窗口
+    // 资源重建后自动重新应用，变更随下一次 present()/commit() 提交。
+    bool setRootTransform3D(const D2D1_MATRIX_4X4_F* matrix);
     // 在圆角内容外增加独立阴影层；参数均为物理像素。
     // contentOffsetX/contentOffsetY 为内容区在窗口客户区内的原点，允许靠近任务栏的
     // 一侧收紧窗口边界而不影响其余方向的阴影余量；阴影和内容共用根动画，内容及其
@@ -160,6 +163,7 @@ private:
     void releaseTransitionLayers();
     bool addSmoothStep(IDCompositionAnimation* animation, double begin, double end, float from,
                        float to);
+    bool applyRootTransform3D();
 
     ID2D1Factory1* d2d1_ = nullptr;
     IDWriteFactory* dwrite_ = nullptr;
@@ -178,6 +182,8 @@ private:
     IDCompositionRectangleClip* rootClip_ = nullptr;
     IDCompositionEffectGroup* rootOpacity_ = nullptr;
     RootShadow rootShadow_;
+    D2D1_MATRIX_4X4_F rootTransform3D_{};
+    bool rootTransform3DSet_ = false;
     TransitionLayer transitionBackdrop_;
     TransitionLayer transitionLayers_[4];
     ID2D1Bitmap1* backBmp_ = nullptr;

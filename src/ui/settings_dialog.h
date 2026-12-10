@@ -51,13 +51,20 @@ struct SettingsState {
     bool spectrumHostAvailable = true; // 当前配置的显示器不是悬浮模式（悬浮窗口不显示频谱）
     bool mediaSessionAlive = false; // 当前是否存在活动媒体会话
     int appBarEdge = 0; // 0 顶部 1 底部
-    int floatingStyle = 0;       // 0 透明歌词条 1 胶囊
+    int floatingStyle = 0;       // 0 透明歌词条 1 胶囊 2 歌词面板
     bool floatingCapsuleAutoHide = false;
     bool floatingCapsuleVertical = false; // 胶囊竖向布局
     bool floatingInvertBackground = false; // 悬浮窗口背景颜色反转
     int floatingBarScale = 100;          // 歌词条等比例缩放百分比
     int floatingBarSecondaryScale = 100; // 歌词条第二行相对默认字号的百分比
     bool floatingBarSecondaryEffects = false; // 歌词条第二行沿用光晕与描边
+    int floatingPanelScale = 100;   // 歌词面板等比例缩放百分比
+    int floatingPanelLines = 5;     // 歌词面板显示行数
+    int floatingPanelPitch = 0;     // 歌词面板上下仰俯角（度）
+    int floatingPanelYaw = 0;       // 歌词面板左右转向角（度）
+    bool floatingPanelHeader = true; // 歌词面板顶部显示封面与歌曲信息
+    int floatingPanelArrangement = 0; // 歌词面板行排列：0 平行 1 扇形
+    int floatingPanelFanCurvature = 50; // 扇形弯曲程度百分比
     // 当前配置显示器的内嵌长度百分比；滑块按该显示器的任务栏方向显示其中一项。
     int embeddedWidthPercent = 100;
     int embeddedVerticalLengthPercent = 100;
@@ -205,6 +212,14 @@ struct SettingsActions {
     std::function<void(int)> onFloatingBarScale;
     std::function<void(int)> onFloatingBarSecondaryScale;
     std::function<void(bool)> onFloatingBarSecondaryEffects;
+    std::function<void(int)> onFloatingPanelScale;
+    std::function<void(int)> onFloatingPanelLines;
+    std::function<void(int)> onFloatingPanelPitch;
+    std::function<void(int)> onFloatingPanelYaw;
+    std::function<void(int)> onFloatingPanelTiltPreset; // kFloatingPanelTiltPresets 下标
+    std::function<void(bool)> onFloatingPanelHeader;
+    std::function<void(int)> onFloatingPanelArrangement; // 0 平行 1 扇形
+    std::function<void(int)> onFloatingPanelFanCurvature;
     std::function<void(int)> onEmbeddedLength;
     std::function<void(int)> onFloatingBackgroundOpacity;
     std::function<void(bool)> onFloatingLocked;

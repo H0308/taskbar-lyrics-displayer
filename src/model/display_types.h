@@ -180,10 +180,19 @@ enum class AppBarEdge {
     Bottom,
 };
 
-// 悬浮模式外观：透明歌词条只显示歌词；胶囊保留封面与歌曲信息。两者都可自由拖动。
+// 悬浮模式外观：透明歌词条只显示歌词；胶囊保留封面与歌曲信息；歌词面板滚动显示多行歌词，
+// 可倾斜出空间感。三者都可自由拖动。新增样式只能追加在末尾，保持持久化取值不变。
 enum class FloatingStyle {
     LyricBar,
     Capsule,
+    LyricPanel,
+};
+
+// 歌词面板的行排列：平行上下排开，或绕同一圆心呈扇形展开、随播放像指针一样转动。
+// 新增方式只能追加在末尾，保持持久化取值不变。
+enum class FloatingPanelArrangement {
+    Parallel,
+    Fan,
 };
 
 // 悬浮模式的偏好。位置保存窗口中心相对工作区的比例，跨分辨率与 DPI 后仍能还原；
@@ -209,6 +218,19 @@ struct FloatingLayout {
     bool topmost = true;
     bool ignoreFullscreenRenderMode = false;
     bool locked = false;
+    double panelCenterX = 0.5;
+    double panelCenterY = 0.5;
+    int panelScalePercent = 100;
+    int panelVisibleLines = 5;
+    // 歌词面板倾斜角（度）：pitch 正值上沿后仰，yaw 正值右沿后退。
+    int panelPitch = 0;
+    int panelYaw = 0;
+    int panelBackgroundOpacity = 0;
+    // 面板顶部显示封面、歌名与歌手。
+    bool panelHeaderVisible = true;
+    FloatingPanelArrangement panelArrangement = FloatingPanelArrangement::Parallel;
+    // 扇形弯曲程度（百分比）：越大圆心越近，相邻行转角越大。
+    int panelFanCurvature = 50;
     bool operator==(const FloatingLayout&) const = default;
 };
 
@@ -216,6 +238,26 @@ inline constexpr int kFloatingBarScaleMin = 50;
 inline constexpr int kFloatingBarScaleMax = 200;
 inline constexpr int kFloatingBarSecondaryScaleMin = 100;
 inline constexpr int kFloatingBarSecondaryScaleMax = 135;
+inline constexpr int kFloatingPanelScaleMin = 60;
+inline constexpr int kFloatingPanelScaleMax = 160;
+inline constexpr int kFloatingPanelLinesMin = 3;
+inline constexpr int kFloatingPanelLinesMax = 9;
+inline constexpr int kFloatingPanelTiltMax = 30;
+inline constexpr int kFloatingPanelFanCurvatureMin = 10;
+inline constexpr int kFloatingPanelFanCurvatureMax = 100;
+
+// 歌词面板倾斜预设：正视、左侧斜放、右侧斜放、仰视、俯视，设置页按此顺序展示。
+struct FloatingPanelTiltPreset {
+    int pitch = 0;
+    int yaw = 0;
+};
+inline constexpr std::array<FloatingPanelTiltPreset, 5> kFloatingPanelTiltPresets{{
+    {0, 0},
+    {0, 24},
+    {0, -24},
+    {22, 0},
+    {-22, 0},
+}};
 
 // 内嵌模式歌词区长度占默认值的百分比：横向调宽度，竖向调高度。只改变放置的最大长度，
 // 避让、压缩下限与迁移规则不变；下限保证缩到最小时仍不低于原有的标准最小长度。

@@ -157,8 +157,9 @@ bool App::anyAlignmentEditableHostConfigured() const {
     for (const auto& display : displays) {
         const auto profile = monitorSettingsForDisplay(display);
         if (profile.viewMode == TaskbarViewMode::Floating) {
-            if (profile.floating.style == FloatingStyle::Capsule &&
-                !profile.floating.capsuleVertical)
+            if ((profile.floating.style == FloatingStyle::Capsule &&
+                 !profile.floating.capsuleVertical) ||
+                profile.floating.style == FloatingStyle::LyricPanel)
                 return true;
             continue;
         }

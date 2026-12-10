@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 #include <memory>
 #include <utility>
@@ -360,6 +361,7 @@ bool CompositionRenderer::ensureSwapchain(HWND hwnd, int width, int height) {
         hwnd_ = hwnd;
         width_ = width;
         height_ = height;
+        applyRootTransform3D();
     }
     if (!backBmp_) {
         IDXGISurface* surface = nullptr;
@@ -448,6 +450,7 @@ bool CompositionRenderer::bindSurface(HWND hwnd, int width, int height, BindTimi
         if (FAILED(hr))
             return fail(hr);
         hwnd_ = hwnd;
+        applyRootTransform3D();
     }
     if (!surface_ || width_ != width || height_ != height) {
         IDCompositionSurface* replacement = nullptr;
@@ -1294,6 +1297,44 @@ bool CompositionRenderer::setRootRoundedClip(float top, float bottom, float corn
                                       cornerRadius)))
         return false;
     return SUCCEEDED(visual_->SetClip(rootClip_));
+}
+
+bool CompositionRenderer::setRootTransform3D(const D2D1_MATRIX_4X4_F* matrix) {
+    if (!matrix) {
+        if (!rootTransform3DSet_)
+            return true;
+        rootTransform3DSet_ = false;
+        return applyRootTransform3D();
+    }
+    if (rootTransform3DSet_ && std::memcmp(&rootTransform3D_, matrix, sizeof(*matrix)) == 0)
+        return true;
+    rootTransform3D_ = *matrix;
+    rootTransform3DSet_ = true;
+    return applyRootTransform3D();
+}
+
+bool CompositionRenderer::applyRootTransform3D() {
+    // 根效果组尚未创建时只记录目标值，创建后由 ensureSwapchain()/bindSurface() 补上。
+    if (!dcomp_ || !rootOpacity_)
+        return false;
+    if (!rootTransform3DSet_)
+        return SUCCEEDED(rootOpacity_->SetTransform3D(nullptr));
+    IDCompositionMatrixTransform3D* transform = nullptr;
+    HRESULT hr = dcomp_->CreateMatrixTransform3D(&transform);
+    if (SUCCEEDED(hr)) {
+        D3DMATRIX value{};
+        static_assert(sizeof(value) == sizeof(rootTransform3D_));
+        std::memcpy(&value, &rootTransform3D_, sizeof(value));
+        hr = transform->SetMatrix(value);
+    }
+    if (SUCCEEDED(hr))
+        hr = rootOpacity_->SetTransform3D(transform);
+    if (transform)
+        transform->Release();
+    if (FAILED(hr))
+        runtime_log::writef(L"[dcomp] root transform3d failed hr=0x%08X",
+                            static_cast<unsigned>(hr));
+    return SUCCEEDED(hr);
 }
 
 void CompositionRenderer::releaseWindowResources() {

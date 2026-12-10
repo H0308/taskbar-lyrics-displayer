@@ -468,7 +468,7 @@ void SettingsSections::handleCommand(int id, int option) {
             actions.onAppBarEdge(state.appBarEdge);
         break;
     case kIdFloatingStyle:
-        state.floatingStyle = std::clamp(row->selected, 0, 1);
+        state.floatingStyle = std::clamp(row->selected, 0, 2);
         updateImmersiveRowsEnabled();
         settings_ui::updateLyricRows(rows[kLyricsPage], state);
         settings_ui::updateAiRows(rows[kAiPage], state);
@@ -490,6 +490,61 @@ void SettingsSections::handleCommand(int id, int option) {
         state.floatingBarSecondaryEffects = row->checked;
         if (actions.onFloatingBarSecondaryEffects)
             actions.onFloatingBarSecondaryEffects(row->checked);
+        break;
+    case kIdFloatingPanelScale:
+        state.floatingPanelScale = row->value;
+        if (actions.onFloatingPanelScale)
+            actions.onFloatingPanelScale(row->value);
+        break;
+    case kIdFloatingPanelLines:
+        state.floatingPanelLines = row->value;
+        if (actions.onFloatingPanelLines)
+            actions.onFloatingPanelLines(row->value);
+        break;
+    case kIdFloatingPanelHeader:
+        row->checked = !row->checked;
+        state.floatingPanelHeader = row->checked;
+        if (actions.onFloatingPanelHeader)
+            actions.onFloatingPanelHeader(row->checked);
+        break;
+    case kIdFloatingPanelArrangement:
+        state.floatingPanelArrangement = std::clamp(row->selected, 0, 1);
+        updateImmersiveRowsEnabled();
+        settings_ui::updateLyricRows(rows[kLyricsPage], state);
+        if (actions.onFloatingPanelArrangement)
+            actions.onFloatingPanelArrangement(state.floatingPanelArrangement);
+        break;
+    case kIdFloatingPanelFanCurvature:
+        state.floatingPanelFanCurvature = row->value;
+        if (actions.onFloatingPanelFanCurvature)
+            actions.onFloatingPanelFanCurvature(row->value);
+        break;
+    case kIdFloatingPanelTiltPreset: {
+        // 预设只是一次性套用角度，不保留选中态；实际角度以下方滑块为准。
+        const int preset = row->selected;
+        row->selected = -1;
+        if (preset < 0 || static_cast<size_t>(preset) >= kFloatingPanelTiltPresets.size())
+            break;
+        const auto tilt = kFloatingPanelTiltPresets[static_cast<size_t>(preset)];
+        state.floatingPanelPitch = tilt.pitch;
+        state.floatingPanelYaw = tilt.yaw;
+        if (auto* yaw = findRow(kIdFloatingPanelYaw))
+            yaw->value = tilt.yaw;
+        if (auto* pitch = findRow(kIdFloatingPanelPitch))
+            pitch->value = tilt.pitch;
+        if (actions.onFloatingPanelTiltPreset)
+            actions.onFloatingPanelTiltPreset(preset);
+        break;
+    }
+    case kIdFloatingPanelYaw:
+        state.floatingPanelYaw = row->value;
+        if (actions.onFloatingPanelYaw)
+            actions.onFloatingPanelYaw(row->value);
+        break;
+    case kIdFloatingPanelPitch:
+        state.floatingPanelPitch = row->value;
+        if (actions.onFloatingPanelPitch)
+            actions.onFloatingPanelPitch(row->value);
         break;
     case kIdEmbeddedLength:
         (state.editingMonitorVertical ? state.embeddedVerticalLengthPercent
