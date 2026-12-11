@@ -34,6 +34,13 @@ enum class FloatingToolAction {
     OpenSettings,
 };
 
+// 任务栏右键菜单请求：打开时宿主线程按值附带方向状态，主线程构建菜单时不再同步等待宿主线程。
+struct TaskbarContextMenuRequest {
+    POINT screenPoint{};
+    bool verticalTaskbar = false;       // 同 isVerticalTaskbar()
+    bool verticalSystemTaskbar = false; // 同 isVerticalSystemTaskbar()
+};
+
 // 任务栏渲染模式：极简模式只关闭附加视觉与弹窗，不改变歌词刷新策略。
 // 数值保持与 settings.json 中已有的 0/1/2 语义一致，Minimal 追加为 3。
 
@@ -71,7 +78,7 @@ public:
     void setIdleTaskOpenCallback(std::function<void(const IdleTaskInfo&)> cb);
     void setIdleTaskCompleteCallback(std::function<void(const IdleTaskInfo&)> cb);
     void setMediaPopupOpenedCallback(std::function<void()> cb);
-    void setContextMenuCallback(std::function<void(POINT)> cb);
+    void setContextMenuCallback(std::function<void(TaskbarContextMenuRequest)> cb);
     void setImmersiveMenuCallback(std::function<void(POINT)> cb);
     // Dock 模式快捷应用按钮：显示每日一言“快捷启动”配置中的应用；沉浸模式不显示。
     void setDockQuickAppsCallback(std::function<void(POINT)> cb);

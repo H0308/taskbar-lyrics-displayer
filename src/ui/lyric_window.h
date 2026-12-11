@@ -54,6 +54,9 @@ struct PlaybackPatch {
     int64_t lineSelectionPositionMs = 0;
     int currentLine = -1;
     bool playing = false;
+    // 主线程采样播放位置时的单调时钟（taskbar_detail::monotonicNowMs）；宿主按它推进进度，
+    // 补丁在宿主线程排队的时间不能让进度回退。
+    uint64_t positionSampledAtMs = 0;
 };
 
 // 高频频谱补丁不复制歌词、媒体信息或状态文字。
@@ -80,6 +83,8 @@ struct PresentationFrame {
     int64_t actualPositionMs = 0;
     int64_t lineSelectionPositionMs = 0;
     int currentLine = -1;
+    // 与 PlaybackPatch::positionSampledAtMs 含义相同。
+    uint64_t positionSampledAtMs = 0;
 
     bool visible = false;
     bool animateTransition = true;

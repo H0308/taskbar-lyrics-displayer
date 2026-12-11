@@ -132,6 +132,7 @@ void fillPresentationFrame(PresentationFrame& frame, const SmtcSnapshot& snap,
     frame.actualPositionMs = snap.positionMs;
     frame.lineSelectionPositionMs = lyricSelectionPosition(snap, frame.lyrics);
     frame.currentLine = LyricProvider::findLine(frame.lyrics, frame.lineSelectionPositionMs);
+    frame.positionSampledAtMs = snap.sampledAtMs;
     frame.visible = snap.sessionAlive || idleVisible;
     frame.animateTransition = animateTransition;
     frame.durationOnlyUpdate = durationOnlyUpdate;
@@ -187,6 +188,7 @@ PlaybackPatch PresentationModel::updatePlayback(const SmtcSnapshot& snap) {
     frame_.actualPositionMs = snap.positionMs;
     frame_.lineSelectionPositionMs = lyricSelectionPosition(snap, frame_.lyrics);
     frame_.currentLine = LyricProvider::findLine(frame_.lyrics, frame_.lineSelectionPositionMs);
+    frame_.positionSampledAtMs = snap.sampledAtMs;
     frame_.media.playing = snap.status == PlaybackStatus::Playing;
     PlaybackPatch playback;
     playback.frameRevision = frame_.frameRevision;
@@ -195,6 +197,7 @@ PlaybackPatch PresentationModel::updatePlayback(const SmtcSnapshot& snap) {
     playback.lineSelectionPositionMs = frame_.lineSelectionPositionMs;
     playback.currentLine = frame_.currentLine;
     playback.playing = frame_.media.playing;
+    playback.positionSampledAtMs = frame_.positionSampledAtMs;
     return playback;
 }
 

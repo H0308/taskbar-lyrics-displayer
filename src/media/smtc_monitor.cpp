@@ -9,6 +9,7 @@
 #include "media/smtc_host_process.h"
 #include "media/smtc_ipc.h"
 #include "logging/runtime_logger.h"
+#include "logging/ui_timing.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -786,6 +787,7 @@ SmtcSnapshot SmtcMonitor::snapshot() const {
     std::lock_guard<std::mutex> lk(impl_->mtx);
     SmtcSnapshot source = impl_->snap;
     source.canSwitchSource = impl_->sourceSelection.available.size() > 1;
+    source.sampledAtMs = runtime_log::uiTimeMs();
     if (!source.sessionAlive)
         return source;
     if (auto* adapter = impl_->adapterFor(source.player))

@@ -226,7 +226,8 @@ bool App::showTrayNotification(TrayNotificationKind kind, const std::wstring& ti
 
 std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                                                         const TaskbarHost* menuHost,
-                                                        bool includePlaybackSources) {
+                                                        bool includePlaybackSources,
+                                                        std::optional<bool> menuHostVerticalSystemTaskbar) {
     activeTaskbarAnchorMenuSpecs_.clear();
     playbackSourceMenuIds_.clear();
     std::vector<fluent::FluentMenuItem> items;
@@ -276,7 +277,9 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             targetHost ? targetHost->monitorDeviceName() : activeMenuMonitorId_;
         const MonitorTaskbarSettings targetProfile = monitorSettingsForDevice(targetMonitorId);
         const bool targetVertical =
-            targetHost ? targetHost->isVerticalSystemTaskbar() : taskbarVertical_;
+            menuHost && menuHostVerticalSystemTaskbar ? *menuHostVerticalSystemTaskbar
+            : targetHost ? targetHost->isVerticalSystemTaskbar()
+                         : taskbarVertical_;
         if (targetProfile.viewMode == TaskbarViewMode::Embedded) {
             std::vector<TaskbarAnchorOption> anchorOptions;
             if (targetHost) {
@@ -506,22 +509,23 @@ void App::showTrayMenu(POINT screenPt, bool includePlaybackSources) {
                                                [this](int cmd) { onMenuCommand(cmd, L"tray"); });
 }
 
-void App::showTaskbarMenu(POINT screenPt, const TaskbarHost* menuHost) {
+void App::showTaskbarMenu(const TaskbarContextMenuRequest& request, const TaskbarHost* menuHost) {
     activeMenuMonitorId_ = menuHost ? menuHost->monitorDeviceName()
                                     : (taskbarHost ? taskbarHost->monitorDeviceName() : std::wstring{});
     const auto configuredMode = monitorSettingsForDevice(activeMenuMonitorId_).viewMode;
-    const bool vertical = configuredMode == TaskbarViewMode::Immersive &&
-                          (menuHost ? menuHost->isVerticalTaskbar() : taskbarVertical_);
+    // 方向由菜单请求携带，构建菜单时不同步等待宿主线程；GPU 繁忙时宿主线程可能正卡在画面提交。
+    const bool vertical = configuredMode == TaskbarViewMode::Immersive && request.verticalTaskbar;
     const auto effectiveMode = display_rules::effectiveTaskbarViewMode(configuredMode, vertical);
     const bool embedded = display_rules::viewModeUsesInlineLayout(effectiveMode);
     // 刷新时按显示器重新查找宿主，不保存可能随后销毁的宿主指针。
     const std::wstring hostMonitor = menuHost ? menuHost->monitorDeviceName() : std::wstring{};
-    mainMenuRebuild_ = [this, hostMonitor, embedded] {
+    const auto buildItems = [this, hostMonitor, embedded](std::optional<bool> verticalSystemTaskbar) {
         const TaskbarHost* host = hostMonitor.empty() ? nullptr : findHostForMonitor(hostMonitor);
-        return buildMenuItems(false, host, embedded);
+        return buildMenuItems(false, host, embedded, verticalSystemTaskbar);
     };
+    mainMenuRebuild_ = [buildItems] { return buildItems(std::nullopt); };
     mainMenuSerial_ = fluent::FluentMenu::show(
-        trayHwnd, screenPt, mainMenuRebuild_(),
+        trayHwnd, request.screenPoint, buildItems(request.verticalSystemTaskbar),
         [this](int cmd) { onMenuCommand(cmd, L"taskbar-menu"); });
 }
 

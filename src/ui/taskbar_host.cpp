@@ -555,8 +555,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     int64_t positionMs_ = 0; // 播放进度（每帧更新），驱动逐字高亮
     PlaybackPatch playbackAnchor_;
     std::function<std::array<float, kPresentationSpectrumBands>()> spectrumReader_;
-    ULONGLONG playbackAnchorClock_ = 0;
     ULONGLONG lastFrameTick_ = 0;
+    // 帧间隔诊断：上一帧 onTimer 总耗时，以及上次帧消息以来 render 与 Present 的累计耗时。
+    ULONGLONG lastFrameWorkMs_ = 0;
+    ULONGLONG frameRenderMs_ = 0;
+    ULONGLONG framePresentMs_ = 0;
     std::function<void()> onClose_;
     DisplayScene scene_ = DisplayScene::NoPlayback;
     std::wstring trackKey_;
@@ -597,7 +600,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     TaskbarTooltip hoverTip_;
     std::wstring pressedCoverSource_;
     std::function<void()> onImmersiveExit;
-    std::function<void(POINT)> onContextMenu;
+    std::function<void(TaskbarContextMenuRequest)> onContextMenu;
     std::function<void(POINT)> onImmersiveMenu;
     std::function<void(POINT)> onDockQuickApps;
     std::function<void(TaskbarAnchorSpec)> onAnchorChanged_;
@@ -1139,6 +1142,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return floatingVerticalCapsule();
         return !isDetachedView() && isVerticalTaskbarEdge(taskbarEdge_);
     }
+
+    bool isVerticalSystemTaskbar() const { return taskbar_ && isVerticalTaskbarEdge(taskbarEdge_); }
 
     void clientPixelSize(int& width, int& height) const {
         width = 0;
@@ -4152,23 +4157,46 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (patch.frameRevision != frameRevision_ || patch.requestGeneration != requestGeneration_)
             return;
         playbackAnchor_ = patch;
-        playbackAnchorClock_ = monotonicNowMs();
-        applyPlaybackPatch(patch);
+        applyPlaybackPatch(currentPlaybackPatch());
     }
 
     void advancePlaybackClock() {
         if (!playbackAnchor_.playing || !media.playing || !isSessionVisible())
             return;
+        applyPlaybackPatch(currentPlaybackPatch());
+    }
+
+    // 主线程提交的是采样时刻的播放位置；播放中按采样后经过的时间推进到当前。
+    // 宿主线程等待 GPU 提交时补丁会排队迟到，不能以收到的时刻为准，否则进度和当前行会回退。
+    static void advanceSampledPosition(int64_t& actualMs, int64_t& lineSelectionMs,
+                                       uint64_t& sampledAtMs, int64_t durationMs) {
+        const ULONGLONG now = monotonicNowMs();
+        if (sampledAtMs == 0 || now <= sampledAtMs)
+            return;
+        const auto elapsed = static_cast<int64_t>(now - sampledAtMs);
+        sampledAtMs = now;
+        actualMs += elapsed;
+        lineSelectionMs += elapsed;
+        if (durationMs > 0)
+            actualMs = std::min(actualMs, durationMs);
+    }
+
+    PlaybackPatch currentPlaybackPatch() const {
         PlaybackPatch patch = playbackAnchor_;
-        const auto now = monotonicNowMs();
-        const auto elapsed = static_cast<int64_t>(now >= playbackAnchorClock_
-                                                     ? now - playbackAnchorClock_ : 0);
-        patch.actualPositionMs += elapsed;
-        patch.lineSelectionPositionMs += elapsed;
-        if (media.durationMs > 0)
-            patch.actualPositionMs = std::min(patch.actualPositionMs, media.durationMs);
+        if (!patch.playing)
+            return patch;
+        advanceSampledPosition(patch.actualPositionMs, patch.lineSelectionPositionMs,
+                               patch.positionSampledAtMs, media.durationMs);
         patch.currentLine = LyricProvider::findLine(lines, patch.lineSelectionPositionMs);
-        applyPlaybackPatch(patch);
+        return patch;
+    }
+
+    void advanceFrameToNow(PresentationFrame& frame) const {
+        if (!frame.media.playing)
+            return;
+        advanceSampledPosition(frame.actualPositionMs, frame.lineSelectionPositionMs,
+                               frame.positionSampledAtMs, frame.media.durationMs);
+        frame.currentLine = LyricProvider::findLine(frame.lyrics, frame.lineSelectionPositionMs);
     }
 
     void syncKaraokePlayback(int64_t position, bool playing) {
@@ -4246,8 +4274,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const UpdateScope update(*this);
         const bool trackChanged = frame.trackKey != trackKey_;
         playbackAnchor_ = {frame.frameRevision, frame.requestGeneration, frame.actualPositionMs,
-                           frame.lineSelectionPositionMs, frame.currentLine, frame.media.playing};
-        playbackAnchorClock_ = monotonicNowMs();
+                           frame.lineSelectionPositionMs, frame.currentLine, frame.media.playing,
+                           frame.positionSampledAtMs};
         syncLyricEffectClock(frame.actualPositionMs, frame.media.playing, trackChanged);
         if (trackChanged)
             resetSpectrumVisuals();
@@ -6810,15 +6838,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void openTaskbarMenu(POINT screenPoint) {
         if (!onContextMenu)
             return;
+        // 先把菜单请求交给主线程，再整理本窗口状态并重绘；GPU 繁忙时这次同步重绘
+        // 可能耗时数十毫秒，不能挡在菜单弹出之前。
+        onContextMenu({screenPoint, isVerticalTaskbar(), isVerticalSystemTaskbar()});
         prepareForExternalPopup();
-        onContextMenu(screenPoint);
     }
 
     void openImmersiveMenu(POINT screenPoint) {
         if (!onImmersiveMenu)
             return;
-        prepareForExternalPopup();
         onImmersiveMenu(screenPoint);
+        prepareForExternalPopup();
     }
 
     // ---------- 沉浸模式让出任务栏 ----------
@@ -7039,8 +7069,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void openDockQuickApps(POINT screenPoint) {
         if (!isAppBarView() || !onDockQuickApps || !idle.quickStartEnabled)
             return;
-        prepareForExternalPopup();
         onDockQuickApps(screenPoint);
+        prepareForExternalPopup();
     }
 
     void activateImmersiveControl(int index) {
@@ -8649,7 +8679,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 }
             }
             // Present 失败（设备丢失/重置）时丢弃设备链，下一帧惰性重建
-            if (!renderer.present()) {
+            const ULONGLONG presentStart = monotonicNowMs();
+            const bool presented = renderer.present();
+            framePresentMs_ += monotonicNowMs() - presentStart;
+            if (!presented) {
                 discardDeviceResources();
                 return false;
             }
@@ -8806,9 +8839,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         struct RenderScope {
             bool& active;
-            explicit RenderScope(bool& value) : active(value) { active = true; }
-            ~RenderScope() { active = false; }
-        } renderScope(rendering_);
+            ULONGLONG& elapsed;
+            ULONGLONG start = monotonicNowMs();
+            RenderScope(bool& value, ULONGLONG& total) : active(value), elapsed(total) {
+                active = true;
+            }
+            ~RenderScope() {
+                active = false;
+                elapsed += monotonicNowMs() - start;
+            }
+        } renderScope(rendering_, frameRenderMs_);
         coverEffectRenderer_.beginFrame();
         // 只有歌词面板使用根视觉 3D 投影；离开面板后随本帧提交撤除。
         if (!isFloatingPanel())
@@ -9719,11 +9759,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void onTimer() {
         const auto tickNow = monotonicNowMs();
         if (lastFrameTick_ != 0 && tickNow - lastFrameTick_ > std::max(64.0, timerMs_ * 3)) {
-            runtime_log::writef(L"[ui][taskbar-frame-gap] elapsed=%llums interval=%.3fms thread=%lu",
+            // work 为上一帧 onTimer 耗时；render/present 为两次帧消息之间（含同步重绘）的累计耗时。
+            runtime_log::writef(L"[ui][taskbar-frame-gap] elapsed=%llums interval=%.3fms thread=%lu "
+                                L"work=%llums render=%llums present=%llums",
                                 static_cast<unsigned long long>(tickNow - lastFrameTick_),
-                                timerMs_, GetCurrentThreadId());
+                                timerMs_, GetCurrentThreadId(),
+                                static_cast<unsigned long long>(lastFrameWorkMs_),
+                                static_cast<unsigned long long>(frameRenderMs_),
+                                static_cast<unsigned long long>(framePresentMs_));
         }
         lastFrameTick_ = tickNow;
+        frameRenderMs_ = 0;
+        framePresentMs_ = 0;
         // 视图模式与悬浮胶囊方向等其余输入在可见期间按帧补查，只在变化时通知。
         publishOrientation();
         if (tick)
@@ -9826,8 +9873,19 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return 0;
         case kFrameMessage:
             frameScheduler_.acknowledge();
-            if (timerRunning_)
+            if (timerRunning_) {
+                const ULONGLONG workStart = monotonicNowMs();
                 onTimer();
+                lastFrameWorkMs_ = monotonicNowMs() - workStart;
+            }
+            // 投递消息先于输入消息取出：渲染耗时超过帧间隔时下一帧已在队列中，右键等输入
+            // 会一直排在帧消息之后。此时有输入等待就让出这一帧，下一个节拍照常出帧。
+            if (hwnd && HIWORD(GetQueueStatus(QS_INPUT)) != 0) {
+                MSG queuedFrame{};
+                if (PeekMessageW(&queuedFrame, hwnd, kFrameMessage, kFrameMessage,
+                                 PM_REMOVE | PM_QS_POSTMESSAGE))
+                    frameScheduler_.acknowledge();
+            }
             return 0;
         case WM_TIMER:
             if (wp == kPlacementTimerId)
@@ -10540,9 +10598,11 @@ void TaskbarHost::setOrientationChangedCallback(std::function<void()> cb) {
 
 void TaskbarHost::applyPresentationFrame(const PresentationFrame& frame) {
     // 完整帧作为单个任务异步提交：与播放补丁同一队列按顺序执行，主线程不等待宿主排版与绘制。
-    thread_->post([frame, weak = std::weak_ptr<Impl>(impl_)] {
-        if (const auto impl = weak.lock())
-            impl->applyPresentationFrame(frame);
+    thread_->post([pending = frame, weak = std::weak_ptr<Impl>(impl_)]() mutable {
+        if (const auto impl = weak.lock()) {
+            impl->advanceFrameToNow(pending);
+            impl->applyPresentationFrame(pending);
+        }
     });
 }
 
@@ -10714,7 +10774,7 @@ void TaskbarHost::setMediaPopupOpenedCallback(std::function<void()> cb) {
     });
 }
 
-void TaskbarHost::setContextMenuCallback(std::function<void(POINT)> cb) {
+void TaskbarHost::setContextMenuCallback(std::function<void(TaskbarContextMenuRequest)> cb) {
     cb = callbacks_->callback(std::move(cb));
     thread_->invoke([=, this]() mutable {
         impl_->onContextMenu = std::move(cb);
@@ -10838,7 +10898,7 @@ bool TaskbarHost::isVerticalTaskbar() const {
 
 bool TaskbarHost::isVerticalSystemTaskbar() const {
     return thread_->invoke([=, this]() mutable {
-        return impl_ && impl_->taskbar_ && isVerticalTaskbarEdge(impl_->taskbarEdge_);
+        return impl_ && impl_->isVerticalSystemTaskbar();
     });
 }
 

@@ -702,7 +702,8 @@ void App::configureTaskbarHostCallbacks(TaskbarHost* host, bool primary) {
             activeMenuMonitorId_ = host->monitorDeviceName();
         showTrayMenu(pt, false);
     });
-    host->setContextMenuCallback([this, host](POINT pt) { showTaskbarMenu(pt, host); });
+    host->setContextMenuCallback(
+        [this, host](TaskbarContextMenuRequest request) { showTaskbarMenu(request, host); });
     host->setAnchorChangedCallback([this, host](TaskbarAnchorSpec anchor) {
         if (isLiveTaskbarHost(host))
             applyTaskbarAnchor(anchor, L"taskbar-position-drag", host, host->monitorDeviceName());

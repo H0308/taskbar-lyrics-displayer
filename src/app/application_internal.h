@@ -1000,12 +1000,13 @@ private:
     bool createAppMessageWindow(HINSTANCE inst);
     void destroyTray();
     void updateTrayIcon();
-    std::vector<fluent::FluentMenuItem> buildMenuItems(bool fullTrayMenu,
-                                                       const TaskbarHost* menuHost,
-                                                       bool includePlaybackSources);
+    // menuHostVerticalSystemTaskbar 为菜单请求携带的 menuHost 系统任务栏方向；为空时同步查询宿主。
+    std::vector<fluent::FluentMenuItem> buildMenuItems(
+        bool fullTrayMenu, const TaskbarHost* menuHost, bool includePlaybackSources,
+        std::optional<bool> menuHostVerticalSystemTaskbar = std::nullopt);
     void showTrayMenu();
     void showTrayMenu(POINT screenPt, bool includePlaybackSources = true);
-    void showTaskbarMenu(POINT screenPt, const TaskbarHost* menuHost = nullptr);
+    void showTaskbarMenu(const TaskbarContextMenuRequest& request, const TaskbarHost* menuHost);
     void refreshMainMenu();
     void showDockQuickApps(POINT screenPt);
     std::vector<fluent::FluentMenuItem> buildDockQuickAppItems();

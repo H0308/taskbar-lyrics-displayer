@@ -31,6 +31,9 @@ struct SmtcSnapshot {
     int64_t durationMs = 0;
     int64_t positionMs = 0;   // 锚点进度（snapshot() 返回时已按播放状态插值）
     int64_t anchorUtcMs = 0;  // 锚点对应的本机系统时间
+    // snapshot() 计算 positionMs 的时刻（runtime_log::uiTimeMs 单调时钟）；展示层据此推进进度，
+    // 不能以之后填帧或宿主收到的时刻为准。
+    uint64_t sampledAtMs = 0;
     // QQ 切歌窗口内时间线仍是旧歌残留：durationMs/positionMs 不可信，
     // 此时不应按它们发起歌词请求（时长过滤会把正确候选全部淘汰）。
     // 仅 QQ 适配器会置位。
@@ -60,7 +63,7 @@ struct SmtcSnapshot {
     static constexpr int nextPlayMode(int mode) noexcept {
         return mode == 2 ? 3 : (mode == 3 ? 0 : 2);
     }
-    // 除插值进度与锚点外全部相同：播放器周期性上报进度时只有这两项变化。新增字段需同步加入比较。
+    // 除插值进度、锚点与采样时刻外全部相同：播放器周期性上报进度时只有这些变化。新增字段需同步加入比较。
     bool sameExceptTimeline(const SmtcSnapshot& other) const {
         return sessionGeneration == other.sessionGeneration && player == other.player &&
                title == other.title && artist == other.artist && album == other.album &&
