@@ -422,9 +422,17 @@ void App::onSmtcChanged() {
         onFrame();
         return;
     }
+    // 展示模式与频谱的判定只取决于会话与来源；切歌、封面、播放状态或控件变化时结果不变，
+    // 跳过这两步可省去多次同步等待任务栏线程（GPU 繁忙时每次都要等一帧提交完成）。
+    const bool sourceChanged =
+        !lastSmtcSnapshot_ || lastSmtcSnapshot_->sessionAlive != snap.sessionAlive ||
+        lastSmtcSnapshot_->sessionGeneration != snap.sessionGeneration ||
+        lastSmtcSnapshot_->player != snap.player ||
+        lastSmtcSnapshot_->sourceAppUserModelId != snap.sourceAppUserModelId;
     lastSmtcSnapshot_ = snap;
     refreshOnboarding();
-    syncTaskbarView(snap);
+    if (sourceChanged || !taskbarHost)
+        syncTaskbarView(snap);
     syncAppVolumeTarget(snap);
     const bool mediaSessionChanged = mediaSessionAlive_ != snap.sessionAlive;
     mediaSessionAlive_ = snap.sessionAlive;
@@ -468,7 +476,8 @@ void App::onSmtcChanged() {
         spectrumSessionPlaying_ = false;
         spectrumSessionKey_.clear();
     }
-    syncSpectrumWithMode();
+    if (sourceChanged)
+        syncSpectrumWithMode();
 
     const std::wstring key = makeTrackKey(snap);
     if (manualSearchDialog && manualSearchDialog->isOpen() && !snap.title.empty()) {

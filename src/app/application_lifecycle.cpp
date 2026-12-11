@@ -49,6 +49,8 @@ App::~App() {
     startupUpdateCheck_.reset();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
     destroyTaskbar();
+    // 切歌弹窗线程与宿主线程一样纳入看门狗，必须在看门狗停止前结束。
+    songToast_.reset();
     if (appMessageHwnd_)
         DestroyWindow(std::exchange(appMessageHwnd_, nullptr));
     // 宿主销毁同样可能卡在显示线程上，看门狗需要覆盖到这一步之后再停止。
@@ -124,6 +126,8 @@ void App::requestQuit() {
     cancelTaskbarDisplayRebuildRetry();
     cancelMissingMonitorCheck();
     destroyTaskbar();
+    cancelSongToastCoverWait();
+    songToast_.reset();
     closeUpdatePrompt();
     destroyTray();
     PostQuitMessage(0);

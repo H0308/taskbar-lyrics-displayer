@@ -102,6 +102,8 @@ struct SmtcMonitor::Impl {
     uint64_t thumbnailGeneration = 0;
     bool thumbnailPending = false;
     int64_t thumbnailRetryAtMs = 0;
+    // 同曲属性刷新后需要重新读取封面；读回前保留已缓存的封面。
+    bool thumbnailRefresh_ = false;
     std::wstring thumbnailRequestTitle_;
     int64_t sampledPositionMs = 0;
     int64_t sampledDurationMs = 0;
@@ -154,6 +156,7 @@ struct SmtcMonitor::Impl {
         snap.sessionGeneration = generation;
         thumbCacheKey_.clear();
         thumbCache_.reset();
+        thumbnailRefresh_ = false;
         ++thumbnailGeneration;
         thumbnailPending = false;
         thumbnailRetryAtMs = 0;
@@ -507,11 +510,18 @@ struct SmtcMonitor::Impl {
                 }
 
                 const std::wstring key = thumbnailKey(next);
-                // 歌名可能先更新，封面稍后通过同曲目的属性事件补齐。
-                // 属性更新也必须开启新读取代次，不能因已缓存图片而永久跳过。
-                if (key != thumbCacheKey_ || report.mediaPropertiesChanged) {
+                if (key != thumbCacheKey_) {
                     thumbCacheKey_ = key;
                     thumbCache_.reset();
+                    thumbnailRefresh_ = false;
+                    ++thumbnailGeneration;
+                    thumbnailPending = false;
+                    thumbnailRetryAtMs = 0;
+                } else if (report.mediaPropertiesChanged) {
+                    // 歌名可能先更新，封面稍后通过同曲目的属性事件补齐，属性更新必须开启新读取代次。
+                    // QQ 音乐约每分钟重发一次同曲属性：读回前保留已显示的封面，避免快照短暂变为
+                    // 无封面；读回的图片与缓存相同时沿用原对象，不触发展示更新。
+                    thumbnailRefresh_ = true;
                     ++thumbnailGeneration;
                     thumbnailPending = false;
                     thumbnailRetryAtMs = 0;
@@ -534,8 +544,8 @@ struct SmtcMonitor::Impl {
                     runtime_log::writef(L"[smtc] play-mode=%d (0 顺序/1 列表/2 单曲/3 随机)",
                                         next.playMode());
                 snap = std::move(next);
-                if (report.metadataRead && !thumbCache_ && !thumbnailPending &&
-                    smtc::nowUtcMs() >= thumbnailRetryAtMs) {
+                if (report.metadataRead && (!thumbCache_ || thumbnailRefresh_) &&
+                    !thumbnailPending && smtc::nowUtcMs() >= thumbnailRetryAtMs) {
                     needThumbnailCheck = true;
                     thumbnailPending = true;
                     thumbnailRequestTitle_ = snap.title;
@@ -568,12 +578,16 @@ struct SmtcMonitor::Impl {
     void applyThumbnail(const smtc_ipc::ThumbnailResult& result) {
         if (result.outcome == smtc_ipc::ThumbnailOutcome::Missing) {
             std::lock_guard<std::mutex> lk(mtx);
-            if (thumbnailGeneration == result.generation)
+            if (thumbnailGeneration == result.generation) {
                 thumbnailPending = false;
+                // 同曲刷新时会话暂未提供封面：保留已显示的封面，不再反复请求。
+                thumbnailRefresh_ = false;
+            }
             return;
         }
         const size_t bytes = result.bytes ? result.bytes->size() : 0;
         bool changed = false;
+        bool unchanged = false;
         uint64_t currentGeneration = 0;
         std::wstring title;
         {
@@ -584,9 +598,14 @@ struct SmtcMonitor::Impl {
                 thumbnailPending = false;
                 thumbnailRetryAtMs = smtc::nowUtcMs() + 1000;
                 if (result.bytes) {
-                    thumbCache_ = result.bytes;
-                    snap.thumbnail = thumbCache_;
-                    changed = true;
+                    thumbnailRefresh_ = false;
+                    if (thumbCache_ && *thumbCache_ == *result.bytes) {
+                        unchanged = true;
+                    } else {
+                        thumbCache_ = result.bytes;
+                        snap.thumbnail = thumbCache_;
+                        changed = true;
+                    }
                 }
             }
         }
@@ -600,10 +619,10 @@ struct SmtcMonitor::Impl {
         } else {
             runtime_log::writef(
                 L"[cover][smtc] %s sequence=%llu generation=%llu title=\"%s\" bytes=%zu retry-after=%dms",
-                changed ? L"read-committed" : L"retry-scheduled",
+                changed ? L"read-committed" : unchanged ? L"read-unchanged" : L"retry-scheduled",
                 static_cast<unsigned long long>(result.sequence),
                 static_cast<unsigned long long>(result.generation), title.c_str(), bytes,
-                changed ? 0 : 1000);
+                changed || unchanged ? 0 : 1000);
         }
         if (changed)
             notify();
