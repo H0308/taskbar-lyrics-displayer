@@ -1949,8 +1949,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (inside) {
             POINT client = cursor;
             ScreenToClient(hwnd, &client);
-            inToolZone = floatingToolZoneContains(static_cast<float>(client.x),
-                                                  static_cast<float>(client.y));
+            // 锁定后可点击的热区：快捷按钮区与专辑封面（点击打开播放器）。停在热区时撤掉
+            // 鼠标穿透且不淡出窗口；按住封面期间同样保持。
+            const float x = static_cast<float>(client.x);
+            const float y = static_cast<float>(client.y);
+            inToolZone = floatingToolZoneContains(x, y) || hitAlbumCover(x, y) ||
+                         !pressedCoverSource_.empty();
         }
         const auto action = floating_.pollPeek(
             isFloatingView(), monotonicNowMs(), visible, hiddenPhase,
@@ -9968,9 +9972,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 if (floating_.setToolHover(tool))
                     requestFrameAndFlush();
                 if (floating_.locked() || tool >= 0) {
+                    RECT coverBounds{};
                     if (tool >= 0)
                         hoverTip_.mouseMove(hwnd, floatingToolClientRect(tool), wp, lp,
                                             floating_.toolLabel(tool));
+                    else if (floating_.locked() && pressedCoverSource_.empty() &&
+                             hitAlbumCover(toolX, toolY, &coverBounds))
+                        hoverTip_.mouseMove(hwnd, coverBounds, wp, lp, L"点击打开当前音乐播放器");
                     else
                         hoverTip_.hide();
                     if (!floating_.locked()) {
@@ -10164,6 +10172,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     if (tool >= 0) {
                         SetCapture(hwnd);
                         requestFrameAndFlush();
+                    } else if (hitAlbumCover(static_cast<float>(GET_X_LPARAM(lp)),
+                                             static_cast<float>(GET_Y_LPARAM(lp)))) {
+                        // 锁定后封面仍可点击：只记录按下，松开时确认仍在封面上才打开播放器。
+                        pressedCoverSource_ = media.sourceAppUserModelId;
+                        SetCapture(hwnd);
                     }
                     return 0;
                 }
@@ -10200,12 +10213,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         case WM_LBUTTONUP: {
             if (isFloatingView() && (floating_.toolPressed() >= 0 || floating_.locked())) {
                 const int pressedTool = floating_.consumeToolPressed();
+                const auto pressedCover = std::exchange(pressedCoverSource_, std::wstring{});
                 if (GetCapture() == hwnd)
                     ReleaseCapture();
+                const float upX = static_cast<float>(GET_X_LPARAM(lp));
+                const float upY = static_cast<float>(GET_Y_LPARAM(lp));
                 if (pressedTool >= 0 &&
-                    hitFloatingTool(static_cast<float>(GET_X_LPARAM(lp)),
-                                    static_cast<float>(GET_Y_LPARAM(lp))) == pressedTool)
+                    hitFloatingTool(upX, upY) == pressedTool)
                     activateFloatingTool(pressedTool);
+                else if (!pressedCover.empty() && pressedCover == media.sourceAppUserModelId &&
+                         hitAlbumCover(upX, upY))
+                    onSourceOpen(pressedCover);
                 requestFrameAndFlush();
                 return 0;
             }

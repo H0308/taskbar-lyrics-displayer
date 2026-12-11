@@ -196,6 +196,8 @@ public:
                                      float durationMs);
     FloatingIslandPollAction pollIsland(bool floatingActive, ULONGLONG now, bool overWindow,
                                         bool overPopup, bool mouseOver);
+    // 锁定态：inToolZone 为宿主判定的可点击热区（快捷按钮区或专辑封面），位于热区时撤掉
+    // 鼠标穿透并取消淡出。
     FloatingPeekPollAction pollPeek(bool floatingActive, ULONGLONG now, bool visible,
                                     bool hiddenPhase, bool yieldAllowed, bool insideWindow,
                                     bool inToolZone, UINT yieldDelayMs);
