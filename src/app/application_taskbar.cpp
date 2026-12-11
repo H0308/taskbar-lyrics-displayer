@@ -127,37 +127,6 @@ bool App::anyEmbeddedHostConfigured() const {
     return false;
 }
 
-bool App::anyHorizontalEmbeddedHostConfigured() const {
-    const auto displays = desiredTaskbarDisplays(monitor.snapshot());
-    if (displays.empty())
-        return display_rules::viewModeUsesInlineLayout(settings_.taskbarViewMode_) &&
-               !taskbarVertical_;
-    for (const auto& display : displays) {
-        const auto profile = monitorSettingsForDisplay(display);
-        const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
-        if (display_rules::hostUsesHorizontalInlineLayout(profile.viewMode,
-                                                          profile.floating.style,
-                                                          profile.floating.capsuleVertical,
-                                                          vertical))
-            return true;
-    }
-    return false;
-}
-
-bool App::anyAlignmentEditableHostConfigured() const {
-    const auto displays = desiredTaskbarDisplays(monitor.snapshot());
-    if (displays.empty())
-        return settings_.taskbarViewMode_ == TaskbarViewMode::Embedded && !taskbarVertical_;
-    for (const auto& display : displays) {
-        const auto profile = monitorSettingsForDisplay(display);
-        const bool vertical = !display.taskbarWindow || !display.horizontalTaskbar;
-        if (display_rules::lyricAlignmentEditable(profile.viewMode, profile.floating.style,
-                                                  profile.floating.capsuleVertical, vertical))
-            return true;
-    }
-    return false;
-}
-
 std::vector<TaskbarDisplayInfo> App::desiredTaskbarDisplaysFrom(
     const std::vector<TaskbarDisplayInfo>& displays) const {
     if (displays.empty())
@@ -567,16 +536,18 @@ void App::syncTaskbarView(const SmtcSnapshot& snap) {
 }
 
 void App::syncSpectrumWithMode() {
+    // 每个宿主只判定一次：判定需要同步查询宿主方向，避免对同一宿主重复等待宿主线程。
+    std::vector<std::pair<TaskbarHost*, bool>> requested;
     bool anyHostActive = false;
-    if (!taskbarSpectrumSuppressedForNoSpace_) {
-        forEachHost([&](TaskbarHost* host) {
-            if (display_rules::spectrumRequested(settings_, effectiveRenderModeForHost(host),
-                                                 host->isVerticalTaskbar(),
-                                                 monitorSettingsForHost(host).viewMode)) {
-                anyHostActive = true;
-            }
-        });
-    }
+    forEachHost([&](TaskbarHost* host) {
+        const bool wanted =
+            !taskbarSpectrumSuppressedForNoSpace_ &&
+            display_rules::spectrumRequested(settings_, effectiveRenderModeForHost(host),
+                                             host->isVerticalTaskbar(),
+                                             monitorSettingsForHost(host).viewMode);
+        anyHostActive = anyHostActive || wanted;
+        requested.emplace_back(host, wanted);
+    });
     const SmtcSnapshot snap = monitor.snapshot();
     const AudioSessionTarget audioTarget = audioTargetForSnapshot(snap);
     // 播放中但确实解析不到音频进程/包族的未知来源临时抑制频谱显示，不覆盖用户开关偏好。
@@ -585,11 +556,8 @@ void App::syncSpectrumWithMode() {
         if (!audioTarget.empty())
             spectrum_.setTarget(audioTarget);
         spectrum_.start();
-        forEachHost([&](TaskbarHost* host) {
-            host->setSpectrumVisible(display_rules::spectrumRequested(
-                settings_, effectiveRenderModeForHost(host), host->isVerticalTaskbar(),
-                monitorSettingsForHost(host).viewMode));
-        });
+        for (const auto& [host, wanted] : requested)
+            host->setSpectrumVisible(wanted);
     } else {
         spectrum_.stop();
         forEachHost([&](TaskbarHost* host) { host->setSpectrumVisible(false); });

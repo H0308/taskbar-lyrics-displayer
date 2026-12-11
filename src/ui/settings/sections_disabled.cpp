@@ -66,9 +66,14 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为扇形歌词面板，扇形以一侧为圆心转动，只支持左对齐和右对齐"
                            : L"扇形歌词面板以一侧为圆心转动，只支持左对齐和右对齐；切换到平行排列后可选居中");
+        if (id == kIdTaskbarBackground && option >= 0 && !state.editingMonitorInlineLayout)
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为沉浸或 Dock 模式，只显示动态凝光背景；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                           : L"沉浸模式和 Dock 模式只显示动态凝光背景，切换到内嵌或悬浮模式后可选封面模糊和纯色");
         return {};
     }
     const bool minimal = minimalModeActive();
+    const bool monitorActive = !state.multiMonitorConnected || state.monitorEnabled;
     auto checked = [this](int rowId) {
         const Row* value = findRow(rowId);
         return value && value->checked;
@@ -95,6 +100,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         case kIdAiSyllableTimingEnabled:
             return say(kAiNotConfigured);
         case kIdAiEasterEggsEnabled:
+            if (minimal)
+                return minimalMode();
+            if (!monitorActive)
+                return requireOn(kIdMonitorEnabled);
             if (state.taskbarViewMode == 3 && state.floatingStyle == 1)
                 return say(state.multiMonitorConnected
                                ? L"当前配置的显示器为悬浮胶囊模式，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
@@ -103,6 +112,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
                 return say(state.multiMonitorConnected
                                ? L"当前配置的显示器为悬浮歌词面板，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                                : L"悬浮歌词面板中停用，切换到透明歌词条或其他展示模式后恢复");
+            if (state.editingMonitorLayoutVertical)
+                return say(kVerticalTaskbar);
+            if (state.compactTaskbar)
+                return say(kCompactTaskbar);
             return say(kAiNotConfigured);
         case kIdAiTrackMatchFirstPlayers:
             return requireOn(kIdAiTrackMatchEnabled);
@@ -114,6 +127,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     if (rowOnPage(kSpectrumPage, id)) {
         if (minimal)
             return minimalMode();
+        if (state.renderMode == static_cast<int>(RenderMode::Low))
+            return {{L"低渲染模式下不显示频谱，将"}, {{}, kIdRenderMode}, {L"切换为正常后恢复"}};
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
         const bool editingVerticalNonAppBar =
             state.editingMonitorVertical &&
             state.taskbarViewMode != static_cast<int>(TaskbarViewMode::AppBar);
@@ -143,19 +160,33 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         const bool stardust = effect == LyricEffect::Stardust;
         if (stardust && state.taskbarViewMode == 3 && state.floatingStyle == 1)
             return say(L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
-        if (state.compactTaskbar && (stardust || effect == LyricEffect::WordWave))
+        if (stardust && state.compactTaskbar)
             return say(kCompactTaskbar);
-        if (state.verticalTaskbar &&
-            (effect == LyricEffect::WordWave || effect == LyricEffect::PopIn))
-            return say(kVerticalTaskbar);
         if (stardust && state.doubleLineLyrics && !settings_ui::panelDoubleLineRestricted(state))
             return requireOff(kIdDoubleLine);
         return {};
     }
 
-    const bool monitorActive = !state.multiMonitorConnected || state.monitorEnabled;
     const int viewMode = std::clamp(selected(kIdTaskbarViewMode), 0, 3);
     const bool hasTaskbar = state.editingMonitorHasTaskbar;
+    const bool multi = state.multiMonitorConnected;
+    // 当前配置显示器的竖排布局包括竖向任务栏与竖向胶囊。
+    auto verticalLayout = [this] {
+        return state.taskbarViewMode == 3 ? say(L"竖向胶囊中停用，切换为横向胶囊后恢复")
+                                          : say(kVerticalTaskbar);
+    };
+    auto floatingBarCover = [multi] {
+        return say(multi ? L"当前配置的显示器为透明歌词条，不显示封面与歌曲信息；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                         : L"透明歌词条不显示封面与歌曲信息，切换到其他悬浮样式或展示模式后可调整");
+    };
+    auto expandedBackground = [multi] {
+        return say(multi ? L"当前配置的显示器为沉浸或 Dock 模式，不显示该背景；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                         : L"沉浸模式和 Dock 模式不显示该背景，切换到内嵌或悬浮模式后可调整");
+    };
+    auto expandedCard = [multi] {
+        return say(multi ? L"当前配置的显示器为沉浸或 Dock 模式，不展开悬浮卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                         : L"沉浸模式和 Dock 模式不展开悬浮卡片，切换到内嵌或悬浮模式后可调整");
+    };
     const bool anyMetric = state.dockResourceCpuUsage || state.dockResourceMemoryUsage ||
                            state.dockResourceDownload || state.dockResourceUpload ||
                            state.dockResourceGpuUsage || state.dockResourceCpuFrequency;
@@ -165,24 +196,53 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     switch (id) {
     case kIdPickUiFont:
         return requireOption(kIdUiFontSource, L"独立选择");
+    case kIdSongInfo:
+    case kIdAlbumCover:
+        return !monitorActive ? requireOn(kIdMonitorEnabled) : floatingBarCover();
     case kIdPlatformIcon:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorSongInfoEditable)
+            return floatingBarCover();
         return requireOn(kIdAlbumCover);
     case kIdCoverEffect:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorSongInfoEditable)
+            return floatingBarCover();
         if (!state.albumCoverVisible)
             return requireOn(kIdAlbumCover);
         return minimal ? minimalMode() : NoticeParts{};
     case kIdTaskbarBackground:
     case kIdIdleQuoteBackground:
+        if (minimal)
+            return minimalMode();
+        return !monitorActive ? requireOn(kIdMonitorEnabled) : NoticeParts{};
     case kIdQuickStartEnabled:
+        if (minimal)
+            return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        return expandedCard();
     case kIdSongToast:
     case kIdSimulateWordByWord:
         return minimal ? minimalMode() : NoticeParts{};
     case kIdCoverBackgroundOpacity:
-        return minimal ? minimalMode() : requireOption(kIdTaskbarBackground, L"封面模糊");
+        if (minimal)
+            return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorInlineLayout)
+            return expandedBackground();
+        return requireOption(kIdTaskbarBackground, L"封面模糊");
     case kIdProgressBackground:
     case kIdProgressBackgroundOpacity:
         if (minimal)
             return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorInlineLayout)
+            return expandedBackground();
         if (backgroundWaveActive())
             return {{L"与"}, {{}, kIdSpectrumBackground}, {L"共用同一层背景，需要先关闭背景波浪"}};
         return id == kIdProgressBackgroundOpacity ? requireOn(kIdProgressBackground)
@@ -231,7 +291,6 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingCapsuleOrientation:
     case kIdFloatingPanelScale:
     case kIdFloatingPanelLines:
-    case kIdFloatingPanelHeader:
     case kIdFloatingPanelArrangement:
     case kIdFloatingPanelFanCurvature:
     case kIdFloatingPanelTiltPreset:
@@ -245,7 +304,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (id == kIdFloatingCapsuleAutoHide || id == kIdFloatingCapsuleOrientation)
             return requireOption(kIdFloatingStyle, L"胶囊");
         if (id == kIdFloatingPanelScale || id == kIdFloatingPanelLines ||
-            id == kIdFloatingPanelHeader || id == kIdFloatingPanelArrangement ||
+            id == kIdFloatingPanelArrangement ||
             id == kIdFloatingPanelFanCurvature || id == kIdFloatingPanelTiltPreset ||
             id == kIdFloatingPanelYaw || id == kIdFloatingPanelPitch) {
             if (state.floatingStyle != 2)
@@ -291,10 +350,14 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return say(L"正在清除缓存，完成后可再次操作");
 
     case kIdHoverControls:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
         return say(state.multiMonitorConnected
                        ? L"当前配置的显示器为沉浸或 Dock 模式，使用固定的播放控件；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                        : L"沉浸模式和 Dock 模式使用固定的播放控件，切换到内嵌或悬浮模式后可调整");
     case kIdHoverControlStyle:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
         if (!state.editingMonitorInlineLayout)
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为沉浸或 Dock 模式，不支持内嵌控件和媒体卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
@@ -303,6 +366,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return requireOn(kIdHoverControls);
         return minimal ? minimalMode() : NoticeParts{};
     case kIdInlineControlDisplayMode:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
         if (!state.editingMonitorHorizontalInline)
             return say(state.multiMonitorConnected
                            ? L"仅横向内嵌模式和横向悬浮模式可调整，当前配置的显示器不支持；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
@@ -327,6 +392,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingCardAutoTextContrast: {
         if (minimal)
             return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
         if (!state.editingMonitorInlineLayout)
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为沉浸或 Dock 模式，不展开悬浮卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
@@ -342,8 +409,20 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return requireOption(kIdFloatingCardBackground, L"磨砂玻璃");
     }
 
+    case kIdSongTransitionEnabled:
     case kIdSongTransitionStyle:
-        return requireOn(kIdSongTransitionEnabled);
+        if (minimal)
+            return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorSongTransitionAvailable) {
+            if (!state.hoverControls)
+                return {{L"悬浮窗口不播放切歌动画，仅媒体卡片播放；需要先开启"},
+                        {{}, kIdHoverControls}};
+            return {{L"悬浮窗口不播放切歌动画，仅媒体卡片播放；需要将"}, {{}, kIdHoverControlStyle},
+                    {L"设为「媒体卡片」"}};
+        }
+        return id == kIdSongTransitionStyle ? requireOn(kIdSongTransitionEnabled) : NoticeParts{};
 
     case kIdSongToastDuration:
     case kIdSongToastSkipFullscreen:
@@ -365,9 +444,18 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return requireOn(kIdIdleTextEnabled);
         if (idleTextMode() != 0)
             return requireOption(kIdIdleQuote, L"每日一言");
-        return id == kIdIdleQuoteAlignment && state.verticalTaskbar
-                   ? say(L"竖向任务栏下每日一言固定对齐方式")
-                   : NoticeParts{};
+        if (id != kIdIdleQuoteAlignment)
+            return {};
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (state.editingMonitorLayoutVertical)
+            return say(state.taskbarViewMode == 3 ? L"竖向胶囊中每日一言固定对齐方式"
+                                                  : L"竖向任务栏下每日一言固定对齐方式");
+        if (state.taskbarViewMode == 3 && state.floatingStyle == 0)
+            return say(L"透明歌词条中每日一言固定居中");
+        if (state.taskbarViewMode == 3 && state.floatingStyle == 2)
+            return {{L"悬浮歌词面板中每日一言跟随"}, {{}, kIdAlignment}};
+        return {};
     case kIdIdleCustomWelcome:
         if (!state.idleTextEnabled)
             return requireOn(kIdIdleTextEnabled);
@@ -375,9 +463,17 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdIdleQuoteBackgroundScope:
         if (minimal)
             return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
         return {{L"需要先在"}, {{}, kIdIdleQuoteBackground}, {L"中选择一种效果"}};
     case kIdIdleApps:
-        return minimal ? minimalMode() : requireOn(kIdQuickStartEnabled);
+        if (minimal)
+            return minimalMode();
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorInlineLayout)
+            return expandedCard();
+        return requireOn(kIdQuickStartEnabled);
     case kIdTickTickApiToken:
         return requireOn(kIdTickTickEnabled);
     case kIdTickTickConnect:
@@ -392,24 +488,24 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return id == kIdTickTickRefresh ? say(L"需要先连接滴答清单") : NoticeParts{};
 
     case kIdDoubleLine:
-        if (state.verticalTaskbar)
-            return say(kVerticalTaskbar);
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (state.editingMonitorLayoutVertical)
+            return verticalLayout();
         if (settings_ui::panelDoubleLineRestricted(state))
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为悬浮歌词面板，面板已显示多行歌词，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                            : L"悬浮歌词面板已显示多行歌词，暂时停用，切换到其他展示模式后恢复");
         return say(kCompactTaskbar);
     case kIdAlignment:
-        if (state.verticalTaskbar)
-            return say(kVerticalTaskbar);
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (state.editingMonitorLayoutVertical)
+            return verticalLayout();
         return say(state.multiMonitorConnected
                        ? L"当前配置的显示器所用模式固定居中，仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                        : L"仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐，其他模式固定居中");
-    case kIdSecondaryOn:
-        return state.compactTaskbar ? say(kCompactTaskbar) : NoticeParts{};
     case kIdSecondaryType:
-        if (state.compactTaskbar)
-            return say(kCompactTaskbar);
         return state.secondaryEnabled ? NoticeParts{} : requireOn(kIdSecondaryOn);
     case kIdCustomLocalLyricsPath:
     case kIdCustomLocalLyricsScope:

@@ -26,49 +26,110 @@ void App::logSettingInt(const wchar_t* name, int value) {
 }
 
 void App::applySongInfoVisible(bool on) {
+    if (!editingMonitorScope().songInfoEditable)
+        return;
     settings_.songInfoVisible_ = on;
     logSettingBool(L"song-info-visible", on);
     commitAppearanceSettings();
 }
 
 void App::applyAlbumCoverVisible(bool on) {
+    if (!editingMonitorScope().songInfoEditable)
+        return;
     settings_.albumCoverVisible_ = on;
     logSettingBool(L"album-cover-visible", on);
     commitAppearanceSettings();
 }
 
 void App::applyPlatformIconVisible(bool on) {
+    if (!editingMonitorScope().songInfoEditable)
+        return;
     settings_.platformIconVisible_ = on;
     logSettingBool(L"platform-icon-visible", on);
     commitAppearanceSettings();
 }
 
 void App::applyCoverEffect(AlbumCoverEffect effect) {
+    if (!editingMonitorScope().songInfoEditable)
+        return;
     settings_.albumCoverEffect_ = effect;
     logSettingInt(L"album-cover-effect", static_cast<int>(effect));
     commitAppearanceSettings();
 }
 
-bool App::editingMonitorAllowsSpectrum() const {
+App::EditingMonitorScope App::editingMonitorScope() const {
+    EditingMonitorScope scope;
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring editingId = resolveEditingMonitorDeviceName(displays);
     const auto editingDisplayIt =
         std::find_if(displays.begin(), displays.end(),
                      [&](const auto& item) { return item.deviceName == editingId; });
-    const MonitorTaskbarSettings editingProfile =
-        editingDisplayIt != displays.end() ? monitorSettingsForDisplay(*editingDisplayIt)
-                                           : monitorSettingsForDevice(editingId);
-    if (editingProfile.viewMode == TaskbarViewMode::Floating)
-        return false;
-    const TaskbarHost* editingHost = findHostForMonitor(editingId);
-    const bool editingVertical =
-        editingHost ? editingHost->isVerticalSystemTaskbar()
-                    : (editingDisplayIt != displays.end()
-                           ? (editingDisplayIt->taskbarWindow && !editingDisplayIt->horizontalTaskbar)
-                           : taskbarVertical_);
-    if (editingVertical && editingProfile.viewMode != TaskbarViewMode::AppBar)
-        return false;
-    return true;
+    const bool editingPrimary =
+        editingDisplayIt != displays.end() ? editingDisplayIt->primary : true;
+    scope.profile = editingDisplayIt != displays.end() ? monitorSettingsForDisplay(*editingDisplayIt)
+                                                       : monitorSettingsForDevice(editingId);
+    scope.host = findHostForMonitor(editingId);
+    scope.hasTaskbar =
+        editingDisplayIt != displays.end() ? (editingDisplayIt->taskbarWindow != nullptr) : true;
+    scope.vertical =
+        scope.host ? scope.host->isVerticalSystemTaskbar()
+                   : (editingDisplayIt != displays.end()
+                          ? (editingDisplayIt->taskbarWindow && !editingDisplayIt->horizontalTaskbar)
+                          : taskbarVertical_);
+    if (displays.size() > 1) {
+        for (const auto& display : displays) {
+            if (display.deviceName == editingId)
+                continue;
+            const auto profile = monitorSettingsForDisplay(display);
+            if (profile.enabled &&
+                (!display_rules::viewModeNeedsTaskbar(profile.viewMode) ||
+                 display.taskbarWindow != nullptr))
+                ++scope.otherEnabledCount;
+        }
+    }
+    scope.multiMonitor = displays.size() > 1;
+    scope.enabled = !scope.multiMonitor || scope.profile.enabled ||
+                    (scope.otherEnabledCount == 0 && editingPrimary);
+    const bool verticalOrNoTaskbar = scope.vertical || !scope.hasTaskbar;
+    const auto& floating = scope.profile.floating;
+    const TaskbarViewMode mode = scope.profile.viewMode;
+    const bool floatingMode = mode == TaskbarViewMode::Floating;
+    const bool floatingBar = floatingMode && floating.style == FloatingStyle::LyricBar;
+    const bool floatingPanel = floatingMode && floating.style == FloatingStyle::LyricPanel;
+    scope.floatingCapsule = floatingMode && floating.style == FloatingStyle::Capsule;
+    // 与有效外观一致：悬浮窗口只有竖向胶囊竖排，其余模式按系统任务栏方向，Dock 始终横排。
+    scope.layoutVertical = floatingMode ? scope.floatingCapsule && floating.capsuleVertical
+                                        : scope.vertical && mode != TaskbarViewMode::AppBar;
+    scope.compact = scope.host && scope.host->isCompactTaskbar();
+    scope.inlineLayout =
+        scope.enabled &&
+        display_rules::hostUsesInlineLayout(mode, verticalOrNoTaskbar);
+    scope.horizontalInline =
+        scope.enabled && display_rules::hostUsesHorizontalInlineLayout(
+                             mode, floating.style, floating.capsuleVertical,
+                             verticalOrNoTaskbar);
+    scope.alignmentEditable =
+        scope.enabled && display_rules::lyricAlignmentEditable(mode, floating.style,
+                                                               floating.capsuleVertical,
+                                                               verticalOrNoTaskbar);
+    scope.songInfoEditable = scope.enabled && !floatingBar;
+    scope.doubleLineEditable =
+        scope.enabled && !scope.layoutVertical && !floatingPanel && !scope.compact;
+    scope.idleQuoteAlignmentEditable =
+        scope.enabled && !scope.layoutVertical && !floatingBar && !floatingPanel;
+    scope.easterEggsAvailable = scope.enabled && !scope.layoutVertical && !scope.compact &&
+                                !scope.floatingCapsule && !floatingPanel;
+    // 悬浮窗口本身不做切歌动画，只有展开的媒体卡片播放。
+    scope.songTransitionAvailable =
+        scope.enabled && (!floatingMode || (settings_.hoverPlaybackControls_ &&
+                                            settings_.hoverControlStyle_ == HoverControlStyle::Popup));
+    scope.spectrumAvailable = scope.enabled && !floatingMode &&
+                              !(scope.vertical && mode != TaskbarViewMode::AppBar);
+    return scope;
+}
+
+bool App::editingMonitorAllowsSpectrum() const {
+    return editingMonitorScope().spectrumAvailable;
 }
 
 void App::applySpectrumOn(bool on) {
@@ -124,6 +185,8 @@ void App::applySpectrumGradient(bool on) {
 void App::applySpectrumEffect(int effect, bool on) {
     if (effect < 0 || effect >= kSpectrumEffectCount)
         return;
+    if (!editingMonitorAllowsSpectrum())
+        return;
     const uint32_t bit = spectrumEffectBit(kSpectrumEffects[effect]);
     if (on)
         settings_.spectrumEffects_ |= bit;
@@ -136,6 +199,12 @@ void App::applySpectrumEffect(int effect, bool on) {
 void App::applyLyricEffect(int effect, bool on) {
     if (effect < 0 || effect >= kLyricEffectCount || lyricEffectRetired(effect))
         return;
+    // 星尘跟唱需要歌词下方的空间：当前配置的显示器为胶囊或小任务栏时不调整。
+    if (effect == static_cast<int>(LyricEffect::Stardust)) {
+        const EditingMonitorScope scope = editingMonitorScope();
+        if (scope.floatingCapsule || scope.compact)
+            return;
+    }
     settings_.lyricEffects_ = withLyricEffect(settings_.lyricEffects_,
                                              static_cast<LyricEffect>(effect), on);
     if (on && effect == static_cast<int>(LyricEffect::Stardust) &&
@@ -160,6 +229,8 @@ void App::applySpectrumOpacity(int percent) {
 }
 
 void App::applyProgressBackground(bool on) {
+    if (!editingMonitorScope().inlineLayout)
+        return;
     settings_.progressBackground_ = on;
     logSettingBool(L"progress-background", on);
     commitAppearanceSettings();
@@ -172,8 +243,14 @@ void App::applyProgressBackgroundOpacity(int percent) {
 }
 
 void App::applyTaskbarBackground(int mode) {
-    settings_.taskbarBackground_ =
-        std::clamp(mode, 0, static_cast<int>(TaskbarBackground::AlbumGlow));
+    const int clamped = std::clamp(mode, 0, static_cast<int>(TaskbarBackground::AlbumGlow));
+    // 沉浸与 Dock 模式只绘制动态凝光，封面模糊与纯色需要内嵌或悬浮模式的显示器。
+    const EditingMonitorScope scope = editingMonitorScope();
+    const bool contentOnly = clamped == static_cast<int>(TaskbarBackground::CoverBlur) ||
+                             clamped == static_cast<int>(TaskbarBackground::Solid);
+    if (!scope.enabled || (contentOnly && !scope.inlineLayout))
+        return;
+    settings_.taskbarBackground_ = clamped;
     logSettingInt(L"taskbar-background", settings_.taskbarBackground_);
     commitAppearanceSettings();
 }
@@ -219,12 +296,16 @@ void App::applyTaskbarViewMode(int mode) {
 }
 
 void App::applySongTransitionEnabled(bool on) {
+    if (!editingMonitorScope().songTransitionAvailable)
+        return;
     settings_.songTransitionEnabled_ = on;
     logSettingBool(L"song-transition", on);
     commitAppearanceSettings();
 }
 
 void App::applySongTransitionStyle(int style) {
+    if (!editingMonitorScope().songTransitionAvailable)
+        return;
     const int clamped =
         std::clamp(style, 0, static_cast<int>(SongTransitionStyle::CoverFlip));
     settings_.songTransitionStyle_ = static_cast<SongTransitionStyle>(clamped);
@@ -390,12 +471,6 @@ void App::applyFloatingPanelTiltPreset(int preset) {
             layout.panelYaw = tilt.yaw;
         },
         L"floating-panel-tilt-preset", preset);
-}
-
-void App::applyFloatingPanelHeader(bool on) {
-    updateFloatingLayoutForMonitor(
-        {}, [on](FloatingLayout& layout) { layout.panelHeaderVisible = on; },
-        L"floating-panel-header", on ? 1 : 0);
 }
 
 void App::applyFloatingPanelArrangement(int arrangement) {
@@ -1001,7 +1076,7 @@ void App::applyFullscreenRenderMode(int index) {
 }
 
 void App::applyHoverControls(bool on) {
-    if (!anyEmbeddedHostConfigured())
+    if (!editingMonitorScope().inlineLayout)
         return;
     settings_.hoverPlaybackControls_ = on;
     logSettingBool(L"hover-playback-controls", on);
@@ -1015,7 +1090,7 @@ void App::applyTaskbarContextMenu(bool on) {
 }
 
 void App::applyHoverControlStyle(int style) {
-    if (!anyEmbeddedHostConfigured())
+    if (!editingMonitorScope().inlineLayout)
         return;
     settings_.hoverControlStyle_ =
         style == 1 ? HoverControlStyle::Popup : HoverControlStyle::Inline;
@@ -1024,7 +1099,7 @@ void App::applyHoverControlStyle(int style) {
 }
 
 void App::applyInlineControlDisplayMode(int mode) {
-    const bool editable = anyHorizontalEmbeddedHostConfigured() &&
+    const bool editable = editingMonitorScope().horizontalInline &&
                           settings_.hoverPlaybackControls_ &&
                           settings_.hoverControlStyle_ == HoverControlStyle::Inline;
     if (!editable) {
@@ -1038,6 +1113,8 @@ void App::applyInlineControlDisplayMode(int mode) {
 }
 
 void App::applyFloatingCardTrigger(int mode) {
+    if (!editingMonitorScope().inlineLayout)
+        return;
     settings_.floatingCardTrigger_ =
         mode == 1 ? MediaPopupTrigger::Click : MediaPopupTrigger::Hover;
     logSettingInt(L"floating-card-trigger", mode == 1 ? 1 : 0);
@@ -1045,6 +1122,8 @@ void App::applyFloatingCardTrigger(int mode) {
 }
 
 void App::applyFloatingCardBackground(int mode) {
+    if (!editingMonitorScope().inlineLayout)
+        return;
     const int clamped = std::clamp(mode, 0, static_cast<int>(MediaPopupBackground::AlbumGlow));
     settings_.floatingCardBackground_ = static_cast<MediaPopupBackground>(clamped);
     logSettingInt(L"floating-card-background", clamped);
@@ -1052,12 +1131,16 @@ void App::applyFloatingCardBackground(int mode) {
 }
 
 void App::applyFloatingCardFollowAlbum(bool on) {
+    if (!editingMonitorScope().inlineLayout)
+        return;
     settings_.floatingCardFollowAlbum_ = on;
     logSettingBool(L"floating-card-follow-album", on);
     commitAppearanceSettings();
 }
 
 void App::applyFloatingCardAutoTextContrast(bool on) {
+    if (!editingMonitorScope().inlineLayout)
+        return;
     settings_.floatingCardAutoTextContrast_ = on;
     logSettingBool(L"floating-card-auto-text-contrast", on);
     commitAppearanceSettings();
@@ -1300,13 +1383,15 @@ void App::applyFollowAlbum(bool on) {
 }
 
 void App::applyDoubleLineLyrics(bool on) {
+    if (!editingMonitorScope().doubleLineEditable)
+        return;
     settings_.doubleLineLyricsEnabled_ = on;
     logSettingBool(L"double-line-lyrics", on);
     commitAppearanceSettings();
 }
 
 void App::applyLyricAlignment(int alignment) {
-    if (!anyAlignmentEditableHostConfigured())
+    if (!editingMonitorScope().alignmentEditable)
         return;
     settings_.lyricAlignment_ = alignment == 1   ? LyricAlignment::Center
                                 : alignment == 2 ? LyricAlignment::Right
@@ -1316,6 +1401,8 @@ void App::applyLyricAlignment(int alignment) {
 }
 
 void App::applyIdleQuoteAlignment(int alignment) {
+    if (!editingMonitorScope().idleQuoteAlignmentEditable)
+        return;
     settings_.idleQuoteAlignment_ = alignment == 1   ? LyricAlignment::Center
                                     : alignment == 2 ? LyricAlignment::Right
                                                      : LyricAlignment::Left;
@@ -1324,6 +1411,8 @@ void App::applyIdleQuoteAlignment(int alignment) {
 }
 
 void App::applyIdleQuoteBackground(int background) {
+    if (!editingMonitorScope().enabled)
+        return;
     const int normalized = std::clamp(background, 0, 4);
     settings_.idleQuoteBackground_ = static_cast<IdleQuoteBackground>(normalized);
     logSettingInt(L"daily-quote-background", normalized);
@@ -1331,6 +1420,8 @@ void App::applyIdleQuoteBackground(int background) {
 }
 
 void App::applyIdleQuoteBackgroundScope(int scope) {
+    if (!editingMonitorScope().enabled)
+        return;
     const int normalized = std::clamp(scope, 0, 3);
     settings_.idleQuoteBackgroundScope_ = static_cast<IdleQuoteBackgroundScope>(normalized);
     logSettingInt(L"taskbar-dynamic-background-scope", normalized);
@@ -1447,6 +1538,8 @@ void App::syncAiSyllables() {
 }
 
 void App::applyAiEasterEggsEnabled(bool on) {
+    if (!editingMonitorScope().easterEggsAvailable)
+        return;
     settings_.aiEasterEggsEnabled_ = on;
     logSettingBool(L"ai-easter-eggs", on);
     commitAppearanceSettings();
@@ -2340,6 +2433,8 @@ COLORREF App::effectiveFloatingCardBackgroundColor() const {
 }
 
 void App::applyFloatingCardBackgroundColor(COLORREF color) {
+    if (!editingMonitorScope().inlineLayout)
+        return;
     settings_.floatingCardBackgroundColor_ = color;
     settings_.floatingCardBackgroundColorCustomized_ = true;
     runtime_log::writef(L"[action][floating-card] background-color=#%02X%02X%02X", GetRValue(color),
@@ -2427,54 +2522,25 @@ SettingsState App::currentSettingsState() const {
     st.tickTickSyncing =
         idle_.state().tickTickTasksLoading_ || !idle_.state().tickTickCompletingTaskId_.empty();
     st.tickTickStatus = idle_.state().tickTickStatus_;
-    const auto displays = enumerateTaskbarDisplays();
-    const std::wstring editingId = resolveEditingMonitorDeviceName(displays);
-    const auto editingDisplayIt =
-        std::find_if(displays.begin(), displays.end(),
-                     [&](const auto& item) { return item.deviceName == editingId; });
-    const bool editingPrimary =
-        editingDisplayIt != displays.end() ? editingDisplayIt->primary : true;
-    const MonitorTaskbarSettings editingProfile =
-        editingDisplayIt != displays.end() ? monitorSettingsForDisplay(*editingDisplayIt)
-                                           : monitorSettingsForDevice(editingId);
-    const TaskbarHost* editingHost = findHostForMonitor(editingId);
-    const bool editingHasTaskbar =
-        editingDisplayIt != displays.end() ? (editingDisplayIt->taskbarWindow != nullptr) : true;
-    const bool editingVertical =
-        editingHost ? editingHost->isVerticalSystemTaskbar()
-                    : (editingDisplayIt != displays.end()
-                           ? (editingDisplayIt->taskbarWindow && !editingDisplayIt->horizontalTaskbar)
-                           : vertical);
-    int otherEnabledCount = 0;
-    if (displays.size() > 1) {
-        for (const auto& display : displays) {
-            if (display.deviceName == editingId)
-                continue;
-            const auto profile = monitorSettingsForDisplay(display);
-            if (profile.enabled &&
-                (!display_rules::viewModeNeedsTaskbar(profile.viewMode) ||
-                 display.taskbarWindow != nullptr))
-                ++otherEnabledCount;
-        }
-    }
-    const bool multiMonitor = displays.size() > 1;
-    const bool effectiveMonitorEnabled =
-        !multiMonitor || editingProfile.enabled || (otherEnabledCount == 0 && editingPrimary);
+    const EditingMonitorScope scope = editingMonitorScope();
+    const MonitorTaskbarSettings& editingProfile = scope.profile;
+    const TaskbarHost* editingHost = scope.host;
     st.verticalTaskbar = vertical;
-    st.multiMonitorConnected = multiMonitor;
-    st.monitorEnabled = effectiveMonitorEnabled;
-    st.monitorDisableAllowed = multiMonitor && otherEnabledCount > 0;
-    st.editingMonitorHasTaskbar = editingHasTaskbar;
-    st.editingMonitorVertical = editingVertical;
-    const bool editingVerticalOrNoTaskbar = editingVertical || !editingHasTaskbar;
-    st.editingMonitorInlineLayout =
-        display_rules::hostUsesInlineLayout(editingProfile.viewMode, editingVerticalOrNoTaskbar);
-    st.editingMonitorHorizontalInline = display_rules::hostUsesHorizontalInlineLayout(
-        editingProfile.viewMode, editingProfile.floating.style,
-        editingProfile.floating.capsuleVertical, editingVerticalOrNoTaskbar);
-    st.editingMonitorAlignmentEditable = display_rules::lyricAlignmentEditable(
-        editingProfile.viewMode, editingProfile.floating.style,
-        editingProfile.floating.capsuleVertical, editingVerticalOrNoTaskbar);
+    st.multiMonitorConnected = scope.multiMonitor;
+    st.monitorEnabled = scope.enabled;
+    st.monitorDisableAllowed = scope.multiMonitor && scope.otherEnabledCount > 0;
+    st.editingMonitorHasTaskbar = scope.hasTaskbar;
+    st.editingMonitorVertical = scope.vertical;
+    st.editingMonitorInlineLayout = scope.inlineLayout;
+    st.editingMonitorHorizontalInline = scope.horizontalInline;
+    st.editingMonitorAlignmentEditable = scope.alignmentEditable;
+    st.editingMonitorLayoutVertical = scope.layoutVertical;
+    st.editingMonitorSongInfoEditable = scope.songInfoEditable;
+    st.editingMonitorDoubleLineEditable = scope.doubleLineEditable;
+    st.editingMonitorIdleQuoteAlignmentEditable = scope.idleQuoteAlignmentEditable;
+    st.editingMonitorEasterEggsAvailable = scope.easterEggsAvailable;
+    st.editingMonitorSongTransitionAvailable = scope.songTransitionAvailable;
+    st.editingMonitorSpectrumAvailable = scope.spectrumAvailable;
     st.spectrumHostAvailable = editingProfile.viewMode != TaskbarViewMode::Floating;
     st.taskbarViewMode = static_cast<int>(editingProfile.viewMode);
     st.songTransitionEnabled = settings_.songTransitionEnabled_;
@@ -2493,7 +2559,6 @@ SettingsState App::currentSettingsState() const {
     st.floatingPanelLines = editingProfile.floating.panelVisibleLines;
     st.floatingPanelPitch = editingProfile.floating.panelPitch;
     st.floatingPanelYaw = editingProfile.floating.panelYaw;
-    st.floatingPanelHeader = editingProfile.floating.panelHeaderVisible;
     st.floatingPanelArrangement = static_cast<int>(editingProfile.floating.panelArrangement);
     st.floatingPanelFanCurvature = editingProfile.floating.panelFanCurvature;
     st.embeddedWidthPercent = editingProfile.embeddedWidthPercent;
@@ -2571,11 +2636,12 @@ SettingsState App::currentSettingsState() const {
     st.followAlbum = settings_.lyricFollowAlbum_;
     st.lyricPlayedGradient = settings_.lyricPlayedGradient_;
     st.simulateWordByWordLyrics = settings_.simulateWordByWordLyrics_;
-    st.doubleLineLyrics = view.doubleLineLyrics;
-    st.compactTaskbar = taskbarHost && taskbarHost->isCompactTaskbar();
+    // 双行与对齐展示保存的偏好，临时限制由设置页按当前配置显示器推导。
+    st.doubleLineLyrics = settings_.doubleLineLyricsEnabled_;
+    st.compactTaskbar = scope.compact;
     st.lyricEffects = settings_.lyricEffects_;
-    st.lyricAlignment = static_cast<int>(view.lyricAlignment);
-    st.idleQuoteAlignment = static_cast<int>(view.idleQuoteAlignment);
+    st.lyricAlignment = static_cast<int>(settings_.lyricAlignment_);
+    st.idleQuoteAlignment = static_cast<int>(settings_.idleQuoteAlignment_);
     st.secondaryEnabled =
         view.secondaryLyricMode.translation || view.secondaryLyricMode.romanization;
     st.preferRomanization = settings_.preferRomanization_;
@@ -2651,7 +2717,11 @@ SettingsActions App::buildSettingsActions() {
     };
     act.onOpenAbout = [this] { showAbout(); };
     act.onIdleTextEnabled = [this](bool on) { idle_.applyIdleTextEnabled(on); };
-    act.onQuickStartEnabled = [this](bool on) { idle_.applyQuickStartEnabled(on); };
+    // 快捷启动只出现在悬浮卡片中，沿用悬浮卡片的可调整判定。
+    act.onQuickStartEnabled = [this](bool on) {
+        if (editingMonitorScope().inlineLayout)
+            idle_.applyQuickStartEnabled(on);
+    };
     act.onIdleTextMode = [this](int mode) { idle_.applyIdleTextMode(mode); };
     act.onIdleQuoteSource = [this](int source) { idle_.applyIdleQuoteSource(source); };
     act.onIdleQuoteRefreshInterval = [this](int interval) {
@@ -2660,12 +2730,25 @@ SettingsActions App::buildSettingsActions() {
     act.onIdleQuoteBackground = [this](int background) { applyIdleQuoteBackground(background); };
     act.onIdleQuoteBackgroundScope = [this](int scope) { applyIdleQuoteBackgroundScope(scope); };
     act.onEditIdleWelcome = [this] { editIdleWelcome(); };
-    act.onAddIdleApp = [this] { pickIdleApp(); };
-    act.onEditIdleApp = [this](int index) { editIdleApp(index); };
-    act.onIdleAppNamesVisible = [this](bool show) { setIdleAppNamesVisible(show); };
-    act.onRemoveIdleApp = [this](int index) { removeIdleApp(index); };
+    act.onAddIdleApp = [this] {
+        if (editingMonitorScope().inlineLayout)
+            pickIdleApp();
+    };
+    act.onEditIdleApp = [this](int index) {
+        if (editingMonitorScope().inlineLayout)
+            editIdleApp(index);
+    };
+    act.onIdleAppNamesVisible = [this](bool show) {
+        if (editingMonitorScope().inlineLayout)
+            setIdleAppNamesVisible(show);
+    };
+    act.onRemoveIdleApp = [this](int index) {
+        if (editingMonitorScope().inlineLayout)
+            removeIdleApp(index);
+    };
     act.onReorderIdleApps = [this](int fromIndex, int toIndex) {
-        reorderIdleApps(fromIndex, toIndex);
+        if (editingMonitorScope().inlineLayout)
+            reorderIdleApps(fromIndex, toIndex);
     };
     act.onSongInfoVisible = [this](bool on) { applySongInfoVisible(on); };
     act.onAlbumCoverVisible = [this](bool on) { applyAlbumCoverVisible(on); };
@@ -2696,7 +2779,6 @@ SettingsActions App::buildSettingsActions() {
     act.onFloatingPanelPitch = [this](int degrees) { applyFloatingPanelPitch(degrees); };
     act.onFloatingPanelYaw = [this](int degrees) { applyFloatingPanelYaw(degrees); };
     act.onFloatingPanelTiltPreset = [this](int preset) { applyFloatingPanelTiltPreset(preset); };
-    act.onFloatingPanelHeader = [this](bool on) { applyFloatingPanelHeader(on); };
     act.onFloatingPanelArrangement = [this](int arrangement) {
         applyFloatingPanelArrangement(arrangement);
     };

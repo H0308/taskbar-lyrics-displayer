@@ -123,8 +123,6 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Scale;
     case kIdFloatingPanelLines:
         return Kind::DoubleLine;
-    case kIdFloatingPanelHeader:
-        return Kind::SongInfo;
     case kIdFloatingPanelArrangement:
         return Kind::Order;
     case kIdFloatingPanelFanCurvature:

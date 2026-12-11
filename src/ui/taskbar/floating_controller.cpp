@@ -83,12 +83,19 @@ float FloatingController::panelRowPitchDip() const {
     return panelRowPitchDip_ > 0.0f ? panelRowPitchDip_ : kPanelRowFallbackDip;
 }
 
+bool FloatingController::setPanelHeaderVisible(bool visible) {
+    if (panelHeaderVisible_ == visible)
+        return false;
+    panelHeaderVisible_ = visible;
+    return true;
+}
+
 FloatingPanelContentLayout FloatingController::panelContentLayout(bool coverVisible) const {
     FloatingPanelContentLayout result;
     const int lines =
         std::clamp(layout_.panelVisibleLines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
     result.width = kPanelWidthDip * panelScale();
-    result.header = layout_.panelHeaderVisible;
+    result.header = panelHeaderVisible_;
     float top = kPanelPaddingDip;
     if (result.header) {
         result.headerTop = top;
@@ -392,7 +399,6 @@ FloatingLayoutChange FloatingController::applyLayout(const FloatingLayout& next,
                                   (previous.panelVisibleLines != next.panelVisibleLines ||
                                    previous.panelPitch != next.panelPitch ||
                                    previous.panelYaw != next.panelYaw ||
-                                   previous.panelHeaderVisible != next.panelHeaderVisible ||
                                    previous.panelArrangement != next.panelArrangement ||
                                    previous.panelFanCurvature != next.panelFanCurvature);
     if (change.lockedChanged)

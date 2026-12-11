@@ -416,6 +416,13 @@ void App::syncAppVolumeTarget(const SmtcSnapshot& snap) {
 
 void App::onSmtcChanged() {
     SmtcSnapshot snap = monitor.snapshot();
+    // 播放器周期性上报进度时只有时间线变化：与逐帧推进一样只投递播放补丁，
+    // 不再重复同步视图、音量目标、频谱与完整展示帧，这些同步需要多次等待任务栏线程。
+    if (lastSmtcSnapshot_ && snap.sameExceptTimeline(*lastSmtcSnapshot_)) {
+        onFrame();
+        return;
+    }
+    lastSmtcSnapshot_ = snap;
     refreshOnboarding();
     syncTaskbarView(snap);
     syncAppVolumeTarget(snap);

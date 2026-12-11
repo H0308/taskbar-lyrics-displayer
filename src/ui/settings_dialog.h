@@ -46,9 +46,18 @@ struct SettingsState {
     bool monitorDisableAllowed = false;        // 是否允许关闭当前编辑的显示器（至少保留一台）
     bool editingMonitorHasTaskbar = true;      // 当前编辑的显示器是否开启系统任务栏
     bool editingMonitorVertical = false;       // 当前编辑的显示器是否为竖向任务栏
-    bool editingMonitorInlineLayout = true;      // 当前配置的显示器处于内嵌或悬浮模式（可用内嵌控件与卡片）
-    bool editingMonitorHorizontalInline = true;  // 当前配置的显示器处于横向内嵌或横向悬浮模式
-    bool editingMonitorAlignmentEditable = true; // 当前配置的显示器是否支持调整歌词对齐
+    bool editingMonitorLayoutVertical = false; // 当前配置的显示器为竖排布局（含竖向胶囊）
+    // 以下各项均要求当前配置的显示器已启用显示，由应用层统一计算并与保存入口共用。
+    // 处于内嵌或悬浮模式：可用内嵌控件、悬浮卡片、快捷启动与封面模糊、纯色、进度背景
+    bool editingMonitorInlineLayout = true;
+    bool editingMonitorHorizontalInline = true;  // 处于横向内嵌或横向悬浮模式
+    bool editingMonitorAlignmentEditable = true; // 所用模式支持调整歌词对齐
+    bool editingMonitorSongInfoEditable = true;  // 不是透明歌词条，显示封面与歌曲信息
+    bool editingMonitorDoubleLineEditable = true; // 横排、非歌词面板且不是小任务栏
+    bool editingMonitorIdleQuoteAlignmentEditable = true; // 横排、非透明歌词条与歌词面板
+    bool editingMonitorEasterEggsAvailable = true;   // 可显示 AI 歌词彩蛋
+    bool editingMonitorSongTransitionAvailable = true; // 可播放切歌动画（悬浮模式仅媒体卡片）
+    bool editingMonitorSpectrumAvailable = true;     // 可显示频谱
     bool spectrumHostAvailable = true; // 当前配置的显示器不是悬浮模式（悬浮窗口不显示频谱）
     bool mediaSessionAlive = false; // 当前是否存在活动媒体会话
     int appBarEdge = 0; // 0 顶部 1 底部
@@ -63,7 +72,6 @@ struct SettingsState {
     int floatingPanelLines = 5;     // 歌词面板显示行数
     int floatingPanelPitch = 0;     // 歌词面板上下仰俯角（度）
     int floatingPanelYaw = 0;       // 歌词面板左右转向角（度）
-    bool floatingPanelHeader = true; // 歌词面板顶部显示封面与歌曲信息
     int floatingPanelArrangement = 0; // 歌词面板行排列：0 平行 1 扇形
     int floatingPanelFanCurvature = 50; // 扇形弯曲程度百分比
     // 当前配置显示器的内嵌长度百分比；滑块按该显示器的任务栏方向显示其中一项。
@@ -127,7 +135,7 @@ struct SettingsState {
     fluent::ThemeMode taskbarThemeMode = fluent::ThemeMode::FollowSystem;
     fluent::ThemeMode windowThemeMode = fluent::ThemeMode::FollowApp;
     bool verticalTaskbar = false; // 侧边任务栏：禁用不适合窄栏的设置项
-    bool compactTaskbar = false; // 小任务栏仅临时限制显示，保留用户偏好。
+    bool compactTaskbar = false; // 当前配置的显示器为小任务栏；仅临时限制显示，保留用户偏好。
     bool followAlbum = false;
     bool lyricPlayedGradient = false;
     bool simulateWordByWordLyrics = false;
@@ -220,7 +228,6 @@ struct SettingsActions {
     std::function<void(int)> onFloatingPanelPitch;
     std::function<void(int)> onFloatingPanelYaw;
     std::function<void(int)> onFloatingPanelTiltPreset; // kFloatingPanelTiltPresets 下标
-    std::function<void(bool)> onFloatingPanelHeader;
     std::function<void(int)> onFloatingPanelArrangement; // 0 平行 1 扇形
     std::function<void(int)> onFloatingPanelFanCurvature;
     std::function<void(int)> onEmbeddedLength;

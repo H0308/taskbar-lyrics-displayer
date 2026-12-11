@@ -146,6 +146,9 @@ public:
     // 保证面板高度不随开关变化；由宿主按字号格式测量后写入，返回是否变化。
     bool setPanelRowPitchDip(float pitchDip);
     float panelRowPitchDip() const;
+    // 歌词面板顶部是否留出封面与歌曲信息区：宿主按有效外观的封面与歌曲信息开关写入，
+    // 任一显示即保留；返回是否变化。
+    bool setPanelHeaderVisible(bool visible);
     FloatingPanelContentLayout panelContentLayout(bool coverVisible) const;
     LyricPanelProjection panelProjection(float scale) const;
     float toolsReserveDip(bool floatingActive) const;
@@ -219,6 +222,7 @@ private:
     FloatingLayout layout_;
     float barSecondaryExtraDip_ = 0.0f;
     float panelRowPitchDip_ = 0.0f;
+    bool panelHeaderVisible_ = true;
     int toolHover_ = -1;
     int toolPressed_ = -1;
     bool toolHot_ = false;

@@ -81,7 +81,7 @@ bool SettingsSections::onIdleCommand(int id, Row* row, int option) {
         state.idleQuoteBackground = row->selected;
         if (actions.onIdleQuoteBackground)
             actions.onIdleQuoteBackground(row->selected);
-        updateIdleRowsEnabled();
+        updateCoverBackgroundRowsEnabled();
         break;
     case kIdIdleQuoteBackgroundScope:
         state.idleQuoteBackgroundScope = row->selected;
@@ -138,7 +138,7 @@ bool SettingsSections::onSpectrumCommand(int id, Row* row) {
                                findRow(kIdSpectrumBackground)->checked;
         if (actions.onSpectrum)
             actions.onSpectrum(row->checked);
-        updateProgressBackgroundRowsEnabled();
+        updateCoverBackgroundRowsEnabled();
         break;
     case kIdSpectrumColorMode:
         row->selected = std::clamp(row->selected, 0, 2);
@@ -158,7 +158,7 @@ bool SettingsSections::onSpectrumCommand(int id, Row* row) {
                                findRow(kIdSpectrumBackground)->checked;
         if (actions.onSpectrumStyle)
             actions.onSpectrumStyle(row->selected);
-        updateProgressBackgroundRowsEnabled();
+        updateCoverBackgroundRowsEnabled();
         break;
     case kIdSpectrumEffectFirst:
     case kIdSpectrumEffectFirst + 1:
@@ -179,7 +179,7 @@ bool SettingsSections::onSpectrumCommand(int id, Row* row) {
             opacity->enabled = row->checked && spectrumBackgroundAvailable();
         if (actions.onSpectrumBackground)
             actions.onSpectrumBackground(row->checked);
-        updateProgressBackgroundRowsEnabled();
+        updateCoverBackgroundRowsEnabled();
         break;
     case kIdSpectrumOpacity:
         state.spectrumOpacity = row->value;
@@ -347,10 +347,7 @@ void SettingsSections::handleCommand(int id, int option) {
         row->checked = !row->checked;
         if (actions.onAlbumCoverVisible)
             actions.onAlbumCoverVisible(row->checked);
-        if (auto* effect = findRow(kIdCoverEffect))
-            effect->enabled = row->checked && !minimalModeActive();
-        if (auto* platformIcon = findRow(kIdPlatformIcon))
-            platformIcon->enabled = row->checked;
+        updateCoverBackgroundRowsEnabled();
         break;
     case kIdPlatformIcon:
         row->checked = !row->checked;
@@ -507,12 +504,6 @@ void SettingsSections::handleCommand(int id, int option) {
         state.floatingPanelLines = row->value;
         if (actions.onFloatingPanelLines)
             actions.onFloatingPanelLines(row->value);
-        break;
-    case kIdFloatingPanelHeader:
-        row->checked = !row->checked;
-        state.floatingPanelHeader = row->checked;
-        if (actions.onFloatingPanelHeader)
-            actions.onFloatingPanelHeader(row->checked);
         break;
     case kIdFloatingPanelArrangement:
         state.floatingPanelArrangement = std::clamp(row->selected, 0, 1);
@@ -681,8 +672,7 @@ void SettingsSections::handleCommand(int id, int option) {
         break;
     case kIdTaskbarBackground:
         state.taskbarBackground = row->selected;
-        if (auto* opacity = findRow(kIdCoverBackgroundOpacity))
-            opacity->enabled = row->selected == 1;
+        updateCoverBackgroundRowsEnabled();
         updateImmersiveRowsEnabled();
         if (actions.onTaskbarBackground)
             actions.onTaskbarBackground(row->selected);
@@ -694,7 +684,7 @@ void SettingsSections::handleCommand(int id, int option) {
         break;
     case kIdProgressBackground:
         row->checked = !row->checked;
-        updateProgressBackgroundRowsEnabled();
+        updateCoverBackgroundRowsEnabled();
         if (actions.onProgressBackground)
             actions.onProgressBackground(row->checked);
         break;

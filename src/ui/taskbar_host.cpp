@@ -2332,7 +2332,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         rt->SetTransform(
             D2D1::Matrix3x2F::Translation(dip(projection.contentX), dip(projection.contentY)));
         drawTaskbarBackground(w, h, w, false, coverBlurChain);
-        if (layout.header && songInfoVisible_ && isTaskbarMediaScene(scene_))
+        if (layout.header && isTaskbarMediaScene(scene_))
             drawFloatingPanelHeader(rt, layout);
         drawFloatingPanelLyrics(rt, layout, position, focusLine, firstLine, lastLine);
         drawFloatingTools(rt);
@@ -2349,6 +2349,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             // 平台图标必须在封面之后绘制，保证它位于专辑封面的最顶层。
             drawPlatformIcon(layout.coverX, layout.coverY, layout.coverSize);
         }
+        if (!songInfoVisible_)
+            return;
         const float infoGap = taskbar_detail::kSongInfoLineGap;
         const float infoY =
             layout.headerTop + (layout.headerHeight - titleHeight_ - infoGap - artistHeight_) * 0.5f;
@@ -2371,7 +2373,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                                                    : brushText_.Get());
         ID2D1Brush* outline = !idleScene && lyricOutline_ ? brushLyricOutline_.Get() : nullptr;
         ID2D1Brush* glow = !idleScene && lyricGlow_ ? brushLyricGlow_.Get() : nullptr;
-        // 歌词沿用用户的对齐方式；每日一言在悬浮面板中由有效外观固定居中。
+        // 歌词沿用用户的对齐方式；每日一言在悬浮面板中由有效外观改为跟随歌词对齐。
         const LyricAlignment alignment = activeLyricAlignment();
         // 歌词区四边渐隐：左右在面板内边距内淡出，上下在约大半行内淡出；扇形转出或缩放越界的
         // 文字逐渐消失而不是被硬切。上下边界为光晕与描边留出余量。
@@ -4029,8 +4031,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         scroll_.resetTitle();
         scroll_.resetArtist();
         requestInvalidation(RenderInvalidation::SongInfo);
+        syncFloatingPanelHeader();
         adjustPosition();
         requestFrameAndFlush();
+    }
+
+    // 歌词面板顶部按封面与歌曲信息开关留出头部区域，任一显示即保留；高度变化需要重建面板几何。
+    void syncFloatingPanelHeader() {
+        if (floating_.setPanelHeaderVisible(songInfoVisible_ || albumCoverVisible_) &&
+            isFloatingPanel())
+            requestInvalidation(toMask(RenderInvalidation::Geometry) |
+                                toMask(RenderInvalidation::Paint));
     }
 
     void setAlbumCoverVisible(bool on) {
@@ -4046,6 +4057,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestInvalidation(RenderInvalidation::PlatformIcon);
         }
         requestInvalidation(RenderInvalidation::Text);
+        syncFloatingPanelHeader();
         adjustPosition();
         requestFrameAndFlush();
     }
@@ -10366,15 +10378,15 @@ TaskbarHost::~TaskbarHost() {
 }
 
 bool TaskbarHost::create(HINSTANCE inst) {
-    return thread_->invoke([=, this]() mutable {
-        return impl_->createWindow(inst, L"", TaskbarViewMode::Embedded);
-    });
+    return create(inst, L"", TaskbarViewMode::Embedded);
 }
 
 bool TaskbarHost::create(HINSTANCE inst, const std::wstring& monitorDeviceName,
                          TaskbarViewMode initialViewMode) {
     return thread_->invoke([=, this]() mutable {
-        return impl_->createWindow(inst, monitorDeviceName, initialViewMode);
+        const bool created = impl_->createWindow(inst, monitorDeviceName, initialViewMode);
+        monitorDeviceName_ = impl_->targetMonitorDeviceName_;
+        return created;
     });
 }
 
@@ -10404,8 +10416,10 @@ void TaskbarHost::setOrientationChangedCallback(std::function<void()> cb) {
 }
 
 void TaskbarHost::applyPresentationFrame(const PresentationFrame& frame) {
-    thread_->invoke([=, this]() mutable {
-        impl_->applyPresentationFrame(frame);
+    // 完整帧作为单个任务异步提交：与播放补丁同一队列按顺序执行，主线程不等待宿主排版与绘制。
+    thread_->post([frame, weak = std::weak_ptr<Impl>(impl_)] {
+        if (const auto impl = weak.lock())
+            impl->applyPresentationFrame(frame);
     });
 }
 
@@ -10712,9 +10726,13 @@ bool TaskbarHost::isCompactTaskbar() const {
 }
 
 std::wstring TaskbarHost::monitorDeviceName() const {
-    return thread_->invoke([=, this]() mutable {
+    // 目标显示器在创建时确定，此后不变：主线程直接读取创建时记录的值，不再逐次等待宿主线程。
+    if (!monitorDeviceName_.empty())
+        return monitorDeviceName_;
+    monitorDeviceName_ = thread_->invoke([=, this]() mutable {
         return impl_ ? impl_->targetMonitorDeviceName_ : std::wstring{};
     });
+    return monitorDeviceName_;
 }
 
 int TaskbarHost::currentLine() const {

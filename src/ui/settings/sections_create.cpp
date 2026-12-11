@@ -50,7 +50,6 @@ Row& SettingsSections::addHeader(int page, const wchar_t* text) {
 }
 
 void SettingsSections::createDisplayRows() {
-    const bool minimal = minimalModeActive();
     addHeader(0, L"主题");
     addRadio(0, kIdTaskbarTheme, L"任务栏内容主题",
              L"“系统”和“应用”分别跟随 Windows 的系统模式与应用模式。",
@@ -70,21 +69,6 @@ void SettingsSections::createDisplayRows() {
                             L"设置字体…", kRowTallH);
     uiFont.valueText = state.uiFontDesc;
     uiFont.enabled = state.uiFontSource == UiFontSource::Independent;
-    addHeader(0, L"歌曲信息与封面");
-    addToggle(0, kIdSongInfo, L"显示歌曲信息", state.songInfoVisible);
-    Row& albumCover = addRow(0, kIdAlbumCover, ControlKind::Toggle, L"显示专辑封面",
-                             L"点击专辑封面可以打开当前音乐播放器；播放器最小化到托盘后无法唤醒时，"
-                             L"可在「自定义打开方式」中改为运行指定程序。",
-                             40.0f, kRowTallH);
-    albumCover.checked = state.albumCoverVisible;
-    albumCover.hintLinkId = kIdPlayerOpenRules;
-    albumCover.hintLinkText = L"自定义打开方式";
-    Row& platformIcon = addToggle(0, kIdPlatformIcon, L"显示平台图标", state.platformIconVisible);
-    platformIcon.enabled = state.albumCoverVisible;
-    addRadio(0, kIdCoverEffect, L"专辑封面效果", nullptr,
-             {L"默认", L"黑胶唱片", L"呼吸光晕", L"叠放卡片", L"进度环"},
-             minimal ? 0 : static_cast<int>(state.coverEffect),
-             state.albumCoverVisible && !minimal, kCoverEffectRowH);
     addHeader(0, L"菜单交互");
     Row& taskbarContextMenu = addRow(
         0, kIdTaskbarContextMenu, ControlKind::Toggle, L"右键显示任务栏歌词菜单",
@@ -98,7 +82,7 @@ void SettingsSections::createMonitorScopeRows() {
     RowBuilder builder(scopeRows);
     Row& taskbarMonitor = builder.addButton(
         kIdTaskbarMonitor, L"当前配置显示器",
-        L"展示模式、频谱、歌词特效与 AI 歌词彩蛋中按显示器区分的设置，均对这里选中的显示器生效。",
+        L"展示模式页的设置按此显示器分别保存；其他页面的设置为全部显示器共用，按此显示器的模式判断能否调整。",
         monitorScopeText(state, monitorActive).c_str());
     taskbarMonitor.enabled = state.multiMonitorConnected;
     Row& monitorEnabled = builder.addToggle(kIdMonitorEnabled, L"在此显示器显示", monitorActive);
@@ -169,12 +153,6 @@ void SettingsSections::createTaskbarModeRows() {
     panelLines.value =
         std::clamp(state.floatingPanelLines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
     panelLines.valueSuffix = L" 行";
-    Row& panelHeader = addRow(kTaskbarModePage, kIdFloatingPanelHeader, ControlKind::Toggle,
-                              L"显示封面与歌曲信息",
-                              L"在面板顶部显示专辑封面、歌名与歌手；封面同时受显示页的专辑封面开关控制。",
-                              40.0f, kRowTallH);
-    panelHeader.checked = state.floatingPanelHeader;
-    panelHeader.enabled = panelActive;
     addRadio(kTaskbarModePage, kIdFloatingPanelArrangement, L"歌词排列",
              L"扇形时各行绕同一圆心展开，播放中像指针一样转动；转动方向跟随歌词对齐。",
              {L"平行", L"扇形"}, std::clamp(state.floatingPanelArrangement, 0, 1), panelActive,
@@ -298,7 +276,7 @@ void SettingsSections::createTaskbarModeRows() {
 }
 
 void SettingsSections::createIdleRows() {
-    const bool vertical = state.verticalTaskbar;
+    const bool vertical = state.editingMonitorLayoutVertical;
     addHeader(kIdlePage, L"空闲内容");
     Row& idleText = addRow(kIdlePage, kIdIdleTextEnabled, ControlKind::Toggle, L"显示空闲文字",
                            L"控制每日一言或欢迎语，不影响其他空闲内容。",
@@ -318,9 +296,9 @@ void SettingsSections::createIdleRows() {
              {L"每天", L"每 12 小时", L"每小时"}, state.idleQuoteRefreshInterval,
              state.idleTextEnabled && idleTextMode() == 0, kRowTallH);
     addRadio(kIdlePage, kIdIdleQuoteAlignment, L"每日一言字体对齐方式",
-             L"不影响歌词对齐。",
+             L"不影响歌词对齐；悬浮歌词面板中跟随歌词对齐，透明歌词条中固定居中。",
              {L"左对齐", L"居中", L"右对齐"}, vertical ? 0 : state.idleQuoteAlignment,
-             state.idleTextEnabled && idleTextMode() == 0 && !vertical, kRowH);
+             state.idleTextEnabled && idleTextMode() == 0 && !vertical, kRowTallH);
     addHeader(kIdlePage, L"快捷启动");
     Row& quickStart = addRow(kIdlePage, kIdQuickStartEnabled, ControlKind::Toggle, L"启用快捷启动",
                              L"在空闲卡片中显示下方应用的启动入口。",
@@ -355,32 +333,47 @@ void SettingsSections::createIdleRows() {
     updateTickTickRows();
 }
 
-void SettingsSections::createBackgroundRows() {
+// 封面、歌曲信息与任务栏内容背景均为全局配置，可用态按当前配置显示器的模式推导。
+void SettingsSections::createCoverBackgroundRows() {
     const bool minimal = minimalModeActive();
-    addHeader(0, L"背景效果");
+    addHeader(kCoverBackgroundPage, L"歌曲信息与封面");
+    addToggle(kCoverBackgroundPage, kIdSongInfo, L"显示歌曲信息", state.songInfoVisible);
+    Row& albumCover = addRow(kCoverBackgroundPage, kIdAlbumCover, ControlKind::Toggle,
+                             L"显示专辑封面",
+                             L"点击专辑封面可以打开当前音乐播放器；播放器最小化到托盘后无法唤醒时，"
+                             L"可在「自定义打开方式」中改为运行指定程序。",
+                             40.0f, kRowTallH);
+    albumCover.checked = state.albumCoverVisible;
+    albumCover.hintLinkId = kIdPlayerOpenRules;
+    albumCover.hintLinkText = L"自定义打开方式";
+    addToggle(kCoverBackgroundPage, kIdPlatformIcon, L"显示平台图标", state.platformIconVisible);
+    addRadio(kCoverBackgroundPage, kIdCoverEffect, L"专辑封面效果", nullptr,
+             {L"默认", L"黑胶唱片", L"呼吸光晕", L"叠放卡片", L"进度环"},
+             minimal ? 0 : static_cast<int>(state.coverEffect), true, kCoverEffectRowH);
+    addHeader(kCoverBackgroundPage, L"背景效果");
     Row& progressBackground = addRow(
-        0, kIdProgressBackground, ControlKind::Toggle, L"播放进度背景",
+        kCoverBackgroundPage, kIdProgressBackground, ControlKind::Toggle, L"播放进度背景",
         L"按播放进度填充专辑主题色，与频谱背景波浪互斥。", 40.0f, kRowTallH);
     progressBackground.checked = minimal ? false : state.progressBackground;
-    addSlider(0, kIdProgressBackgroundOpacity, L"进度背景不透明度", state.progressBackgroundOpacity,
-              !minimal && state.progressBackground);
+    addSlider(kCoverBackgroundPage, kIdProgressBackgroundOpacity, L"进度背景不透明度",
+              state.progressBackgroundOpacity, true);
     addRadio(
-        0, kIdTaskbarBackground, L"任务栏内容背景",
+        kCoverBackgroundPage, kIdTaskbarBackground, L"任务栏内容背景",
         L"封面模糊铺满专辑封面，纯色跟随任务栏深浅色，动态凝光由专辑色渐变流动。",
-        {L"无", L"封面模糊", L"纯色", L"动态凝光"}, minimal ? 0 : state.taskbarBackground, !minimal,
+        {L"无", L"封面模糊", L"纯色", L"动态凝光"}, minimal ? 0 : state.taskbarBackground, true,
         kRowTallH);
-    addSlider(0, kIdCoverBackgroundOpacity, L"封面背景不透明度", state.coverBackgroundOpacity,
-              !minimal && state.taskbarBackground == 1);
+    addSlider(kCoverBackgroundPage, kIdCoverBackgroundOpacity, L"封面背景不透明度",
+              state.coverBackgroundOpacity, true);
     addRadio(
-        0, kIdIdleQuoteBackground, L"任务栏内容动态背景",
+        kCoverBackgroundPage, kIdIdleQuoteBackground, L"任务栏内容动态背景",
         L"作用范围在下方设置；悬浮卡片不使用，极简模式下暂停。",
-        {L"无", L"落叶", L"闪烁星星", L"二进制", L"流光粒子"}, state.idleQuoteBackground, !minimal,
+        {L"无", L"落叶", L"闪烁星星", L"二进制", L"流光粒子"}, state.idleQuoteBackground, true,
         kIdleQuoteBackgroundRowH);
     addModeGrid(
-        0, kIdIdleQuoteBackgroundScope, L"动态背景作用范围", L"",
+        kCoverBackgroundPage, kIdIdleQuoteBackgroundScope, L"动态背景作用范围", L"",
         {L"都不启用", L"仅待机内容启用", L"仅歌词启用", L"都启用"},
         {L"不显示动态背景", L"每日一言和资源监视区域", L"封面、歌曲信息、歌词和频谱区域", L"整个任务栏内容区域"},
-        state.idleQuoteBackgroundScope, !minimal && state.idleQuoteBackground != 0, kModeGridMinH);
+        state.idleQuoteBackgroundScope, true, kModeGridMinH);
 }
 
 void SettingsSections::createMediaControlRows() {
@@ -485,15 +478,19 @@ void SettingsSections::createFloatingCardRows() {
 
 void SettingsSections::createSongToastRows() {
     const bool minimal = minimalModeActive();
+    // 极简模式不播放切歌动画；悬浮窗口本身没有切歌动画，仅媒体卡片播放。
+    const bool transitionAvailable = !minimal && state.editingMonitorSongTransitionAvailable;
     addHeader(kSongToastPage, L"内容动画");
     Row& songTransition = addRow(
         kSongToastPage, kIdSongTransitionEnabled, ControlKind::Toggle, L"切歌动画",
         L"切歌时在任务栏和媒体卡片中播放内容过渡动画。", 40.0f, kRowTallH);
     songTransition.checked = state.songTransitionEnabled;
+    songTransition.enabled = transitionAvailable;
     addRadio(kSongToastPage, kIdSongTransitionStyle, L"切歌动画样式",
              L"淡化、擦除和翻转由上一首画面过渡到新内容；翻转只作用于专辑封面，其余内容淡化。",
              {L"滑入", L"缩放", L"淡化", L"擦除", L"翻转"},
-             std::clamp(state.songTransitionStyle, 0, 4), state.songTransitionEnabled, kRowTallH);
+             std::clamp(state.songTransitionStyle, 0, 4),
+             transitionAvailable && state.songTransitionEnabled, kRowTallH);
     addHeader(kSongToastPage, L"切歌弹窗");
     Row& songToast =
         addRow(kSongToastPage, kIdSongToast, ControlKind::Toggle, L"切歌时弹出歌曲信息",
@@ -563,7 +560,7 @@ void SettingsSections::create() {
     createMonitorScopeRows();
     createTaskbarModeRows();
     createIdleRows();
-    createBackgroundRows();
+    createCoverBackgroundRows();
     createMediaControlRows();
     createPlayerRows();
     createFloatingCardRows();
@@ -577,7 +574,7 @@ void SettingsSections::create() {
                          kIdProgressBackgroundOpacity, kIdCoverBackgroundOpacity,
                          kIdIdleQuoteBackgroundScope, kIdAppBarEdge, kIdFloatingBarScale,
                          kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects,
-                         kIdFloatingPanelScale, kIdFloatingPanelLines, kIdFloatingPanelHeader,
+                         kIdFloatingPanelScale, kIdFloatingPanelLines,
                          kIdFloatingPanelArrangement, kIdFloatingPanelFanCurvature,
                          kIdFloatingPanelTiltPreset, kIdFloatingPanelYaw, kIdFloatingPanelPitch,
                          kIdDockResourcePlacement, kIdIdleQuote, kIdIdleCustomWelcome,
@@ -592,7 +589,7 @@ void SettingsSections::create() {
         if (auto* row = findRow(id))
             row->nested = true;
     }
-    updateProgressBackgroundRowsEnabled();
+    updateCoverBackgroundRowsEnabled();
     updateCompactLyricRows();
     updateImmersiveRowsEnabled();
 }

@@ -48,25 +48,20 @@ bool panelDoubleLineRestricted(const SettingsState& state) {
 }
 
 namespace {
-bool doubleLineRowDisabled(const SettingsState& state) {
-    return state.verticalTaskbar || panelDoubleLineRestricted(state);
+// 当前配置的显示器强制单行：竖排布局、歌词面板或小任务栏，开关显示为关闭并保留偏好。
+bool doubleLineForcedOff(const SettingsState& state) {
+    return state.editingMonitorLayoutVertical || panelDoubleLineRestricted(state) ||
+           state.compactTaskbar;
 }
 
-// 临时限制只让开关置灰，勾选状态仍显示保存的偏好。
+// 歌词特效为全局配置：除极简模式与互斥规则外，只有星尘跟唱按当前配置显示器限制
+// （胶囊与小任务栏没有歌词下方的空间）。临时限制只让开关置灰，勾选状态仍显示保存的偏好。
 bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
-    const bool vertical = state.verticalTaskbar;
     if (state.renderMode == kRenderModeMinimal || lyricEffectCapsuleRestricted(state, effect))
         return false;
-    switch (static_cast<LyricEffect>(effect)) {
-    case LyricEffect::Stardust:
-        return doubleLineRowDisabled(state) || !state.doubleLineLyrics;
-    case LyricEffect::WordWave:
-        return !vertical && !state.compactTaskbar;
-    case LyricEffect::PopIn:
-        return !vertical;
-    default:
+    if (static_cast<LyricEffect>(effect) != LyricEffect::Stardust)
         return true;
-    }
+    return !state.compactTaskbar && (doubleLineForcedOff(state) || !state.doubleLineLyrics);
 }
 
 std::wstring lyricEffectCapsuleHint(const SettingsState& state) {
@@ -199,9 +194,9 @@ bool fanPanelAlignmentRestricted(const SettingsState& state) {
 }
 
 namespace {
-// 设置页显示的对齐选项：竖向固定左对齐，扇形面板把居中显示为左对齐，均不改写保存值。
+// 设置页显示的对齐选项：竖排布局固定左对齐，扇形面板把居中显示为左对齐，均不改写保存值。
 int displayedLyricAlignment(const SettingsState& state) {
-    if (state.verticalTaskbar)
+    if (state.editingMonitorLayoutVertical)
         return 0;
     if (fanPanelAlignmentRestricted(state) && state.lyricAlignment == 1)
         return 0;
@@ -220,10 +215,9 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     RowBuilder builder(rows);
     const bool minimal = state.renderMode == kRenderModeMinimal;
     builder.addHeader(L"排版");
-    const bool doubleLineDisabled = doubleLineRowDisabled(state);
     builder.addToggle(kIdDoubleLine, L"双行歌词",
-                      doubleLineDisabled ? false : state.doubleLineLyrics)
-        .enabled = !doubleLineDisabled;
+                      doubleLineForcedOff(state) ? false : state.doubleLineLyrics)
+        .enabled = state.editingMonitorDoubleLineEditable;
     syncAlignmentOptions(
         builder.addRadio(kIdAlignment, L"歌词对齐", nullptr, {L"左对齐", L"居中", L"右对齐"},
                          displayedLyricAlignment(state), state.editingMonitorAlignmentEditable,
@@ -251,11 +245,11 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         L"需要逐字歌词，作用于当前演唱行。",
         L"需要逐字歌词，作用于当前演唱行。",
         L"需要逐字歌词，作用于当前演唱行。",
-        L"支持单行和双行，与星尘跟唱及逐字弹入互斥。",
+        L"支持单行和双行，与星尘跟唱及逐字弹入互斥；竖向任务栏和小任务栏中暂停。",
         L"",
         L"需要逐字歌词，长音演唱时亮起柔光。",
         L"需要逐字歌词，柔光随演唱进度移动。",
-        L"仅横向逐字歌词，与逐字浮波互斥。"};
+        L"仅横向逐字歌词，与逐字浮波互斥；竖向任务栏中暂停。"};
     for (int i = 0; i < kLyricEffectCount; ++i) {
         if (lyricEffectRetired(i))
             continue;
@@ -334,9 +328,8 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
         row->enabled = !minimal;
     }
     if (auto* row = findRow(kIdDoubleLine)) {
-        const bool doubleLineDisabled = doubleLineRowDisabled(s);
-        row->checked = doubleLineDisabled ? false : s.doubleLineLyrics;
-        row->enabled = !doubleLineDisabled;
+        row->checked = doubleLineForcedOff(s) ? false : s.doubleLineLyrics;
+        row->enabled = s.editingMonitorDoubleLineEditable;
     }
     for (int i = 0; i < kLyricEffectCount; ++i) {
         if (auto* row = findRow(kIdLyricEffectFirst + i)) {
@@ -347,7 +340,7 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     if (auto* row = findRow(kIdAlignment)) {
         row->selected = displayedLyricAlignment(s);
         syncAlignmentOptions(*row, s);
-        // 按当前配置显示器的模式判断，沉浸与 Dock 等固定居中的模式禁用，由应用层统一计算。
+        // 按当前配置显示器的模式判断，竖排、沉浸与 Dock 等固定对齐的模式禁用，由应用层统一计算。
         row->enabled = s.editingMonitorAlignmentEditable;
     }
     if (auto* row = findRow(kIdSecondaryOn))
@@ -411,6 +404,7 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
 
 void updateCompactLyricRows(std::vector<Row>& rows, const SettingsState& state) {
     auto findRow = [&](int id) { return settings_ui::findRow(rows, id); };
+    // 小任务栏按当前配置的显示器判断：双行歌词与星尘跟唱停用，翻译与罗马音为全局配置，只提示暂停。
     const wchar_t* compactHint = L"小任务栏下暂停，恢复正常大小后自动恢复。";
     for (int id : {kIdDoubleLine, kIdSecondaryOn}) {
         if (auto* row = findRow(id)) {
@@ -418,8 +412,6 @@ void updateCompactLyricRows(std::vector<Row>& rows, const SettingsState& state) 
             row->showHint = state.compactTaskbar;
             row->minHeight = row->showHint ? kRowTallH : kRowH;
             row->height = row->minHeight;
-            if (state.compactTaskbar)
-                row->enabled = false;
         }
     }
     if (auto* row = findRow(kIdLyricEffectFirst)) {
@@ -428,12 +420,6 @@ void updateCompactLyricRows(std::vector<Row>& rows, const SettingsState& state) 
         row->hint = capsule ? lyricEffectCapsuleHint(state)
                     : state.compactTaskbar ? compactHint
                                            : kStardustHint;
-        if (capsule || state.compactTaskbar)
-            row->enabled = false;
-    }
-    if (state.compactTaskbar) {
-        if (auto* row = findRow(kIdSecondaryType))
-            row->enabled = false;
     }
 }
 

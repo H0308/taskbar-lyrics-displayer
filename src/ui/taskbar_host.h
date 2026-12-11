@@ -98,6 +98,7 @@ public:
     // 系统任务栏本身是否位于左右两侧，与悬浮窗口方向无关；用于判断沉浸模式是否可用。
     bool isVerticalSystemTaskbar() const;
     bool isCompactTaskbar() const;
+    // 仅主线程调用；返回创建时确定的目标显示器设备名，不同步等待宿主线程。
     std::wstring monitorDeviceName() const;
     int currentLine() const override;
     std::wstring statusText() const override;
@@ -154,4 +155,6 @@ private:
     std::unique_ptr<UiDispatcher> callbacks_;
     std::unique_ptr<UiThread> thread_;
     std::shared_ptr<Impl> impl_;
+    // 创建时在 invoke 内（主线程同步等待期间）写入、之后只在主线程读取的目标显示器设备名。
+    mutable std::wstring monitorDeviceName_;
 };

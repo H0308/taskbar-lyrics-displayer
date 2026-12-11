@@ -144,11 +144,11 @@ constexpr DWORD kDialogExStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
 
 // 导航按分组排列，顺序与页面序号无关；kNavGroupStart 为各组在 kNavOrder 中的起点。
 constexpr int kNavOrder[kSettingsPageCount] = {
-    0,           kTaskbarModePage, kFloatingCardPage, kMediaPopupPage, kSpectrumPage,
-    kLyricsPage, kAiPage,          kSongToastPage,    kIdlePage,       kPlayerPage,
-    kPerformancePage};
+    0,           kTaskbarModePage, kCoverBackgroundPage, kFloatingCardPage, kMediaPopupPage,
+    kSpectrumPage, kLyricsPage,    kAiPage,              kSongToastPage,    kIdlePage,
+    kPlayerPage,   kPerformancePage};
 constexpr int kNavGroupCount = 3;
-constexpr int kNavGroupStart[kNavGroupCount] = {0, 5, 9};
+constexpr int kNavGroupStart[kNavGroupCount] = {0, 6, 10};
 constexpr const wchar_t* kNavGroupLabels[kNavGroupCount] = {L"外观", L"内容", L"系统"};
 
 int navSlotOf(int page) {
@@ -180,6 +180,8 @@ settings_icon::Kind iconForPage(int page) {
         return settings_icon::Kind::Display;
     case kTaskbarModePage:
         return settings_icon::Kind::Layout;
+    case kCoverBackgroundPage:
+        return settings_icon::Kind::Media;
     case kPerformancePage:
         return settings_icon::Kind::Performance;
     case kFloatingCardPage:
@@ -233,7 +235,7 @@ struct SettingsDialog::Impl {
     void updateFloatingCardRowsEnabled() { sections_.updateFloatingCardRowsEnabled(); }
     bool backgroundWaveActive() const { return sections_.backgroundWaveActive(); }
     bool spectrumBackgroundAvailable() const { return sections_.spectrumBackgroundAvailable(); }
-    void updateProgressBackgroundRowsEnabled() { sections_.updateProgressBackgroundRowsEnabled(); }
+    void updateCoverBackgroundRowsEnabled() { sections_.updateCoverBackgroundRowsEnabled(); }
     void updateBackgroundAdjustmentPresentation() {
         sections_.updateBackgroundAdjustmentPresentation();
     }
@@ -356,10 +358,10 @@ struct SettingsDialog::Impl {
     std::unique_ptr<ColorPickerDialog> colorPicker;
     std::array<std::wstring, kSettingsPageCount> navItems{
         L"显示", L"展示模式", L"悬浮卡片", L"媒体控件", L"识别播放器", L"频谱", L"歌词",
-        L"AI 辅助服务", L"切歌行为", L"性能与存储", L"每日一言与更多"};
+        L"AI 辅助服务", L"切歌行为", L"性能与存储", L"封面与背景", L"每日一言与更多"};
     std::array<std::wstring, kSettingsPageCount> pageTitles{
         L"显示", L"展示模式", L"悬浮卡片", L"媒体控件", L"识别播放器", L"频谱", L"歌词",
-        L"AI 辅助服务", L"切歌行为", L"性能与存储", L"每日一言与更多"};
+        L"AI 辅助服务", L"切歌行为", L"性能与存储", L"封面与背景", L"每日一言与更多"};
     D2D1_RECT_F navRect{};
     std::array<D2D1_RECT_F, kSettingsPageCount> navItemRects{};
     std::array<D2D1_RECT_F, kNavGroupCount> navGroupLabelRects{};

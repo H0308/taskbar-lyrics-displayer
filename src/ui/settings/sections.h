@@ -51,7 +51,8 @@ public:
     // 设置项（option >= 0 时为其中的选项）当前不可用的原因；无已知原因时返回空。
     NoticeParts disabledReason(int id, int option = -1) const;
     void updateFloatingCardRowsEnabled();
-    void updateProgressBackgroundRowsEnabled();
+    // 「封面与背景」页：封面、歌曲信息、进度背景、任务栏内容背景与动态背景的可用态。
+    void updateCoverBackgroundRowsEnabled();
     void updateBackgroundAdjustmentPresentation();
     void updateImmersiveRowsEnabled();
     void updateMediaControlRowsEnabled();
@@ -85,7 +86,7 @@ private:
     void createMonitorScopeRows();
     void createTaskbarModeRows();
     void createIdleRows();
-    void createBackgroundRows();
+    void createCoverBackgroundRows();
     void createMediaControlRows();
     void createPlayerRows();
     void createFloatingCardRows();

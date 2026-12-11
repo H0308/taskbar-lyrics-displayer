@@ -60,6 +60,20 @@ struct SmtcSnapshot {
     static constexpr int nextPlayMode(int mode) noexcept {
         return mode == 2 ? 3 : (mode == 3 ? 0 : 2);
     }
+    // 除插值进度与锚点外全部相同：播放器周期性上报进度时只有这两项变化。新增字段需同步加入比较。
+    bool sameExceptTimeline(const SmtcSnapshot& other) const {
+        return sessionGeneration == other.sessionGeneration && player == other.player &&
+               title == other.title && artist == other.artist && album == other.album &&
+               albumArtist == other.albumArtist && neteaseSongId == other.neteaseSongId &&
+               sourceAppUserModelId == other.sourceAppUserModelId &&
+               enhancedSmtc == other.enhancedSmtc && durationMs == other.durationMs &&
+               timelineStale == other.timelineStale && status == other.status &&
+               sessionAlive == other.sessionAlive && thumbnail == other.thumbnail &&
+               canPrev == other.canPrev && canPlayPause == other.canPlayPause &&
+               canNext == other.canNext && canSeek == other.canSeek &&
+               canRepeat == other.canRepeat && canSwitchSource == other.canSwitchSource &&
+               repeatMode == other.repeatMode && shuffle == other.shuffle;
+    }
 };
 
 struct SmtcPlaybackSource {

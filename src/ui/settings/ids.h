@@ -1,7 +1,7 @@
 #pragma once
 
 namespace settings_ui {
-inline constexpr int kSettingsPageCount = 11;
+inline constexpr int kSettingsPageCount = 12;
 inline constexpr int kTaskbarModePage = 1;
 inline constexpr int kFloatingCardPage = 2;
 inline constexpr int kMediaPopupPage = 3;
@@ -11,6 +11,7 @@ inline constexpr int kLyricsPage = 6;
 inline constexpr int kAiPage = 7;
 inline constexpr int kSongToastPage = 8;
 inline constexpr int kPerformancePage = 9;
+inline constexpr int kCoverBackgroundPage = 10;
 inline constexpr int kIdlePage = kSettingsPageCount - 1;
 inline constexpr int kIdNav = 400;
 inline constexpr int kIdSettingsSearch = 4900;
@@ -130,7 +131,6 @@ inline constexpr int kIdFloatingBarSecondaryScale = 560;
 inline constexpr int kIdFloatingBarSecondaryEffects = 561;
 inline constexpr int kIdFloatingPanelScale = 562;
 inline constexpr int kIdFloatingPanelLines = 563;
-inline constexpr int kIdFloatingPanelHeader = 564;
 inline constexpr int kIdFloatingPanelTiltPreset = 565;
 inline constexpr int kIdFloatingPanelYaw = 566;
 inline constexpr int kIdFloatingPanelPitch = 567;

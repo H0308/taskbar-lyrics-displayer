@@ -235,8 +235,6 @@ struct FloatingLayout {
     int panelPitch = 0;
     int panelYaw = 0;
     int panelBackgroundOpacity = 0;
-    // 面板顶部显示封面、歌名与歌手。
-    bool panelHeaderVisible = true;
     FloatingPanelArrangement panelArrangement = FloatingPanelArrangement::Parallel;
     // 扇形弯曲程度（百分比）：越大圆心越近，相邻行转角越大。
     int panelFanCurvature = 50;

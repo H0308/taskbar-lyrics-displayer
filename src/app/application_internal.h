@@ -398,6 +398,8 @@ private:
     bool taskbarVertical_ = false; // 当前任务栏是否为左右侧的竖向布局
     bool taskbarCompact_ = false;
     bool mediaSessionAlive_ = false; // 用于同步依赖播放会话的设置可用态
+    // 最近一次完整处理的 SMTC 快照：只有进度变化的上报据此走逐帧补丁的轻量路径。
+    std::optional<SmtcSnapshot> lastSmtcSnapshot_;
 
     // 频谱（任务栏歌词独有）：开关持久化，开启时捕获线程跟随任务栏宿主启停
     AudioSpectrum spectrum_;
@@ -472,8 +474,31 @@ private:
     bool updateMonitorSettings(const std::wstring& deviceName,
                                const std::function<void(MonitorTaskbarSettings&)>& mutator);
     bool anyEmbeddedHostConfigured() const;
-    bool anyHorizontalEmbeddedHostConfigured() const;
-    bool anyAlignmentEditableHostConfigured() const;
+    // 设置窗口当前配置显示器的配置与实际环境；设置页可用态和对应保存入口共用同一结果。
+    // 除展示模式外的显示器相关设置均为全局配置，只在该显示器已启用且所用模式支持时允许调整。
+    struct EditingMonitorScope {
+        MonitorTaskbarSettings profile;
+        const TaskbarHost* host = nullptr;
+        bool multiMonitor = false;
+        int otherEnabledCount = 0;
+        bool enabled = true;
+        bool hasTaskbar = true;
+        bool vertical = false;
+        bool layoutVertical = false; // 竖排布局：竖向任务栏（Dock 除外）或竖向胶囊
+        bool compact = false;        // 小任务栏
+        bool floatingCapsule = false;
+        // 以下均要求该显示器已启用
+        bool inlineLayout = false; // 内嵌或悬浮：内嵌控件、悬浮卡片、快捷启动与内容背景
+        bool horizontalInline = false;
+        bool alignmentEditable = false;
+        bool songInfoEditable = false;           // 透明歌词条以外显示封面与歌曲信息
+        bool doubleLineEditable = false;         // 横排、非歌词面板且不是小任务栏
+        bool idleQuoteAlignmentEditable = false; // 横排、非透明歌词条与歌词面板
+        bool easterEggsAvailable = false;        // 横排、非小任务栏、非胶囊与歌词面板
+        bool songTransitionAvailable = false;    // 悬浮模式仅媒体卡片播放切歌动画
+        bool spectrumAvailable = false;          // 非悬浮且横排
+    };
+    EditingMonitorScope editingMonitorScope() const;
     bool editingMonitorAllowsSpectrum() const;
 
     std::wstring taskbarDisplayLabel(const TaskbarDisplayInfo& display) const;
@@ -593,7 +618,6 @@ private:
     void applyFloatingPanelPitch(int degrees);
     void applyFloatingPanelYaw(int degrees);
     void applyFloatingPanelTiltPreset(int preset);
-    void applyFloatingPanelHeader(bool on);
     void applyFloatingPanelArrangement(int arrangement);
     void applyFloatingPanelFanCurvature(int percent);
     // 按当前配置显示器的任务栏方向写入内嵌宽度或高度百分比；拖动期间合并保存。
