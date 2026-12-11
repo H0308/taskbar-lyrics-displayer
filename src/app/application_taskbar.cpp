@@ -709,6 +709,11 @@ void App::configureTaskbarHostCallbacks(TaskbarHost* host, bool primary) {
     if (primary) {
         host->setStatusTextCycleCompletedCallback(
             [this] { idle_.onStartupTaskSummaryCompleted(); });
+        // 排版方向由宿主线程在变化时推送，主线程不再逐帧同步查询宿主。
+        host->setOrientationChangedCallback([this, host] {
+            if (taskbarHost.get() == host)
+                syncTaskbarOrientation();
+        });
         host->setPlacementStatusCallback(
             [this, host](TaskbarPlacementStatus status) {
                 // 状态通知异步回到主线程后，不能用旧的空间判定覆盖当前宿主状态。
