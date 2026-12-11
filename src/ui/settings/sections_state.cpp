@@ -56,7 +56,9 @@ void SettingsSections::updateFloatingCardRowsEnabled() {
     const auto* controls = findRow(kIdHoverControls);
     const auto* style = findRow(kIdHoverControlStyle);
     const auto* background = findRow(kIdFloatingCardBackground);
-    const bool mediaCardEnabled = controls && controls->checked && style && style->selected == 1;
+    // 歌词面板不展开媒体卡片，只有空闲内容卡片。
+    const bool mediaCardEnabled = state.editingMonitorHoverControlsEditable && controls &&
+                                  controls->checked && style && style->selected == 1;
     // 沉浸与 Dock 模式不展开任何卡片，按当前配置显示器的模式判断。
     const bool cardEnabled =
         !minimalModeActive() && state.editingMonitorInlineLayout &&
@@ -207,7 +209,8 @@ void SettingsSections::updateImmersiveRowsEnabled() {
         if (auto* row = findRow(kIdFloatingCapsuleOrientation))
             row->enabled = floatingEnabled && capsule;
         for (const int id : {kIdFloatingPanelScale, kIdFloatingPanelLines,
-                             kIdFloatingPanelArrangement, kIdFloatingPanelTiltPreset,
+                             kIdFloatingPanelControls, kIdFloatingPanelArrangement,
+                             kIdFloatingPanelTiltPreset,
                              kIdFloatingPanelYaw, kIdFloatingPanelPitch}) {
             if (auto* row = findRow(id))
                 row->enabled = floatingEnabled && panel;
@@ -311,8 +314,8 @@ void SettingsSections::syncResourceMetricsRow(bool enabled, bool appBarEnabled) 
 }
 
 void SettingsSections::updateMediaControlRowsEnabled() {
-    // 按当前配置显示器的模式判断；沉浸与 Dock 模式使用固定播放控件。
-    const bool inlineLayout = state.editingMonitorInlineLayout;
+    // 按当前配置显示器的模式判断；沉浸与 Dock 模式使用固定播放控件，歌词面板使用面板自身的开关。
+    const bool inlineLayout = state.editingMonitorHoverControlsEditable;
     const bool horizontalInline = state.editingMonitorHorizontalInline;
     const bool minimal = minimalModeActive();
     auto* controls = findRow(kIdHoverControls);
@@ -540,6 +543,8 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
             std::clamp(s.floatingPanelLines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
     if (auto* row = findRow(kIdFloatingPanelArrangement))
         row->selected = std::clamp(s.floatingPanelArrangement, 0, 1);
+    if (auto* row = findRow(kIdFloatingPanelControls))
+        row->checked = s.floatingPanelControls;
     if (auto* row = findRow(kIdFloatingPanelFanCurvature))
         row->value = std::clamp(s.floatingPanelFanCurvature, kFloatingPanelFanCurvatureMin,
                                 kFloatingPanelFanCurvatureMax);

@@ -187,6 +187,13 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return say(multi ? L"当前配置的显示器为沉浸或 Dock 模式，不展开悬浮卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                          : L"沉浸模式和 Dock 模式不展开悬浮卡片，切换到内嵌或悬浮模式后可调整");
     };
+    // 歌词面板只承载内嵌控件，由展示模式页的面板开关单独控制。
+    const bool editingLyricPanel = state.taskbarViewMode == 3 && state.floatingStyle == 2;
+    auto lyricPanelControls = [] {
+        return NoticeParts{{L"歌词面板不使用此设置，播放控件改由展示模式页的"},
+                           {{}, kIdFloatingPanelControls},
+                           {L"单独开启"}};
+    };
     const bool anyMetric = state.dockResourceCpuUsage || state.dockResourceMemoryUsage ||
                            state.dockResourceDownload || state.dockResourceUpload ||
                            state.dockResourceGpuUsage || state.dockResourceCpuFrequency;
@@ -291,6 +298,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingCapsuleOrientation:
     case kIdFloatingPanelScale:
     case kIdFloatingPanelLines:
+    case kIdFloatingPanelControls:
     case kIdFloatingPanelArrangement:
     case kIdFloatingPanelFanCurvature:
     case kIdFloatingPanelTiltPreset:
@@ -304,7 +312,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (id == kIdFloatingCapsuleAutoHide || id == kIdFloatingCapsuleOrientation)
             return requireOption(kIdFloatingStyle, L"胶囊");
         if (id == kIdFloatingPanelScale || id == kIdFloatingPanelLines ||
-            id == kIdFloatingPanelArrangement ||
+            id == kIdFloatingPanelControls || id == kIdFloatingPanelArrangement ||
             id == kIdFloatingPanelFanCurvature || id == kIdFloatingPanelTiltPreset ||
             id == kIdFloatingPanelYaw || id == kIdFloatingPanelPitch) {
             if (state.floatingStyle != 2)
@@ -352,12 +360,16 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdHoverControls:
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
+        if (editingLyricPanel)
+            return lyricPanelControls();
         return say(state.multiMonitorConnected
                        ? L"当前配置的显示器为沉浸或 Dock 模式，使用固定的播放控件；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                        : L"沉浸模式和 Dock 模式使用固定的播放控件，切换到内嵌或悬浮模式后可调整");
     case kIdHoverControlStyle:
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
+        if (editingLyricPanel)
+            return lyricPanelControls();
         if (!state.editingMonitorInlineLayout)
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为沉浸或 Dock 模式，不支持内嵌控件和媒体卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
@@ -368,6 +380,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdInlineControlDisplayMode:
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
+        if (editingLyricPanel)
+            return lyricPanelControls();
         if (!state.editingMonitorHorizontalInline)
             return say(state.multiMonitorConnected
                            ? L"仅横向内嵌模式和横向悬浮模式可调整，当前配置的显示器不支持；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"

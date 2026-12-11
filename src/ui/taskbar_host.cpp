@@ -604,6 +604,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     std::function<void(std::vector<TaskbarAnchorOption>)> onAnchorOptionsChanged_;
     std::vector<TaskbarAnchorOption> publishedAnchorOptions_;
     bool mouseOver_ = false;
+    // 鼠标位于歌词面板的歌曲信息区（内容坐标判定），仅在面板播放控件可用时置位。
+    bool panelInfoHover_ = false;
     bool resourceHovered_ = false;
     bool verticalResourceHovered_ = false;
     bool trackingLeave_ = false;
@@ -1151,11 +1153,29 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void logicalClientPixelSize(int& width, int& height) const { clientPixelSize(width, height); }
 
     void clientPointToLogicalDip(float clientX, float clientY, float& xDip, float& yDip) const {
+        // 歌词面板的控件按面板内容坐标排布，倾斜时先还原到面板平面；落在面板外时返回远离内容的坐标。
+        if (isFloatingPanel()) {
+            float x = 0.0f;
+            float y = 0.0f;
+            if (!floatingPanelProjection().toContent(clientX, clientY, x, y)) {
+                xDip = -1.0e6f;
+                yDip = -1.0e6f;
+                return;
+            }
+            xDip = x / scale();
+            yDip = y / scale();
+            return;
+        }
         xDip = clientX / scale();
         yDip = clientY / scale();
     }
 
     POINT logicalDipToClientPoint(float xDip, float yDip) const {
+        if (isFloatingPanel()) {
+            const auto point = floatingPanelProjection().toWindow(xDip * scale(), yDip * scale());
+            return POINT{static_cast<LONG>(std::lround(point.x)),
+                         static_cast<LONG>(std::lround(point.y))};
+        }
         return POINT{static_cast<LONG>(std::lround(xDip * scale())),
                      static_cast<LONG>(std::lround(yDip * scale()))};
     }
@@ -2349,6 +2369,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             // 平台图标必须在封面之后绘制，保证它位于专辑封面的最顶层。
             drawPlatformIcon(layout.coverX, layout.coverY, layout.coverSize);
         }
+        // 未锁定时鼠标停在歌曲信息区，歌曲信息让位给内嵌播放控件。
+        if (panelControlsShown()) {
+            drawInlineHoverControls();
+            return;
+        }
         if (!songInfoVisible_)
             return;
         const float infoGap = taskbar_detail::kSongInfoLineGap;
@@ -2586,6 +2611,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 锁定后不再响应悬停，展开的胶囊收回灵动岛。
         if (floatingIslandEnabled() && layout.locked)
             startFloatingIslandAnimation(false);
+        // 样式、锁定或面板控件开关变化后重新判定悬停控件与媒体卡片；锁定时恢复歌曲信息。
+        if (change.styleChanged || change.lockedChanged ||
+            (panelInfoHover_ && !floating_.layout().panelControls)) {
+            panelInfoHover_ = false;
+            inlineControlHover_ = -1;
+            volumeHover_ = false;
+            volumePopup_.hide();
+            hideProgressPopup();
+        }
+        if (change.styleChanged)
+            syncMediaPopupEnabled();
         if (change.styleChanged || change.barScaleChanged || change.barSecondaryScaleChanged ||
             change.orientationChanged || change.panelScaleChanged) {
             resetLyricTransition();
@@ -3475,9 +3511,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return false;
         if (scene_ == DisplayScene::Idle)
             return isSessionVisible() && idle.hasContent();
-        if (hoverControlStyle_ == HoverControlStyle::Popup)
+        // 歌词面板只承载内嵌控件，不展开媒体卡片；空闲内容卡片照常展开。
+        if (hoverControlStyle_ == HoverControlStyle::Popup && !isFloatingPanel())
             return controlsOnHover_;
         return isSessionVisible() && idle.hasContent();
+    }
+
+    // 媒体卡片是否按内嵌控件样式只展示空闲内容；歌词面板始终如此。
+    bool popupUsesInlineStyle() const {
+        return isFloatingPanel() || hoverControlStyle_ == HoverControlStyle::Inline;
     }
 
     void syncMediaPopupEnabled() {
@@ -3492,14 +3534,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             mediaPopup.beginPresentationUpdate();
             mediaPopup.setIdleContent(idle, available);
             mediaPopup.setPresentationMode(scene_, available,
-                                           hoverControlStyle_ == HoverControlStyle::Inline);
+                                           popupUsesInlineStyle());
             mediaPopup.setMedia(media, available);
             mediaPopup.endPresentationUpdate();
         } else if (enabled) {
             const bool available = mediaPopupAvailable(isSessionVisible());
             mediaPopup.beginPresentationUpdate();
             mediaPopup.setPresentationMode(scene_, available,
-                                           hoverControlStyle_ == HoverControlStyle::Inline);
+                                           popupUsesInlineStyle());
             mediaPopup.endPresentationUpdate();
         }
         mediaPopup.setTriggerOnHover(floatingCardTrigger_ == MediaPopupTrigger::Hover);
@@ -4153,7 +4195,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             mediaPopup.setProgress(patch.actualPositionMs);
             mediaPopup.setMedia(media, mediaPopupAvailable(isSessionVisible()));
             mediaPopup.setPresentationMode(scene_, mediaPopupAvailable(isSessionVisible()),
-                                           hoverControlStyle_ == HoverControlStyle::Inline);
+                                           popupUsesInlineStyle());
             mediaPopup.endPresentationUpdate();
         } else {
             mediaPopup.setProgress(patch.actualPositionMs);
@@ -4268,7 +4310,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 先同步完整媒体数据，再建立页面转场层，避免 Idle → Media 时目标层
         // 先绘制旧歌曲、随后才收到本帧最新标题/歌手而在转场结束时跳变。
         mediaPopup.setPresentationMode(frame.scene, popupAvailable,
-                                       hoverControlStyle_ == HoverControlStyle::Inline);
+                                       popupUsesInlineStyle());
         mediaPopup.setProgress(frame.actualPositionMs);
         mediaPopup.endPresentationUpdate();
 
@@ -6159,6 +6201,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // ---------- 内嵌悬浮控件布局 ----------
 
     bool inlineControlsLayout(float (&centers)[kInlineControlCount], float& cy, float& r) const {
+        if (isFloatingPanel()) {
+            // 歌词面板：鼠标停在歌曲信息区时，控件按面板内容坐标排布在歌曲信息的位置。
+            if (!panelControlsShown())
+                return false;
+            const auto panel = floatingPanelContentLayout();
+            taskbar_detail::layoutInlineHoverControls(panel.infoX, panel.infoWidth,
+                                                      panel.headerHeight, media.canRepeat,
+                                                      media.canSwitchSource, centers, cy, r,
+                                                      inlineProgressAvailable());
+            cy += panel.headerTop;
+            return r > 0.0f;
+        }
         if (isExpandedView() || isVerticalTaskbar() || isFloatingPanel() ||
             scene_ == DisplayScene::Idle || scene_ == DisplayScene::NoPlayback)
             return false;
@@ -6178,6 +6232,38 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                                   media.canSwitchSource, centers, cy, r,
                                                   inlineProgressAvailable());
         return r > 0.0f;
+    }
+
+    // 歌词面板自己的播放控件开关：只承载内嵌控件，锁定时不显示，需要面板头部与播放场景。
+    bool panelControlsAvailable() const {
+        return isFloatingPanel() && floating_.layout().panelControls && !floating_.locked() &&
+               !isStoppedMode() && isTaskbarMediaScene(scene_) && isSessionVisible() &&
+               floatingPanelContentLayout().header;
+    }
+
+    bool panelControlsShown() const { return panelInfoHover_ && panelControlsAvailable(); }
+
+    // 客户区坐标是否位于歌词面板的歌曲信息区（内容坐标判定，含倾斜还原）。
+    bool pointInPanelInfo(float clientX, float clientY) const {
+        if (!panelControlsAvailable())
+            return false;
+        float x = 0.0f;
+        float y = 0.0f;
+        clientPointToLogicalDip(clientX, clientY, x, y);
+        const auto panel = floatingPanelContentLayout();
+        return x >= panel.infoX && x <= panel.infoX + panel.infoWidth && y >= panel.headerTop &&
+               y <= panel.headerTop + panel.headerHeight;
+    }
+
+    // 鼠标移动时更新歌曲信息区悬停：进入显示控件、离开恢复歌曲信息，返回是否变化。
+    bool updatePanelInfoHover(float clientX, float clientY) {
+        const bool hover = pointInPanelInfo(clientX, clientY);
+        if (hover == panelInfoHover_)
+            return false;
+        panelInfoHover_ = hover;
+        if (!hover)
+            inlineControlHover_ = -1;
+        return true;
     }
 
     // 沉浸模式专属控件：始终显示在歌曲信息分隔线右侧，不受普通任务栏歌词
@@ -7031,7 +7117,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return -1;
         if (!isVerticalTaskbar() && pinnedInlineControlsLayout().active())
             return hitPinnedInlineControl(x, y);
-        if (!controlsOnHover_ || !mouseOver_ || hoverControlStyle_ != HoverControlStyle::Inline)
+        // 歌词面板不受媒体控件页的设置影响，是否显示由 inlineControlsLayout 按面板开关判断。
+        if (!isFloatingPanel() &&
+            (!controlsOnHover_ || !mouseOver_ || hoverControlStyle_ != HoverControlStyle::Inline))
             return -1;
         float logicalX = 0.0f;
         float logicalY = 0.0f;
@@ -9483,7 +9571,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         mediaPopup.setIdleContent(idle, popupAvailable);
         mediaPopup.setMedia(media, popupAvailable);
         mediaPopup.setPresentationMode(scene_, popupAvailable,
-                                       hoverControlStyle_ == HoverControlStyle::Inline);
+                                       popupUsesInlineStyle());
         mediaPopup.endPresentationUpdate();
         syncMediaPopupEnabled();
         if (isMinimalMode()) {
@@ -9708,6 +9796,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         cancelImmersiveYield();
         mouseOver_ = false;
+        panelInfoHover_ = false;
         resourceHovered_ = false;
         verticalResourceHovered_ = false;
         trackingLeave_ = false;
@@ -9956,6 +10045,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             if (viewMode_ == TaskbarViewMode::Immersive)
                 updateImmersiveYield(immersiveYieldExemptAt(mouseX, mouseY));
+            if (updatePanelInfoHover(mouseX, mouseY))
+                requestFrameAndFlush();
             // 内嵌控件的音量按钮：悬停弹出音量滑块浮窗
             const int inlineHover = hitInlineControl(mouseX, mouseY);
             if (!coverHovered) {

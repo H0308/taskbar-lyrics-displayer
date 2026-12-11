@@ -512,6 +512,12 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onFloatingPanelArrangement)
             actions.onFloatingPanelArrangement(state.floatingPanelArrangement);
         break;
+    case kIdFloatingPanelControls:
+        row->checked = !row->checked;
+        state.floatingPanelControls = row->checked;
+        if (actions.onFloatingPanelControls)
+            actions.onFloatingPanelControls(row->checked);
+        break;
     case kIdFloatingPanelFanCurvature:
         state.floatingPanelFanCurvature = row->value;
         if (actions.onFloatingPanelFanCurvature)

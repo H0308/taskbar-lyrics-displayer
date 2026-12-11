@@ -235,6 +235,8 @@ struct FloatingLayout {
     int panelPitch = 0;
     int panelYaw = 0;
     int panelBackgroundOpacity = 0;
+    // 歌词面板未锁定时，鼠标停在歌曲信息上改为显示内嵌播放控件；面板不展开媒体卡片。
+    bool panelControls = false;
     FloatingPanelArrangement panelArrangement = FloatingPanelArrangement::Parallel;
     // 扇形弯曲程度（百分比）：越大圆心越近，相邻行转角越大。
     int panelFanCurvature = 50;

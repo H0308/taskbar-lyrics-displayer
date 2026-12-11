@@ -153,6 +153,12 @@ void SettingsSections::createTaskbarModeRows() {
     panelLines.value =
         std::clamp(state.floatingPanelLines, kFloatingPanelLinesMin, kFloatingPanelLinesMax);
     panelLines.valueSuffix = L" 行";
+    Row& panelControls = addRow(
+        kTaskbarModePage, kIdFloatingPanelControls, ControlKind::Toggle, L"显示播放控件",
+        L"未锁定时，鼠标停在歌曲信息上改为显示内嵌播放控件；歌词面板不展开媒体卡片。", 40.0f,
+        kRowTallH);
+    panelControls.checked = state.floatingPanelControls;
+    panelControls.enabled = panelActive;
     addRadio(kTaskbarModePage, kIdFloatingPanelArrangement, L"歌词排列",
              L"扇形时各行绕同一圆心展开，播放中像指针一样转动；转动方向跟随歌词对齐。",
              {L"平行", L"扇形"}, std::clamp(state.floatingPanelArrangement, 0, 1), panelActive,
@@ -575,6 +581,7 @@ void SettingsSections::create() {
                          kIdIdleQuoteBackgroundScope, kIdAppBarEdge, kIdFloatingBarScale,
                          kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects,
                          kIdFloatingPanelScale, kIdFloatingPanelLines,
+                         kIdFloatingPanelControls,
                          kIdFloatingPanelArrangement, kIdFloatingPanelFanCurvature,
                          kIdFloatingPanelTiltPreset, kIdFloatingPanelYaw, kIdFloatingPanelPitch,
                          kIdDockResourcePlacement, kIdIdleQuote, kIdIdleCustomWelcome,

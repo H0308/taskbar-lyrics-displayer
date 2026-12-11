@@ -50,6 +50,7 @@ struct SettingsState {
     // 以下各项均要求当前配置的显示器已启用显示，由应用层统一计算并与保存入口共用。
     // 处于内嵌或悬浮模式：可用内嵌控件、悬浮卡片、快捷启动与封面模糊、纯色、进度背景
     bool editingMonitorInlineLayout = true;
+    bool editingMonitorHoverControlsEditable = true; // 可调整媒体控件页的播放控件（歌词面板除外）
     bool editingMonitorHorizontalInline = true;  // 处于横向内嵌或横向悬浮模式
     bool editingMonitorAlignmentEditable = true; // 所用模式支持调整歌词对齐
     bool editingMonitorSongInfoEditable = true;  // 不是透明歌词条，显示封面与歌曲信息
@@ -73,6 +74,7 @@ struct SettingsState {
     int floatingPanelPitch = 0;     // 歌词面板上下仰俯角（度）
     int floatingPanelYaw = 0;       // 歌词面板左右转向角（度）
     int floatingPanelArrangement = 0; // 歌词面板行排列：0 平行 1 扇形
+    bool floatingPanelControls = false; // 歌词面板悬停歌曲信息时显示内嵌播放控件
     int floatingPanelFanCurvature = 50; // 扇形弯曲程度百分比
     // 当前配置显示器的内嵌长度百分比；滑块按该显示器的任务栏方向显示其中一项。
     int embeddedWidthPercent = 100;
@@ -229,6 +231,7 @@ struct SettingsActions {
     std::function<void(int)> onFloatingPanelYaw;
     std::function<void(int)> onFloatingPanelTiltPreset; // kFloatingPanelTiltPresets 下标
     std::function<void(int)> onFloatingPanelArrangement; // 0 平行 1 扇形
+    std::function<void(bool)> onFloatingPanelControls;
     std::function<void(int)> onFloatingPanelFanCurvature;
     std::function<void(int)> onEmbeddedLength;
     std::function<void(int)> onFloatingBackgroundOpacity;

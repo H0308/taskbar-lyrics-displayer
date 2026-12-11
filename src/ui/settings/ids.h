@@ -117,6 +117,7 @@ inline constexpr int kIdTaskbarContextMenu = 467;
 inline constexpr int kIdTaskbarViewMode = 468;
 inline constexpr int kIdSongTransitionEnabled = 522;
 inline constexpr int kIdSongTransitionStyle = 570;
+inline constexpr int kIdFloatingPanelControls = 572;
 inline constexpr int kIdAppBarEdge = 469;
 inline constexpr int kIdFloatingStyle = 546;
 inline constexpr int kIdFloatingCapsuleAutoHide = 547;

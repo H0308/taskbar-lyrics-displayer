@@ -489,6 +489,7 @@ private:
         bool floatingCapsule = false;
         // 以下均要求该显示器已启用
         bool inlineLayout = false; // 内嵌或悬浮：内嵌控件、悬浮卡片、快捷启动与内容背景
+        bool hoverControlsEditable = false; // 媒体控件页的播放控件设置（歌词面板改用自身开关）
         bool horizontalInline = false;
         bool alignmentEditable = false;
         bool songInfoEditable = false;           // 透明歌词条以外显示封面与歌曲信息
@@ -619,6 +620,7 @@ private:
     void applyFloatingPanelYaw(int degrees);
     void applyFloatingPanelTiltPreset(int preset);
     void applyFloatingPanelArrangement(int arrangement);
+    void applyFloatingPanelControls(bool on);
     void applyFloatingPanelFanCurvature(int percent);
     // 按当前配置显示器的任务栏方向写入内嵌宽度或高度百分比；拖动期间合并保存。
     void applyEmbeddedLength(int percent);

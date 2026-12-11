@@ -570,6 +570,8 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             profile.floating.panelBackgroundOpacity = std::clamp(
                 entry.value("floatingPanelOpacity", defaultFloating.panelBackgroundOpacity), 0,
                 100);
+            profile.floating.panelControls =
+                entry.value("floatingPanelControls", defaultFloating.panelControls);
             profile.floating.panelArrangement = entry.value("floatingPanelArrangement", 0) == 1
                                                     ? FloatingPanelArrangement::Fan
                                                     : FloatingPanelArrangement::Parallel;
@@ -1000,6 +1002,7 @@ nlohmann::json AppSettings::toJson() const {
                 {"floatingPanelPitch", profile.floating.panelPitch},
                 {"floatingPanelYaw", profile.floating.panelYaw},
                 {"floatingPanelOpacity", profile.floating.panelBackgroundOpacity},
+                {"floatingPanelControls", profile.floating.panelControls},
                 {"floatingPanelArrangement", static_cast<int>(profile.floating.panelArrangement)},
                 {"floatingPanelFanCurvature", profile.floating.panelFanCurvature},
                 {"embeddedWidthPercent", profile.embeddedWidthPercent},

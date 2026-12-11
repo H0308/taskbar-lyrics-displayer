@@ -107,7 +107,10 @@ App::EditingMonitorScope App::editingMonitorScope() const {
     scope.horizontalInline =
         scope.enabled && display_rules::hostUsesHorizontalInlineLayout(
                              mode, floating.style, floating.capsuleVertical,
-                             verticalOrNoTaskbar);
+                             verticalOrNoTaskbar) &&
+        !floatingPanel;
+    // 歌词面板只承载内嵌控件且由面板自身开关控制，不使用媒体控件页的播放控件设置。
+    scope.hoverControlsEditable = scope.inlineLayout && !floatingPanel;
     scope.alignmentEditable =
         scope.enabled && display_rules::lyricAlignmentEditable(mode, floating.style,
                                                                floating.capsuleVertical,
@@ -479,6 +482,12 @@ void App::applyFloatingPanelArrangement(int arrangement) {
     updateFloatingLayoutForMonitor(
         {}, [target](FloatingLayout& layout) { layout.panelArrangement = target; },
         L"floating-panel-arrangement", static_cast<int>(target));
+}
+
+void App::applyFloatingPanelControls(bool on) {
+    updateFloatingLayoutForMonitor(
+        {}, [on](FloatingLayout& layout) { layout.panelControls = on; },
+        L"floating-panel-controls", on ? 1 : 0);
 }
 
 void App::applyFloatingPanelFanCurvature(int percent) {
@@ -1076,7 +1085,7 @@ void App::applyFullscreenRenderMode(int index) {
 }
 
 void App::applyHoverControls(bool on) {
-    if (!editingMonitorScope().inlineLayout)
+    if (!editingMonitorScope().hoverControlsEditable)
         return;
     settings_.hoverPlaybackControls_ = on;
     logSettingBool(L"hover-playback-controls", on);
@@ -1090,7 +1099,7 @@ void App::applyTaskbarContextMenu(bool on) {
 }
 
 void App::applyHoverControlStyle(int style) {
-    if (!editingMonitorScope().inlineLayout)
+    if (!editingMonitorScope().hoverControlsEditable)
         return;
     settings_.hoverControlStyle_ =
         style == 1 ? HoverControlStyle::Popup : HoverControlStyle::Inline;
@@ -2532,6 +2541,7 @@ SettingsState App::currentSettingsState() const {
     st.editingMonitorHasTaskbar = scope.hasTaskbar;
     st.editingMonitorVertical = scope.vertical;
     st.editingMonitorInlineLayout = scope.inlineLayout;
+    st.editingMonitorHoverControlsEditable = scope.hoverControlsEditable;
     st.editingMonitorHorizontalInline = scope.horizontalInline;
     st.editingMonitorAlignmentEditable = scope.alignmentEditable;
     st.editingMonitorLayoutVertical = scope.layoutVertical;
@@ -2560,6 +2570,7 @@ SettingsState App::currentSettingsState() const {
     st.floatingPanelPitch = editingProfile.floating.panelPitch;
     st.floatingPanelYaw = editingProfile.floating.panelYaw;
     st.floatingPanelArrangement = static_cast<int>(editingProfile.floating.panelArrangement);
+    st.floatingPanelControls = editingProfile.floating.panelControls;
     st.floatingPanelFanCurvature = editingProfile.floating.panelFanCurvature;
     st.embeddedWidthPercent = editingProfile.embeddedWidthPercent;
     st.embeddedVerticalLengthPercent = editingProfile.embeddedVerticalLengthPercent;
@@ -2782,6 +2793,7 @@ SettingsActions App::buildSettingsActions() {
     act.onFloatingPanelArrangement = [this](int arrangement) {
         applyFloatingPanelArrangement(arrangement);
     };
+    act.onFloatingPanelControls = [this](bool on) { applyFloatingPanelControls(on); };
     act.onFloatingPanelFanCurvature = [this](int percent) {
         applyFloatingPanelFanCurvature(percent);
     };
