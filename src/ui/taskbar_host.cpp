@@ -612,6 +612,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     int immersiveControlHover_ = -1;
     int inlineControlHover_ = -1;
     bool inlineSourcePressed_ = false;
+    // 本次按下松开后会展开悬浮卡片：只有这种按下才绘制整窗按压反馈。
+    bool pressOpensCard_ = false;
     int sourceWheelRemainder_ = 0;
     int immersiveControlPressed_ = -1;
     uint64_t pressedControlSessionGeneration_ = 0;
@@ -8560,8 +8562,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (mouseOver_ && brushHover_.Get() && !floatingIslandShrunk()) {
                 const auto color = brushHover_->GetColor();
                 auto fill = color;
-                if (drag_.pressed() && !drag_.dragging() && inlineControlHover_ < 0 &&
-                    GetCapture() == hwnd)
+                // 整窗按压加深只提示“松开会展开悬浮卡片”；悬停展开、没有可展开的卡片、
+                // 按在封面或控件上时，点击没有卡片交互，不加深。
+                if (pressOpensCard_ && drag_.pressed() && !drag_.dragging() &&
+                    inlineControlHover_ < 0 && GetCapture() == hwnd)
                     fill.a = std::min(1.0f, color.a * kPressedFillAlphaScale);
                 brushHover_->SetColor(fill);
                 if (islandMask)
@@ -10201,9 +10205,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             POINT pressPoint{};
             GetCursorPos(&pressPoint);
-            inlineSourcePressed_ =
-                hitInlineControl(static_cast<float>(GET_X_LPARAM(lp)),
-                                 static_cast<float>(GET_Y_LPARAM(lp))) == kInlineSourceControl;
+            {
+                const float pressX = static_cast<float>(GET_X_LPARAM(lp));
+                const float pressY = static_cast<float>(GET_Y_LPARAM(lp));
+                const int pressedControl = hitInlineControl(pressX, pressY);
+                inlineSourcePressed_ = pressedControl == kInlineSourceControl;
+                // 与松开时展开卡片的条件一致：点击展开、有可展开的卡片，且没有按在
+                // 封面、控件、常驻控件区或收起的灵动岛上。
+                pressOpensCard_ = floatingCardTrigger_ == MediaPopupTrigger::Click &&
+                                  mediaPopupEnabledForScene() && !floatingIslandShrunk() &&
+                                  pressedCoverSource_.empty() && pressedControl < 0 &&
+                                  !pointInPinnedControlsZone(pressX, pressY);
+            }
             drag_.press(pressPoint, -1);
             SetCapture(hwnd);
             if (mouseOver_)
@@ -10327,6 +10340,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         case WM_CAPTURECHANGED:
             pressedCoverSource_.clear();
             inlineSourcePressed_ = false;
+            pressOpensCard_ = false;
             immersiveControlPressed_ = -1;
             floating_.setToolPressed(-1);
             if (drag_.pressed() || drag_.dragging())
