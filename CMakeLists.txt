@@ -126,7 +126,6 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/lyric_panel_layout.cpp
     src/ui/taskbar/placement.cpp
     src/ui/taskbar/scene_transition.cpp
-    src/ui/taskbar/song_overlay_transition.cpp
     src/ui/taskbar/text_scroll.cpp
     src/ui/taskbar/vinyl_animation.cpp
     src/ui/taskbar/word_wave_renderer.cpp
@@ -169,6 +168,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/cover_image.cpp
     src/ui/taskbar/floating_renderer.cpp
     src/ui/taskbar/lyric_panel_renderer.cpp
+    src/ui/taskbar/song_overlay_transition.cpp
     src/ui/taskbar/lyric_text_renderer.cpp
     src/ui/ui_dispatcher.cpp
     src/ui/settings/search_palette.cpp

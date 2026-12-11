@@ -234,6 +234,7 @@ TEST_CASE("settings_sections.search_and_interdependent_row_states") {
     sections.state.doubleLineLyrics = true;
     sections.state.secondaryEnabled = true;
     sections.state.compactTaskbar = true;
+    sections.state.editingMonitorDoubleLineEditable = false; // 由应用层按小任务栏推导
     sections.create();
 
     // 背景波浪激活时，播放进度背景被禁用
@@ -241,14 +242,17 @@ TEST_CASE("settings_sections.search_and_interdependent_row_states") {
     EXPECT_TRUE(progressBg != nullptr);
     EXPECT_FALSE(progressBg->enabled);
 
-    // 小任务栏下临时停用双行歌词与辅助歌词开关，但保留其勾选偏好
+    // 小任务栏下双行歌词显示为关闭并置灰，保存的偏好不变；翻译与罗马音为全局配置，
+    // 仍可调整，只提示暂停
     const auto* doubleLine = sections.findRow(settings_ui::kIdDoubleLine);
     const auto* secondaryOn = sections.findRow(settings_ui::kIdSecondaryOn);
     EXPECT_TRUE(doubleLine != nullptr && secondaryOn != nullptr);
-    EXPECT_TRUE(doubleLine->checked);
+    EXPECT_FALSE(doubleLine->checked);
     EXPECT_FALSE(doubleLine->enabled);
+    EXPECT_TRUE(sections.state.doubleLineLyrics);
     EXPECT_TRUE(secondaryOn->checked);
-    EXPECT_FALSE(secondaryOn->enabled);
+    EXPECT_TRUE(secondaryOn->enabled);
+    EXPECT_TRUE(secondaryOn->showHint);
 
     // 未配置滴答清单 API 口令时点击开启开关，保持未勾选状态并将请求转发给回调
     bool tickTickRequested = false;
@@ -592,6 +596,10 @@ TEST_CASE("settings_sections.monitor_scope_and_ai_easter_eggs_sync") {
     EXPECT_TRUE(easterEggs->enabled);
     floatingStyle->selected = 1;
     sections.onCommand(settings_ui::kIdFloatingStyle);
+    // 可用态由应用层统一计算后推回设置页：模拟切到胶囊后的同步。
+    auto capsule = sections.state;
+    capsule.editingMonitorEasterEggsAvailable = false;
+    sections.update(capsule);
     EXPECT_FALSE(easterEggs->enabled);
     EXPECT_TRUE(easterEggs->checked);
     EXPECT_FALSE(stardust->enabled);
@@ -609,6 +617,9 @@ TEST_CASE("settings_sections.monitor_scope_and_ai_easter_eggs_sync") {
 
     floatingStyle->selected = 0;
     sections.onCommand(settings_ui::kIdFloatingStyle);
+    auto lyricBar = sections.state;
+    lyricBar.editingMonitorEasterEggsAvailable = true;
+    sections.update(lyricBar);
     EXPECT_TRUE(easterEggs->enabled);
 
     // 关闭 AI 总开关时禁用原因指向总开关行
