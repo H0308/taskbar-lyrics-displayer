@@ -307,7 +307,7 @@ void SettingsSections::createIdleRows() {
              state.idleTextEnabled && idleTextMode() == 0 && !vertical, kRowTallH);
     addHeader(kIdlePage, L"快捷启动");
     Row& quickStart = addRow(kIdlePage, kIdQuickStartEnabled, ControlKind::Toggle, L"启用快捷启动",
-                             L"在空闲卡片中显示下方应用的启动入口。",
+                             L"在空闲卡片和 Dock 中显示下方应用的启动入口。",
                              40.0f, kRowTallH);
     quickStart.checked = state.quickStartEnabled;
     Row& idleApps = addRow(

@@ -48,8 +48,9 @@ struct SettingsState {
     bool editingMonitorVertical = false;       // 当前编辑的显示器是否为竖向任务栏
     bool editingMonitorLayoutVertical = false; // 当前配置的显示器为竖排布局（含竖向胶囊）
     // 以下各项均要求当前配置的显示器已启用显示，由应用层统一计算并与保存入口共用。
-    // 处于内嵌或悬浮模式：可用内嵌控件、悬浮卡片、快捷启动与封面模糊、纯色、进度背景
+    // 处于内嵌或悬浮模式：可用内嵌控件、悬浮卡片与封面模糊、纯色、进度背景
     bool editingMonitorInlineLayout = true;
+    bool editingMonitorQuickStartEditable = true; // 处于内嵌、悬浮或 Dock 模式，可调整快捷启动
     bool editingMonitorHoverControlsEditable = true; // 可调整媒体控件页的播放控件（歌词面板除外）
     bool editingMonitorHorizontalInline = true;  // 处于横向内嵌或横向悬浮模式
     bool editingMonitorAlignmentEditable = true; // 所用模式支持调整歌词对齐

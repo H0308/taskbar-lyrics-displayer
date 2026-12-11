@@ -187,6 +187,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return say(multi ? L"当前配置的显示器为沉浸或 Dock 模式，不展开悬浮卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                          : L"沉浸模式和 Dock 模式不展开悬浮卡片，切换到内嵌或悬浮模式后可调整");
     };
+    auto quickStartHidden = [multi] {
+        return say(multi ? L"当前配置的显示器为沉浸模式，不显示快捷启动入口；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                         : L"沉浸模式不显示快捷启动入口，切换到内嵌、悬浮或 Dock 模式后可调整");
+    };
     // 歌词面板只承载内嵌控件，由展示模式页的面板开关单独控制。
     const bool editingLyricPanel = state.taskbarViewMode == 3 && state.floatingStyle == 2;
     auto lyricPanelControls = [] {
@@ -230,7 +234,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return minimalMode();
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
-        return expandedCard();
+        return quickStartHidden();
     case kIdSongToast:
     case kIdSimulateWordByWord:
         return minimal ? minimalMode() : NoticeParts{};
@@ -485,8 +489,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return minimalMode();
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
-        if (!state.editingMonitorInlineLayout)
-            return expandedCard();
+        if (!state.editingMonitorQuickStartEditable)
+            return quickStartHidden();
         return requireOn(kIdQuickStartEnabled);
     case kIdTickTickApiToken:
         return requireOn(kIdTickTickEnabled);

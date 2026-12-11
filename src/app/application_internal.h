@@ -488,7 +488,8 @@ private:
         bool compact = false;        // 小任务栏
         bool floatingCapsule = false;
         // 以下均要求该显示器已启用
-        bool inlineLayout = false; // 内嵌或悬浮：内嵌控件、悬浮卡片、快捷启动与内容背景
+        bool inlineLayout = false; // 内嵌或悬浮：内嵌控件、悬浮卡片与内容背景
+        bool quickStartEditable = false; // 内嵌、悬浮或 Dock：悬浮卡片或 Dock 快捷应用入口
         bool hoverControlsEditable = false; // 媒体控件页的播放控件设置（歌词面板改用自身开关）
         bool horizontalInline = false;
         bool alignmentEditable = false;

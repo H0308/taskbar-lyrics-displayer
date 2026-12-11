@@ -743,7 +743,9 @@ void drawAppList(fluent::FluentDialogSurface::Painter& painter, const RowPaintCo
                         kIdleAppNamesToggleLabelW,
                     row.controlRect.top, row.controlRect.left - kIdleAppNamesToggleGap,
                     row.controlRect.bottom);
-    painter.drawText(L"显示名称", painter.textFormat(fluent::font_sizes::caption, 400, true, true),
+    // Dock 快捷应用菜单始终显示名称，此开关只作用于悬浮卡片。
+    painter.drawText(L"悬浮卡片显示名称",
+                     painter.textFormat(fluent::font_sizes::caption, 400, true, true),
                      toggleLabelRect, row.enabled ? p.textSecondary : p.disabled);
     drawToggle(painter, row,
                row.enabled && ctx.hoverId == row.id && ctx.hoverOption == kIdleAppNamesOption,

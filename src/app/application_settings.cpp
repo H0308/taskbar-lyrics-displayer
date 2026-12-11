@@ -104,6 +104,9 @@ App::EditingMonitorScope App::editingMonitorScope() const {
     scope.inlineLayout =
         scope.enabled &&
         display_rules::hostUsesInlineLayout(mode, verticalOrNoTaskbar);
+    // 快捷启动的应用列表同时供悬浮卡片与 Dock 的快捷应用按钮使用；沉浸模式两者都不显示。
+    scope.quickStartEditable =
+        scope.inlineLayout || (scope.enabled && mode == TaskbarViewMode::AppBar);
     scope.horizontalInline =
         scope.enabled && display_rules::hostUsesHorizontalInlineLayout(
                              mode, floating.style, floating.capsuleVertical,
@@ -2541,6 +2544,7 @@ SettingsState App::currentSettingsState() const {
     st.editingMonitorHasTaskbar = scope.hasTaskbar;
     st.editingMonitorVertical = scope.vertical;
     st.editingMonitorInlineLayout = scope.inlineLayout;
+    st.editingMonitorQuickStartEditable = scope.quickStartEditable;
     st.editingMonitorHoverControlsEditable = scope.hoverControlsEditable;
     st.editingMonitorHorizontalInline = scope.horizontalInline;
     st.editingMonitorAlignmentEditable = scope.alignmentEditable;
@@ -2728,9 +2732,9 @@ SettingsActions App::buildSettingsActions() {
     };
     act.onOpenAbout = [this] { showAbout(); };
     act.onIdleTextEnabled = [this](bool on) { idle_.applyIdleTextEnabled(on); };
-    // 快捷启动只出现在悬浮卡片中，沿用悬浮卡片的可调整判定。
+    // 快捷启动出现在悬浮卡片与 Dock 快捷应用按钮中，与设置页可用态共用同一判定。
     act.onQuickStartEnabled = [this](bool on) {
-        if (editingMonitorScope().inlineLayout)
+        if (editingMonitorScope().quickStartEditable)
             idle_.applyQuickStartEnabled(on);
     };
     act.onIdleTextMode = [this](int mode) { idle_.applyIdleTextMode(mode); };
@@ -2742,23 +2746,23 @@ SettingsActions App::buildSettingsActions() {
     act.onIdleQuoteBackgroundScope = [this](int scope) { applyIdleQuoteBackgroundScope(scope); };
     act.onEditIdleWelcome = [this] { editIdleWelcome(); };
     act.onAddIdleApp = [this] {
-        if (editingMonitorScope().inlineLayout)
+        if (editingMonitorScope().quickStartEditable)
             pickIdleApp();
     };
     act.onEditIdleApp = [this](int index) {
-        if (editingMonitorScope().inlineLayout)
+        if (editingMonitorScope().quickStartEditable)
             editIdleApp(index);
     };
     act.onIdleAppNamesVisible = [this](bool show) {
-        if (editingMonitorScope().inlineLayout)
+        if (editingMonitorScope().quickStartEditable)
             setIdleAppNamesVisible(show);
     };
     act.onRemoveIdleApp = [this](int index) {
-        if (editingMonitorScope().inlineLayout)
+        if (editingMonitorScope().quickStartEditable)
             removeIdleApp(index);
     };
     act.onReorderIdleApps = [this](int fromIndex, int toIndex) {
-        if (editingMonitorScope().inlineLayout)
+        if (editingMonitorScope().quickStartEditable)
             reorderIdleApps(fromIndex, toIndex);
     };
     act.onSongInfoVisible = [this](bool on) { applySongInfoVisible(on); };

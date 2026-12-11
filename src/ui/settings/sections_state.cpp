@@ -448,8 +448,9 @@ int SettingsSections::idleTextMode() const {
 
 void SettingsSections::updateIdleRowsEnabled() {
     const bool quoteEnabled = state.idleTextEnabled && idleTextMode() == 0;
-    // 快捷启动只出现在悬浮卡片中，沿用悬浮卡片的显示器判定。
-    const bool quickStartAvailable = !minimalModeActive() && state.editingMonitorInlineLayout;
+    // 快捷启动出现在悬浮卡片与 Dock 快捷应用按钮中，沉浸模式不显示。
+    const bool quickStartAvailable =
+        !minimalModeActive() && state.editingMonitorQuickStartEditable;
     if (auto* row = findRow(kIdIdleQuote)) {
         row->selected = idleTextMode();
         row->enabled = state.idleTextEnabled;
