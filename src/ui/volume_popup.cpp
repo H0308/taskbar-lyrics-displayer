@@ -2,8 +2,8 @@
 #include "ui/font_sizes.h"
 
 #include "ui/app_volume_list.h"
+#include "ui/anchored_popup.h"
 #include "fluent_theme.h"
-#include "graphics/composition_renderer.h"
 #include "media_control_icons.h"
 #include "logging/runtime_logger.h"
 #include "util/com_release.h"
@@ -27,10 +27,9 @@ constexpr wchar_t kWndClassName[] = L"QQMusicLyricVolumePopup";
 constexpr UINT_PTR kHideTimer = 1;
 constexpr UINT kHideDelayMs = 160;
 
-// 主体为 248 × 52 DIP；支持原生 Acrylic 时由 DWM 绘制材质与圆角，否则自绘圆角卡片。
+// 主体为 248 × 52 DIP；支持原生 Acrylic 时由 DWM 绘制材质与圆角，否则由外壳自绘圆角卡片。
 constexpr float kWidthDip = 248.0f;
 constexpr float kHeightDip = 52.0f;
-constexpr float kFallbackCornerDip = fluent::metrics::cardRadius;
 constexpr float kIconCenterDip = 26.0f;
 constexpr float kTrackLeftDip = 52.0f;
 constexpr float kTrackRightDip = 184.0f;
@@ -39,6 +38,7 @@ constexpr float kTextRightDip = 236.0f;
 constexpr float kKnobRadiusDip = 7.5f;
 constexpr float kTrackHitPaddingDip = kKnobRadiusDip;
 constexpr float kTrackHalfHitDip = 14.0f;
+constexpr anchored_popup::SliderTrack kTrack{kTrackLeftDip, kTrackRightDip, kKnobRadiusDip};
 
 // 其他应用列表：分隔线下方为“其他应用”标题，每行上方是应用名，下方是与当前播放器对齐的滑块。
 constexpr float kListCaptionTopDip = kHeightDip;
@@ -61,10 +61,8 @@ constexpr float kScrollBarWidthDip = 3.0f;
 struct VolumePopup::Impl {
     HINSTANCE inst = nullptr;
     HWND hwnd = nullptr;
-    UINT dpi = 96;
 
     bool visible = false;
-    bool nativeAcrylic = false;
     bool anchorHover = false;
     bool popupHover = false;
     bool dragging = false;     // 正在拖动当前播放器滑块
@@ -86,116 +84,46 @@ struct VolumePopup::Impl {
     bool anchorOnRight = false;
     bool hasAnchor = false;
 
-    CompositionRenderer renderer;
-    uint64_t resourceGeneration = 0;
-    ID2D1SolidColorBrush* brushBg = nullptr;
-    ID2D1SolidColorBrush* brushStroke = nullptr;
-    ID2D1SolidColorBrush* brushText = nullptr;
-    ID2D1SolidColorBrush* brushSecondary = nullptr;
-    ID2D1SolidColorBrush* brushTrack = nullptr;
-    ID2D1SolidColorBrush* brushAccent = nullptr;
-    ID2D1SolidColorBrush* brushKnob = nullptr;
+    anchored_popup::Surface surface;
     IDWriteTextFormat* fmtValue = nullptr;
     IDWriteTextFormat* fmtName = nullptr;
     // 应用图标位图按像素缓冲复用，随设备代次与绘制资源一起释放。
     std::vector<std::pair<std::shared_ptr<const std::vector<uint8_t>>,
                           Microsoft::WRL::ComPtr<ID2D1Bitmap>>> iconCache;
+    uint64_t iconGeneration = 0;
     uint64_t fontRevision = 0;
-    bool cachedDark = false;
-    COLORREF cachedAccent = 0;
 
-    float scale() const { return static_cast<float>(dpi) / 96.0f; }
-    float dip(int px) const { return static_cast<float>(px) / scale(); }
+    float dip(int px) const { return surface.dip(px); }
 
-    void releaseDrawingResources() {
-        releaseCom(brushBg);
-        releaseCom(brushStroke);
-        releaseCom(brushText);
-        releaseCom(brushSecondary);
-        releaseCom(brushTrack);
-        releaseCom(brushAccent);
-        releaseCom(brushKnob);
+    void releaseFormats() {
         releaseCom(fmtValue);
         releaseCom(fmtName);
-        iconCache.clear();
-        resourceGeneration = 0;
     }
 
     void releaseResources() {
-        releaseDrawingResources();
-        renderer.discard();
+        iconCache.clear();
+        surface.releaseResources();
     }
 
-    bool syncBackdrop() {
-        if (!hwnd)
-            return false;
-        const bool acrylic = fluent::applyAcrylicBackdrop(hwnd);
-        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        const LONG_PTR desiredStyle = acrylic ? (style | WS_THICKFRAME) : (style & ~WS_THICKFRAME);
-        if (desiredStyle != style) {
-            SetWindowLongPtrW(hwnd, GWL_STYLE, desiredStyle);
-            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                             SWP_FRAMECHANGED);
-        }
-        nativeAcrylic = acrylic;
-        return acrylic;
-    }
-
-    void updateBrushColors(bool dark, COLORREF accent) {
-        const auto& p = fluent::palette(fluent::ThemeTarget::Window);
-        if (brushBg)
-            brushBg->SetColor(p.windowBg);
-        if (brushStroke)
-            brushStroke->SetColor(p.controlStroke);
-        if (brushText)
-            brushText->SetColor(p.text);
-        if (brushSecondary)
-            brushSecondary->SetColor(p.textSecondary);
-        if (brushTrack)
-            brushTrack->SetColor(p.text);
-        if (brushAccent)
-            brushAccent->SetColor(p.accent);
-        cachedDark = dark;
-        cachedAccent = accent;
-    }
-
-    bool ensureResources() {
+    bool ensureFormats() {
         const auto revision = fluent::uiFontRevision();
-        const bool dark = fluent::isDarkMode(fluent::ThemeTarget::Window);
-        const COLORREF accent = fluent::accentColor();
-        if (resourceGeneration == renderer.deviceGeneration() && fmtValue &&
-            fmtName && fontRevision == revision) {
-            if (dark != cachedDark || accent != cachedAccent)
-                updateBrushColors(dark, accent);
+        if (fmtValue && fmtName && fontRevision == revision)
             return true;
-        }
-        releaseDrawingResources();
-        auto* rt = renderer.renderTarget();
-        if (!rt || !renderer.dwrite())
+        releaseFormats();
+        IDWriteFactory* dwrite = surface.dwrite();
+        if (!dwrite)
             return false;
-        const auto& p = fluent::palette(fluent::ThemeTarget::Window);
-        if (FAILED(rt->CreateSolidColorBrush(p.windowBg, &brushBg)) ||
-            FAILED(rt->CreateSolidColorBrush(p.controlStroke, &brushStroke)) ||
-            FAILED(rt->CreateSolidColorBrush(p.text, &brushText)) ||
-            FAILED(rt->CreateSolidColorBrush(p.textSecondary, &brushSecondary)) ||
-            FAILED(rt->CreateSolidColorBrush(p.text, &brushTrack)) ||
-            FAILED(rt->CreateSolidColorBrush(p.accent, &brushAccent)) ||
-            FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &brushKnob))) {
-            releaseDrawingResources();
-            return false;
-        }
-        if (FAILED(fluent::createUiTextFormat(renderer.dwrite(), fluent::font_sizes::body,
+        if (FAILED(fluent::createUiTextFormat(dwrite, fluent::font_sizes::body,
                                               DWRITE_FONT_WEIGHT_NORMAL, &fmtValue))) {
-            releaseDrawingResources();
+            releaseFormats();
             return false;
         }
         fmtValue->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
         fmtValue->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         fluent::applyUiFontFallback(fmtValue);
-        if (FAILED(fluent::createUiTextFormat(renderer.dwrite(), fluent::font_sizes::caption,
+        if (FAILED(fluent::createUiTextFormat(dwrite, fluent::font_sizes::caption,
                                               DWRITE_FONT_WEIGHT_NORMAL, &fmtName))) {
-            releaseDrawingResources();
+            releaseFormats();
             return false;
         }
         fmtName->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -203,15 +131,12 @@ struct VolumePopup::Impl {
         {
             const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
             IDWriteInlineObject* ellipsis = nullptr;
-            if (SUCCEEDED(renderer.dwrite()->CreateEllipsisTrimmingSign(fmtName, &ellipsis)))
+            if (SUCCEEDED(dwrite->CreateEllipsisTrimmingSign(fmtName, &ellipsis)))
                 fmtName->SetTrimming(&trimming, ellipsis);
             releaseCom(ellipsis);
         }
         fluent::applyUiFontFallback(fmtName);
-        resourceGeneration = renderer.deviceGeneration();
         fontRevision = revision;
-        cachedDark = dark;
-        cachedAccent = accent;
         return true;
     }
 
@@ -354,7 +279,7 @@ struct VolumePopup::Impl {
         }
     }
 
-    ID2D1Bitmap* iconBitmap(const OtherAppVolume& app,
+    ID2D1Bitmap* iconBitmap(ID2D1RenderTarget* rt, const OtherAppVolume& app,
                             std::vector<std::pair<std::shared_ptr<const std::vector<uint8_t>>,
                                                   Microsoft::WRL::ComPtr<ID2D1Bitmap>>>& used) {
         if (!app.iconPixels || app.iconPixels->empty() || app.iconWidth == 0 ||
@@ -373,53 +298,27 @@ struct VolumePopup::Impl {
             }
         }
         if (!bitmap) {
-            auto* rt = renderer.renderTarget();
             const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(
                 DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-            if (!rt || FAILED(rt->CreateBitmap(D2D1::SizeU(app.iconWidth, app.iconHeight),
-                                               app.iconPixels->data(), app.iconWidth * 4,
-                                               &props, &bitmap)))
+            if (FAILED(rt->CreateBitmap(D2D1::SizeU(app.iconWidth, app.iconHeight),
+                                        app.iconPixels->data(), app.iconWidth * 4, &props,
+                                        &bitmap)))
                 return nullptr;
         }
         used.emplace_back(app.iconPixels, bitmap);
         return bitmap.Get();
     }
 
-    void drawSliderTrack(ID2D1RenderTarget* rt, float cy, int value, bool enabled, bool mutedValue,
-                         bool hovered, bool active, bool dark) {
-        const float trackTop = cy - 2.0f;
-        const float trackBottom = cy + 2.0f;
-        brushTrack->SetOpacity(!enabled ? 0.18f :
-            dark ? (hovered || active ? 0.65f : 0.55f) :
-                   (hovered || active ? 0.38f : 0.30f));
-        rt->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(kTrackLeftDip, trackTop, kTrackRightDip,
-                                          trackBottom),
-                              2.0f, 2.0f),
-            brushTrack);
-        const float fillRight = kTrackLeftDip + (kTrackRightDip - kTrackLeftDip) *
-                                                    (std::clamp(value, 0, 100) / 100.0f);
-        if (enabled && !mutedValue && fillRight > kTrackLeftDip) {
-            rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(kTrackLeftDip, trackTop, fillRight,
-                                              trackBottom),
-                                  2.0f, 2.0f),
-                brushAccent);
-        }
-        if (enabled) {
-            const auto center = D2D1::Point2F(fillRight, cy);
-            rt->FillEllipse(D2D1::Ellipse(center, kKnobRadiusDip, kKnobRadiusDip), brushKnob);
-            if (!nativeAcrylic && !dark) {
-                rt->DrawEllipse(D2D1::Ellipse(center, kKnobRadiusDip, kKnobRadiusDip),
-                                brushStroke, 1.0f / scale());
-            }
-            const float innerRadius = active ? 3.0f : hovered ? 4.5f : 3.8f;
-            rt->FillEllipse(D2D1::Ellipse(center, innerRadius, innerRadius), brushAccent);
-        }
+    void drawSlider(ID2D1RenderTarget* rt, float cy, int value, bool enabled, bool mutedValue,
+                    bool hovered, bool active) {
+        surface.drawSlider(rt, kTrack, cy, static_cast<float>(std::clamp(value, 0, 100)) / 100.0f,
+                           enabled, !mutedValue, hovered, active);
     }
 
-    void drawOtherList(ID2D1RenderTarget* rt, float w, bool dark) {
-        const float strokeWidth = 1.0f / scale();
+    void drawOtherList(ID2D1RenderTarget* rt, float w) {
+        const auto& brushes = surface.brushes();
+        ID2D1SolidColorBrush* brushSecondary = brushes.secondary;
+        const float strokeWidth = 1.0f / surface.scale();
         brushSecondary->SetOpacity(0.35f);
         rt->DrawLine(D2D1::Point2F(12.0f, kListCaptionTopDip),
                      D2D1::Point2F(w - 12.0f, kListCaptionTopDip), brushSecondary, strokeWidth);
@@ -441,7 +340,7 @@ struct VolumePopup::Impl {
             const bool enabled = row.present;
             const float cy = top + kRowHeightDip * 0.5f;
             const float iconOpacity = !enabled || row.app.muted ? 0.45f : 1.0f;
-            if (auto* bitmap = iconBitmap(row.app, usedIcons)) {
+            if (auto* bitmap = iconBitmap(rt, row.app, usedIcons)) {
                 const float half = kRowIconSizeDip * 0.5f;
                 rt->DrawBitmap(bitmap,
                                D2D1::RectF(kIconCenterDip - half, cy - half,
@@ -457,19 +356,18 @@ struct VolumePopup::Impl {
                           fmtName,
                           D2D1::RectF(kTrackLeftDip - 2.0f, top + kRowNameTopDip,
                                       kTextRightDip, top + kRowNameBottomDip),
-                          enabled && row.app.active ? brushText : brushSecondary,
+                          enabled && row.app.active ? brushes.text : brushSecondary,
                           D2D1_DRAW_TEXT_OPTIONS_CLIP);
             const float trackCy = top + kRowTrackCenterDip;
-            drawSliderTrack(rt, trackCy, row.app.percent, enabled, row.app.muted,
-                            hoverOtherRow == static_cast<int>(i),
-                            otherDragRow == static_cast<int>(i), dark);
+            drawSlider(rt, trackCy, row.app.percent, enabled, row.app.muted,
+                       hoverOtherRow == static_cast<int>(i), otherDragRow == static_cast<int>(i));
             const std::wstring text = !enabled         ? L"--"
                                       : row.app.muted ? L"静音"
                                                       : std::to_wstring(row.app.percent);
             rt->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), fmtValue,
                           D2D1::RectF(kTextLeftDip - 8.0f, trackCy - 11.0f, kTextRightDip,
                                       trackCy + 11.0f),
-                          enabled && !row.app.muted ? brushText : brushSecondary,
+                          enabled && !row.app.muted ? brushes.text : brushSecondary,
                           D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         iconCache = std::move(usedIcons);
@@ -494,43 +392,19 @@ struct VolumePopup::Impl {
     }
 
     bool render() {
-        if (!hwnd)
+        if (!hwnd || !ensureFormats())
             return false;
-        RECT rc{};
-        GetClientRect(hwnd, &rc);
-        const int pxW = rc.right - rc.left;
-        const int pxH = rc.bottom - rc.top;
-        if (pxW <= 0 || pxH <= 0)
-            return false;
-        renderer.setDpi(dpi);
-        if (!renderer.bind(hwnd, pxW, pxH))
-            return false;
-        if (!ensureResources()) {
-            releaseResources();
+        D2D1_SIZE_F size{};
+        ID2D1RenderTarget* rt = surface.beginDraw(hwnd, size);
+        if (!rt) {
+            iconCache.clear();
             return false;
         }
-
-        auto* rt = renderer.renderTarget();
-        const float w = dip(pxW);
-        const float h = dip(pxH);
-        rt->BeginDraw();
-        rt->SetTransform(D2D1::Matrix3x2F::Identity());
-        rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-
-        // 启用原生 Acrylic 时保留透明底面；Windows 10 等不支持的环境自绘圆角卡片与描边。
-        const bool dark = fluent::isDarkMode(fluent::ThemeTarget::Window);
-        if (!nativeAcrylic) {
-            const float strokeWidth = 1.0f / scale();
-            const float inset = strokeWidth * 0.5f;
-            rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, w, h),
-                                  kFallbackCornerDip, kFallbackCornerDip),
-                brushBg);
-            rt->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(inset, inset, w - inset, h - inset),
-                                  kFallbackCornerDip, kFallbackCornerDip),
-                brushStroke, strokeWidth);
+        if (iconGeneration != surface.deviceGeneration()) {
+            iconCache.clear();
+            iconGeneration = surface.deviceGeneration();
         }
+        const auto& brushes = surface.brushes();
 
         // 首行为当前播放器：音量图标、滑块与数值固定在顶部 kHeightDip 高度内。
         const float headerCy = kHeightDip * 0.5f;
@@ -538,31 +412,22 @@ struct VolumePopup::Impl {
                                               : percent == 0 ? 1
                                                              : percent < 50 ? 2 : 3;
         media_control::drawVolume(rt, D2D1::Point2F(kIconCenterDip, headerCy), 7.0f,
-                                  available ? brushText : brushSecondary, level);
+                                  available ? brushes.text : brushes.secondary, level);
 
         // 细轨道与圆形滑块共用同一音量位置，交互热区覆盖两端的圆钮。
-        drawSliderTrack(rt, headerCy, percent, available, muted, hoverSlider, dragging, dark);
+        drawSlider(rt, headerCy, percent, available, muted, hoverSlider, dragging);
         // 固定宽度数值区，只显示音量值，不附加百分号。
         std::wstring text = available ? std::to_wstring(percent) : L"--";
         rt->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), fmtValue,
                       D2D1::RectF(kTextLeftDip, 0.0f, kTextRightDip, kHeightDip),
-                      available ? brushText : brushSecondary, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                      available ? brushes.text : brushes.secondary, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         if (listShown())
-            drawOtherList(rt, w, dark);
+            drawOtherList(rt, size.width);
         else
             iconCache.clear();
 
-        HRESULT hr = rt->EndDraw();
-        if (hr == D2DERR_RECREATE_TARGET) {
-            releaseResources();
-            return false;
-        }
-        if (FAILED(hr)) {
-            releaseResources();
-            return false;
-        }
-        if (!renderer.present()) {
-            releaseResources();
+        if (!surface.endDraw()) {
+            iconCache.clear();
             return false;
         }
         return true;
@@ -578,7 +443,7 @@ struct VolumePopup::Impl {
         if (!hwnd)
             return;
         if (!visible)
-            syncBackdrop();
+            surface.syncBackdrop(hwnd);
         KillTimer(hwnd, kHideTimer);
         this->anchorRect = anchorRect;
         anchorVertical = verticalTaskbar;
@@ -600,48 +465,13 @@ struct VolumePopup::Impl {
     void placeWindow() {
         if (!hwnd || !hasAnchor)
             return;
-        bool popupOnRight = anchorOnRight;
-        const float s = scale();
-        const int popupW = static_cast<int>(std::lround(kWidthDip * s));
-        const int popupH = static_cast<int>(std::lround(popupHeightDip() * s));
-        const int gap = static_cast<int>(std::lround(6.0f * s));
-
-        HMONITOR monitor = MonitorFromRect(&anchorRect, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO info{};
-        info.cbSize = sizeof(info);
-        GetMonitorInfoW(monitor, &info);
-        const RECT work = info.rcWork;
-
-        int x = 0;
-        int y = 0;
-        if (anchorVertical) {
-            x = popupOnRight ? anchorRect.right + gap : anchorRect.left - gap - popupW;
-            if (popupOnRight && x + popupW > work.right) {
-                popupOnRight = false;
-                x = anchorRect.left - gap - popupW;
-            } else if (!popupOnRight && x < work.left) {
-                popupOnRight = true;
-                x = anchorRect.right + gap;
-            }
-            x = std::clamp(x, static_cast<int>(work.left),
-                           std::max(static_cast<int>(work.left),
-                                    static_cast<int>(work.right) - popupW));
-            const int anchorCenterY = (anchorRect.top + anchorRect.bottom) / 2;
-            y = anchorCenterY - popupH / 2;
-            y = std::clamp(y, static_cast<int>(work.top),
-                           std::max(static_cast<int>(work.top),
-                                    static_cast<int>(work.bottom) - popupH));
-        } else {
-            const int anchorCenterX = (anchorRect.left + anchorRect.right) / 2;
-            x = anchorCenterX - popupW / 2;
-            x = std::clamp(x, static_cast<int>(work.left),
-                           std::max(static_cast<int>(work.left),
-                                    static_cast<int>(work.right) - popupW));
-            y = anchorRect.top - gap - popupH;
-            if (y < work.top)
-                y = anchorRect.bottom + gap;
-        }
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, popupW, popupH,
+        const float s = surface.scale();
+        const SIZE popup{static_cast<LONG>(std::lround(kWidthDip * s)),
+                         static_cast<LONG>(std::lround(popupHeightDip() * s))};
+        const POINT origin = anchored_popup::placeNear(
+            anchorRect, anchorVertical, anchorOnRight, popup,
+            static_cast<int>(std::lround(6.0f * s)));
+        SetWindowPos(hwnd, HWND_TOPMOST, origin.x, origin.y, popup.cx, popup.cy,
                      SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 
@@ -671,17 +501,11 @@ struct VolumePopup::Impl {
     }
 
     LRESULT handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        if (LRESULT result = 0; anchored_popup::handleFrameMessage(msg, wp, result))
+            return result;
         switch (msg) {
         case WM_CREATE:
             return 0;
-        case WM_NCCALCSIZE:
-            if (wp)
-                return 0; // 保留系统边框样式供 DWM 绘制圆角和阴影，客户区占满窗口。
-            break;
-        case WM_NCHITTEST:
-            return HTCLIENT;
-        case WM_MOUSEACTIVATE:
-            return MA_NOACTIVATE;
         case WM_MOUSEMOVE: {
             const POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             RECT client{};
@@ -808,12 +632,13 @@ struct VolumePopup::Impl {
             }
             return 0;
         case WM_DPICHANGED: {
-            dpi = GetDpiForWindow(hwnd);
+            surface.setDpi(GetDpiForWindow(hwnd));
             releaseResources();
             const auto* suggested = reinterpret_cast<const RECT*>(lp);
+            const float s = surface.scale();
             SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
-                static_cast<int>(std::lround(kWidthDip * scale())),
-                static_cast<int>(std::lround(popupHeightDip() * scale())),
+                static_cast<int>(std::lround(kWidthDip * s)),
+                static_cast<int>(std::lround(popupHeightDip() * s)),
                 SWP_NOACTIVATE | SWP_NOZORDER);
             if (visible)
                 render();
@@ -822,18 +647,15 @@ struct VolumePopup::Impl {
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
         case WM_DWMCOMPOSITIONCHANGED: {
-            const bool prevAcrylic = nativeAcrylic;
-            syncBackdrop();
-            if (prevAcrylic != nativeAcrylic) {
+            const bool prevAcrylic = surface.nativeAcrylic();
+            if (surface.syncBackdrop(hwnd) != prevAcrylic) {
                 runtime_log::writef(L"[volume-popup] backdrop mode changed acrylic=%d",
-                                    nativeAcrylic ? 1 : 0);
+                                    surface.nativeAcrylic() ? 1 : 0);
             }
             if (visible)
                 render();
             return 0;
         }
-        case WM_ERASEBKGND:
-            return 1;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd, &ps);
@@ -846,8 +668,9 @@ struct VolumePopup::Impl {
             return 0;
         case WM_DESTROY:
             KillTimer(h, kHideTimer);
-            releaseResources();
-            renderer.releaseAll();
+            releaseFormats();
+            iconCache.clear();
+            surface.releaseAll();
             hwnd = nullptr;
             return 0;
         case WM_NCDESTROY:
@@ -855,21 +678,6 @@ struct VolumePopup::Impl {
             hwnd = nullptr;
             break;
         }
-        return DefWindowProcW(h, msg, wp, lp);
-    }
-
-    static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-        Impl* self = nullptr;
-        if (msg == WM_NCCREATE) {
-            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
-            self = static_cast<Impl*>(cs->lpCreateParams);
-            self->hwnd = h;
-            SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
-        } else {
-            self = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-        }
-        if (self)
-            return self->handle(h, msg, wp, lp);
         return DefWindowProcW(h, msg, wp, lp);
     }
 };
@@ -884,28 +692,15 @@ bool VolumePopup::create(HINSTANCE inst) {
     if (impl_->hwnd)
         return true;
     impl_->inst = inst;
-
-    WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = Impl::wndProc;
-    wc.hInstance = inst;
-    wc.lpszClassName = kWndClassName;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    RegisterClassExW(&wc);
-
-    const DWORD exStyle = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW |
-                          WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-    impl_->hwnd = CreateWindowExW(exStyle, kWndClassName, L"QQMusicLyricVolumePopup",
-                                  WS_POPUP | WS_THICKFRAME, 0, 0, 1, 1, nullptr, nullptr, inst,
-                                  impl_.get());
+    impl_->hwnd = anchored_popup::createWindow(inst, kWndClassName,
+                                               anchored_popup::windowProc<Impl>, impl_.get());
     if (!impl_->hwnd)
         return false;
-    impl_->dpi = GetDpiForWindow(impl_->hwnd);
-    if (impl_->dpi == 0)
-        impl_->dpi = GetDpiForSystem();
-    if (!impl_->syncBackdrop())
+    const UINT dpi = GetDpiForWindow(impl_->hwnd);
+    impl_->surface.setDpi(dpi != 0 ? dpi : GetDpiForSystem());
+    if (!impl_->surface.syncBackdrop(impl_->hwnd))
         runtime_log::writef(L"[volume-popup] native Acrylic unavailable, using fallback surface");
-    if (!impl_->renderer.initialize()) {
+    if (!impl_->surface.initialize()) {
         runtime_log::writef(L"[volume-popup] renderer initialization failed");
         destroy();
         return false;
@@ -919,7 +714,7 @@ void VolumePopup::destroy() {
     impl_->hide();
     if (impl_->hwnd)
         DestroyWindow(impl_->hwnd);
-    impl_->renderer.releaseAll();
+    impl_->surface.releaseAll();
 }
 
 void VolumePopup::setVolume(const AppVolumeState& state) {
@@ -965,11 +760,7 @@ bool VolumePopup::isVisible() const {
 }
 
 bool VolumePopup::holdsPointer(POINT screenPoint) const {
-    if (!impl_->visible || !impl_->hwnd)
-        return false;
-    RECT bounds{};
-    return GetCapture() == impl_->hwnd ||
-           (GetWindowRect(impl_->hwnd, &bounds) && PtInRect(&bounds, screenPoint));
+    return impl_->visible && anchored_popup::holdsPointer(impl_->hwnd, screenPoint);
 }
 
 void VolumePopup::onAnchorEnter() {

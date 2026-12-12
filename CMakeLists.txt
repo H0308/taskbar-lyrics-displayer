@@ -130,10 +130,12 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/vinyl_animation.cpp
     src/ui/taskbar/word_wave_renderer.cpp
     src/update/update_service.cpp
+    src/util/background_threads.cpp
     src/util/base64.cpp
     src/util/cache_cleanup.cpp
     src/util/credential_store.cpp
     src/util/dominant_color.cpp
+    src/util/text_encoding.cpp
 )
 
 add_library(WindowsTaskbarLyricsCore OBJECT ${WINDOWS_TASKBAR_LYRICS_CORE_SOURCES})
@@ -229,6 +231,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/dock_pet.cpp
     src/ui/settings_icons.cpp
     src/ui/media_popup.cpp
+    src/ui/anchored_popup.cpp
     src/ui/progress_popup.cpp
     src/ui/volume_popup.cpp
     src/ui/app_volume_list.cpp

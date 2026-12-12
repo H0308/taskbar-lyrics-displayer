@@ -15,6 +15,9 @@
 - `src/ui/onboarding_dialog.*` 只消费只读状态并经回调委托 `src/app/` 保存配置，且必须纳入主题与界面字体统一刷新列表。
 - `src/util/credential_store.*` 与 `src/lyric/ai_chat_client.*` 属于共享基础能力。API Key 只经 Windows 凭据管理器读写，绝不写入设置文件或运行日志，仅在发起请求时按值传给后台线程。对话窗口（如 `ManualSearchDialog`）不得直接持有 `PlaybackController` 内部 Provider 的可变引用，应通过受控服务回调委派。
 - `src/util/cache_cleanup.*` 仅按目录下一层 `FileRule` 统计或删除普通文件，不递归子目录、不跟随链接、排除当前会话日志。
+- `src/util/background_threads.*` 统一拥有后台请求线程：启动新任务时回收已结束线程，`stopAndJoin` 先置位各任务取消标志并释放内部锁再 `join()`。Provider 只维护自身退出标志，并在析构中先置位再调用 `stopAndJoin`，不再各自实现线程容器。
+- `src/util/text_encoding.*` 是 UTF-8 与 UTF-16 互转的唯一实现，只有需要 `MB_ERR_INVALID_CHARS` 严格校验的解析保留本地转换。AI 缓存文件名统一经 `ai_chat::hashCacheField` 与 `ai_chat::cacheFilePath` 生成，改动计算方式会使已有缓存失效。
+- `src/ui/anchored_popup.*` 是音量浮窗与进度浮窗共用的外壳，负责窗口创建与消息转发、锚点定位、原生 Acrylic 与自绘回退底板、主题画刷和滑块绘制；内容布局、交互状态与显隐时机仍由各浮窗负责。
 - `src/ui/media_popup/` 的布局代码负责几何计算，绘制器只借用本次绘制数据、资源及明确的命中输出，不保存宿主指针、不修改配置、不发起业务操作。
 - 应用音量：`src/media/app_volume.*` 在开启「音量控制显示其他应用」时额外维护默认输出设备上的其他应用会话（排除系统声音与本进程），按包族或可执行文件路径分组读写；`App` 负责展示名与图标缓存、逐应用请求版本，并按值推送 `AudioMixerState`。`src/ui/app_volume_list.*` 是音量浮窗与媒体卡片各自持有的展示状态，合并快照时本地未确认的请求优先，指针停留或拖动期间冻结行序与行数；`src/ui/media_popup/volume_panel.*` 只负责媒体卡片音量面板的几何与绘制。
 - `src/ui/song_toast.*` 只负责切歌弹窗的独立窗口渲染、动画与背景采样，不直接保存配置或决定切歌通知时机；封面等待、防重入与显示策略由 `src/app/` 统一编排。弹窗由专用 UI 线程拥有，创建与销毁同步等待，其余公开方法按值异步投递；应用退出时与任务栏宿主一同在看门狗停止前销毁。

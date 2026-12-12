@@ -1,5 +1,6 @@
 #include "qrc_decoder.h"
 #include "qrc_des.h"
+#include "util/text_encoding.h"
 
 #include <algorithm>
 #include <cctype>
@@ -12,14 +13,7 @@
 
 namespace {
 
-std::wstring toWide(const std::string& s) {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring result(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), result.data(), n);
-    return result;
-}
+using text_encoding::toWide;
 
 int hexValue(char ch) {
     if (ch >= '0' && ch <= '9') return ch - '0';

@@ -3,6 +3,7 @@
 #include "ui/spectrum_effects.h"
 #include "ui/lyric_effects.h"
 #include "logging/runtime_logger.h"
+#include "util/text_encoding.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
@@ -11,23 +12,8 @@
 
 namespace {
 constexpr size_t kIdleCustomWelcomeMaxLen = 20;
-std::string utf8Of(const std::wstring& w) {
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-std::wstring wideOf(const std::string& s) {
-    if (s.empty())
-        return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-    return w;
-}
+using text_encoding::toUtf8;
+using text_encoding::toWide;
 
 COLORREF defaultFloatingCardBackgroundColor() {
     return fluent::isDarkMode(fluent::ThemeTarget::Window) ? RGB(0, 0, 0) : RGB(255, 255, 255);
@@ -368,7 +354,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                            bool& migrateLegacyLogDirectory) {
     tickTickEnabled_ = j.value("tickTickEnabled", hasTickTickToken);
     const std::wstring configuredLogDirectory =
-        wideOf(j.value("logDirectory", utf8Of(logDirectory_)));
+        toWide(j.value("logDirectory", toUtf8(logDirectory_)));
     if (configuredLogDirectory == runtime_log::RuntimeLogger::legacyDefaultDirectory())
         migrateLegacyLogDirectory = true;
     else if (!configuredLogDirectory.empty())
@@ -379,17 +365,17 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     fullscreenRenderMode_ =
         fullscreenRenderModeFromConfig(j.value("fullscreenRenderMode", std::string("stopped")));
     fullscreenRenderModeMonitorId_ =
-        wideOf(j.value("fullscreenRenderModeMonitor", std::string("all")));
+        toWide(j.value("fullscreenRenderModeMonitor", std::string("all")));
     if (fullscreenRenderModeMonitorId_.empty())
         fullscreenRenderModeMonitorId_ = L"all";
     hasUserFont_ = j.value("hasUserFont", false);
-    std::wstring fam = wideOf(j.value("fontFamily", std::string()));
+    std::wstring fam = toWide(j.value("fontFamily", std::string()));
     if (!fam.empty())
         fontFamily_ = fam;
     fontSize_ = (float)j.value("fontSize", 16.0);
     fontStyle_ = fontStyleOf(j.value("fontStyle", std::string("normal")));
     uiFontSource_ = static_cast<UiFontSource>(std::clamp(j.value("uiFontSource", 0), 0, 2));
-    const auto uiFamily = wideOf(j.value("uiFontFamily", std::string()));
+    const auto uiFamily = toWide(j.value("uiFontFamily", std::string()));
     if (!uiFamily.empty())
         uiFontFamily_ = uiFamily;
     uiFontStyle_ = fontStyleOf(j.value("uiFontStyle", std::string("normal")));
@@ -460,7 +446,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                                : style == "coverFlip" ? SongTransitionStyle::CoverFlip
                                                       : SongTransitionStyle::Slide;
     }
-    taskbarMonitorId_ = wideOf(j.value("taskbarMonitor", std::string()));
+    taskbarMonitorId_ = toWide(j.value("taskbarMonitor", std::string()));
     appBarEdge_ = j.value("appBarEdge", 0) == 1 ? AppBarEdge::Bottom : AppBarEdge::Top;
     const int legacyImmersiveMaskOpacity = std::clamp(j.value("immersiveMaskOpacity", 88), 0, 100);
     const int legacyDockMaskOpacity =
@@ -489,7 +475,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         for (const auto& entry : j["monitorTaskbarSettings"]) {
             if (!entry.is_object())
                 continue;
-            const std::wstring deviceName = wideOf(entry.value("deviceName", std::string()));
+            const std::wstring deviceName = toWide(entry.value("deviceName", std::string()));
             if (deviceName.empty())
                 continue;
             const bool duplicate = std::any_of(
@@ -682,12 +668,12 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     updateGithubEtag_ = j.value("updateGithubEtag", std::string());
     if (updateGithubEtag_.size() > 256)
         updateGithubEtag_.clear();
-    updateGithubEtagVersion_ = wideOf(j.value("updateGithubEtagVersion", std::string()));
+    updateGithubEtagVersion_ = toWide(j.value("updateGithubEtagVersion", std::string()));
     updateGiteeEtag_ = j.value("updateGiteeEtag", std::string());
     if (updateGiteeEtag_.size() > 256)
         updateGiteeEtag_.clear();
-    updateGiteeEtagVersion_ = wideOf(j.value("updateGiteeEtagVersion", std::string()));
-    skippedUpdateVersion_ = wideOf(j.value("skippedUpdateVersion", std::string()));
+    updateGiteeEtagVersion_ = toWide(j.value("updateGiteeEtagVersion", std::string()));
+    skippedUpdateVersion_ = toWide(j.value("skippedUpdateVersion", std::string()));
     lyricFollowAlbum_ = j.value("lyricFollowAlbum", false);
     if (j.contains("secondaryLyricEnabled") || j.contains("secondaryLyricType")) {
         secondaryLyricEnabled_ = j.value("secondaryLyricEnabled", true);
@@ -715,8 +701,8 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                 aiTranslationStyle_ = static_cast<AiTranslationStyle>(i);
         }
     }
-    aiBaseUrl_ = wideOf(j.value("aiBaseUrl", std::string()));
-    aiModel_ = wideOf(j.value("aiModel", std::string()));
+    aiBaseUrl_ = toWide(j.value("aiBaseUrl", std::string()));
+    aiModel_ = toWide(j.value("aiModel", std::string()));
     doubleLineLyricsEnabled_ = j.value("doubleLineLyrics", false);
     lyricPlayedGradient_ = j.value("lyricPlayedGradient", false);
     simulateWordByWordLyrics_ = j.value("simulateWordByWordLyrics", false);
@@ -755,7 +741,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     quickStartEnabled_ = j.value("quickStartEnabled", true);
     idleAppNamesVisible_ = j.value("idleAppNamesVisible", true);
     idleCustomWelcome_ =
-        normalizeIdleCustomWelcome(wideOf(j.value("idleCustomWelcome", std::string())));
+        normalizeIdleCustomWelcome(toWide(j.value("idleCustomWelcome", std::string())));
     idleQuoteSource_ =
         idleQuoteSourceFromConfig(j.value("idleQuoteSource", std::string("hitokoto")));
     idleQuoteRefreshInterval_ =
@@ -764,17 +750,17 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         idleQuoteBackgroundFromConfig(j.value("idleQuoteBackground", std::string("none")));
     idleQuoteBackgroundScope_ = idleQuoteBackgroundScopeFromConfig(
         j.value("idleQuoteBackgroundScope", std::string("daily-quote")));
-    jinrishiciToken_ = wideOf(j.value("jinrishiciToken", std::string()));
+    jinrishiciToken_ = toWide(j.value("jinrishiciToken", std::string()));
     idleApps_.clear();
     if (j.contains("idleApps") && j["idleApps"].is_array()) {
         for (const auto& value : j["idleApps"]) {
             IdleAppInfo app;
             if (value.is_string()) {
                 // 兼容旧版本仅保存 EXE 路径的格式。
-                app.path = wideOf(value.get<std::string>());
+                app.path = toWide(value.get<std::string>());
             } else if (value.is_object()) {
-                app.path = wideOf(value.value("path", std::string()));
-                app.customName = wideOf(value.value("customName", std::string()));
+                app.path = toWide(value.value("path", std::string()));
+                app.customName = toWide(value.value("customName", std::string()));
             }
             if (!app.path.empty())
                 idleApps_.push_back(std::move(app));
@@ -786,9 +772,9 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         const auto& cache = j["idleQuoteCache"];
         idleQuoteCacheSource_ = cache.value("source", std::string());
         idleQuoteCachePeriod_ = cache.value("period", std::string());
-        idleQuoteCacheText_ = wideOf(cache.value("text", std::string()));
-        idleQuoteCacheOrigin_ = wideOf(cache.value("origin", std::string()));
-        idleQuoteCacheUuid_ = wideOf(cache.value("uuid", std::string()));
+        idleQuoteCacheText_ = toWide(cache.value("text", std::string()));
+        idleQuoteCacheOrigin_ = toWide(cache.value("origin", std::string()));
+        idleQuoteCacheUuid_ = toWide(cache.value("uuid", std::string()));
     }
     holidayCalendarYear_ = 0;
     holidayCalendarUpdatedAt_ = 0;
@@ -804,7 +790,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                 HolidayDayInfo day;
                 day.date = value.value("date", std::string());
                 day.type = value.value("type", -1);
-                day.name = wideOf(value.value("name", std::string()));
+                day.name = toWide(value.value("name", std::string()));
                 if (!day.date.empty() && day.type >= 0 && day.type <= 3)
                     holidayCalendar_.push_back(std::move(day));
             }
@@ -813,9 +799,9 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     qqLocalLyricsEnabled_ = j.value("qqLocalLyricsEnabled", false);
     qqLocalLyricsPersistOrder_ = j.value("qqLocalLyricsPersistOrder", false) ||
                                  j.value("customLocalLyricsPersistOrder", false);
-    qqLocalLyricsPath_ = wideOf(j.value("qqLocalLyricsPath", std::string()));
+    qqLocalLyricsPath_ = toWide(j.value("qqLocalLyricsPath", std::string()));
     customLocalLyricsEnabled_ = j.value("customLocalLyricsEnabled", false);
-    customLocalLyricsPath_ = wideOf(j.value("customLocalLyricsPath", std::string()));
+    customLocalLyricsPath_ = toWide(j.value("customLocalLyricsPath", std::string()));
     customLocalLyricsScope_ =
         j.value("customLocalLyricsScope", std::string("all")) == "selected"
             ? CustomLocalLyricsScope::SelectedPlayers
@@ -834,10 +820,10 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             genericSmtcFilterMode_ = GenericSmtcFilterMode::All;
     }
     auto readRule = [&](const nlohmann::json& entry, GenericSmtcAppRule& rule) {
-        rule.sourceId = wideOf(entry.value("sourceId", std::string()));
-        rule.processName = wideOf(entry.value("processName", std::string()));
-        rule.packageFamilyName = wideOf(entry.value("packageFamilyName", std::string()));
-        rule.displayName = wideOf(entry.value("displayName", std::string()));
+        rule.sourceId = toWide(entry.value("sourceId", std::string()));
+        rule.processName = toWide(entry.value("processName", std::string()));
+        rule.packageFamilyName = toWide(entry.value("packageFamilyName", std::string()));
+        rule.displayName = toWide(entry.value("displayName", std::string()));
         return !rule.sourceId.empty() || !rule.processName.empty() ||
                !rule.packageFamilyName.empty();
     };
@@ -864,7 +850,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             if (!entry.is_object() || playerOpenRules_.size() >= kMaxGenericSmtcRules)
                 continue;
             PlayerOpenRule rule;
-            rule.programPath = wideOf(entry.value("programPath", std::string()));
+            rule.programPath = toWide(entry.value("programPath", std::string()));
             if (!readRule(entry, rule.player) || rule.programPath.empty())
                 continue;
             playerOpenRules_.push_back(std::move(rule));
@@ -875,11 +861,11 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
 nlohmann::json AppSettings::toJson() const {
     nlohmann::json j;
     j["hasUserFont"] = hasUserFont_;
-    j["fontFamily"] = utf8Of(fontFamily_);
+    j["fontFamily"] = toUtf8(fontFamily_);
     j["fontSize"] = fontSize_;
     j["fontStyle"] = fontStyleName(fontStyle_);
     j["uiFontSource"] = static_cast<int>(uiFontSource_);
-    j["uiFontFamily"] = utf8Of(uiFontFamily_);
+    j["uiFontFamily"] = toUtf8(uiFontFamily_);
     j["uiFontStyle"] = fontStyleName(uiFontStyle_);
     auto saveAppearance = [&j](const char* suffix, const LyricAppearance& appearance) {
         const std::string suffixValue = suffix;
@@ -902,33 +888,33 @@ nlohmann::json AppSettings::toJson() const {
     j["idleTextMode"] = static_cast<int>(idleTextMode_);
     j["quickStartEnabled"] = quickStartEnabled_;
     j["idleAppNamesVisible"] = idleAppNamesVisible_;
-    j["idleCustomWelcome"] = utf8Of(idleCustomWelcome_);
+    j["idleCustomWelcome"] = toUtf8(idleCustomWelcome_);
     j["idleQuoteSource"] = idleQuoteSourceConfigName(idleQuoteSource_);
     j["idleQuoteRefreshInterval"] = idleQuoteIntervalConfigName(idleQuoteRefreshInterval_);
     j["idleQuoteBackground"] = idleQuoteBackgroundConfigName(idleQuoteBackground_);
     j["idleQuoteBackgroundScope"] = idleQuoteBackgroundScopeConfigName(idleQuoteBackgroundScope_);
-    j["jinrishiciToken"] = utf8Of(jinrishiciToken_);
+    j["jinrishiciToken"] = toUtf8(jinrishiciToken_);
     j["tickTickEnabled"] = tickTickEnabled_;
     j.erase("tickTickAppPath");
     j.erase("tickTickClientId");
     j["idleApps"] = nlohmann::json::array();
     for (const auto& app : idleApps_) {
         j["idleApps"].push_back({
-            {"path", utf8Of(app.path)},
-            {"customName", utf8Of(app.customName)},
+            {"path", toUtf8(app.path)},
+            {"customName", toUtf8(app.customName)},
         });
     }
     j["idleQuoteCache"] = {{"source", idleQuoteCacheSource_},
                            {"period", idleQuoteCachePeriod_},
-                           {"text", utf8Of(idleQuoteCacheText_)},
-                           {"origin", utf8Of(idleQuoteCacheOrigin_)},
-                           {"uuid", utf8Of(idleQuoteCacheUuid_)}};
+                           {"text", toUtf8(idleQuoteCacheText_)},
+                           {"origin", toUtf8(idleQuoteCacheOrigin_)},
+                           {"uuid", toUtf8(idleQuoteCacheUuid_)}};
     j["holidayCalendar"] = nlohmann::json{{"year", holidayCalendarYear_},
                                           {"updatedAt", holidayCalendarUpdatedAt_},
                                           {"days", nlohmann::json::array()}};
     for (const auto& day : holidayCalendar_)
         j["holidayCalendar"]["days"].push_back(
-            {{"date", day.date}, {"type", day.type}, {"name", utf8Of(day.name)}});
+            {{"date", day.date}, {"type", day.type}, {"name", toUtf8(day.name)}});
     j["taskbarPosition"] = taskbarPosition_;
     if (taskbarPosition_ == 2) {
         j["taskbarAnchorRatio"] = taskbarAnchorRatio_;
@@ -945,7 +931,7 @@ nlohmann::json AppSettings::toJson() const {
         : songTransitionStyle_ == SongTransitionStyle::Wipe      ? "wipe"
         : songTransitionStyle_ == SongTransitionStyle::CoverFlip ? "coverFlip"
                                                                  : "slide";
-    j["taskbarMonitor"] = utf8Of(taskbarMonitorId_);
+    j["taskbarMonitor"] = toUtf8(taskbarMonitorId_);
     j["appBarEdge"] = appBarEdge_ == AppBarEdge::Bottom ? 1 : 0;
     j.erase("taskbarImmersive");
     j["immersiveBackgroundBlur"] = immersiveBackgroundBlur_;
@@ -974,7 +960,7 @@ nlohmann::json AppSettings::toJson() const {
             if (profile.deviceName.empty())
                 continue;
             nlohmann::json entry = {
-                {"deviceName", utf8Of(profile.deviceName)},
+                {"deviceName", toUtf8(profile.deviceName)},
                 {"enabled", profile.enabled},
                 {"viewMode", static_cast<int>(profile.viewMode)},
                 {"taskbarPosition", profile.taskbarPosition},
@@ -1039,7 +1025,7 @@ nlohmann::json AppSettings::toJson() const {
     j["taskbarContextMenu"] = taskbarContextMenuEnabled_;
     j["fullscreenRenderModeEnabled"] = fullscreenRenderModeEnabled_;
     j["fullscreenRenderMode"] = fullscreenRenderModeConfigName(fullscreenRenderMode_);
-    j["fullscreenRenderModeMonitor"] = utf8Of(
+    j["fullscreenRenderModeMonitor"] = toUtf8(
         fullscreenRenderModeMonitorId_.empty() ? std::wstring(L"all")
                                                : fullscreenRenderModeMonitorId_);
     // 性能模式不写入配置，重启后由 loadSettings() 恢复正常模式。
@@ -1092,10 +1078,10 @@ nlohmann::json AppSettings::toJson() const {
     j["updateNotifyStyle"] = useSystemUpdateNotification_ ? "system" : "dialog";
     j["updateLastCheckTime"] = updateLastCheckUnixSec_;
     j["updateGithubEtag"] = updateGithubEtag_;
-    j["updateGithubEtagVersion"] = utf8Of(updateGithubEtagVersion_);
+    j["updateGithubEtagVersion"] = toUtf8(updateGithubEtagVersion_);
     j["updateGiteeEtag"] = updateGiteeEtag_;
-    j["updateGiteeEtagVersion"] = utf8Of(updateGiteeEtagVersion_);
-    j["skippedUpdateVersion"] = utf8Of(skippedUpdateVersion_);
+    j["updateGiteeEtagVersion"] = toUtf8(updateGiteeEtagVersion_);
+    j["skippedUpdateVersion"] = toUtf8(skippedUpdateVersion_);
     j["lyricFollowAlbum"] = lyricFollowAlbum_;
     j["secondaryLyricEnabled"] = secondaryLyricEnabled_;
     j["secondaryLyricType"] = preferRomanization_ ? "romanization" : "translation";
@@ -1106,8 +1092,8 @@ nlohmann::json AppSettings::toJson() const {
     j["aiSyllableTimingEnabled"] = aiSyllableTimingEnabled_;
     j["aiEasterEggsEnabled"] = aiEasterEggsEnabled_;
     j["aiTranslationStyle"] = aiTranslationStyleCode(aiTranslationStyle_);
-    j["aiBaseUrl"] = utf8Of(aiBaseUrl_);
-    j["aiModel"] = utf8Of(aiModel_);
+    j["aiBaseUrl"] = toUtf8(aiBaseUrl_);
+    j["aiModel"] = toUtf8(aiModel_);
     j["doubleLineLyrics"] = doubleLineLyricsEnabled_;
     j["lyricEffects"] = lyricEffects_;
     j["lyricPlayedGradient"] = lyricPlayedGradient_;
@@ -1128,9 +1114,9 @@ nlohmann::json AppSettings::toJson() const {
                                                                               : "default";
     j["qqLocalLyricsEnabled"] = qqLocalLyricsEnabled_;
     j["qqLocalLyricsPersistOrder"] = qqLocalLyricsPersistOrder_;
-    j["qqLocalLyricsPath"] = utf8Of(qqLocalLyricsPath_);
+    j["qqLocalLyricsPath"] = toUtf8(qqLocalLyricsPath_);
     j["customLocalLyricsEnabled"] = customLocalLyricsEnabled_;
-    j["customLocalLyricsPath"] = utf8Of(customLocalLyricsPath_);
+    j["customLocalLyricsPath"] = toUtf8(customLocalLyricsPath_);
     j.erase("customLocalLyricsPersistOrder");
     j["genericSmtcEnabled"] = genericSmtcEnabled_;
     j["kugouTimelinePluginEnabled"] = kugouTimelinePluginEnabled_;
@@ -1142,10 +1128,10 @@ nlohmann::json AppSettings::toJson() const {
                                                                      : "all";
     auto ruleJson = [&](const GenericSmtcAppRule& rule) {
         return nlohmann::json{
-            {"sourceId", utf8Of(rule.sourceId)},
-            {"processName", utf8Of(rule.processName)},
-            {"packageFamilyName", utf8Of(rule.packageFamilyName)},
-            {"displayName", utf8Of(rule.displayName)},
+            {"sourceId", toUtf8(rule.sourceId)},
+            {"processName", toUtf8(rule.processName)},
+            {"packageFamilyName", toUtf8(rule.packageFamilyName)},
+            {"displayName", toUtf8(rule.displayName)},
         };
     };
     auto writeRuleList = [&](const char* key, const std::vector<GenericSmtcAppRule>& rules) {
@@ -1164,12 +1150,12 @@ nlohmann::json AppSettings::toJson() const {
         nlohmann::json arr = nlohmann::json::array();
         for (const auto& rule : playerOpenRules_) {
             nlohmann::json entry = ruleJson(rule.player);
-            entry["programPath"] = utf8Of(rule.programPath);
+            entry["programPath"] = toUtf8(rule.programPath);
             arr.push_back(std::move(entry));
         }
         j["playerOpenRules"] = std::move(arr);
     }
-    j["logDirectory"] = utf8Of(logDirectory_);
+    j["logDirectory"] = toUtf8(logDirectory_);
     j["logRetentionDays"] = logRetentionDays_;
     j["frameRate"] = frameRate_;
 
