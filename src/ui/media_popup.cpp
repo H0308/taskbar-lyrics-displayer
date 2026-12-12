@@ -1715,6 +1715,25 @@ struct MediaPopup::Impl {
             ReleaseCapture();
     }
 
+    bool cursorInVolumePanel() const {
+        POINT point{};
+        if (!hwnd || !cursorInsidePopupCard() || !GetCursorPos(&point) ||
+            !ScreenToClient(hwnd, &point))
+            return false;
+        return pointInVolumePanel(clientDipY(point.y));
+    }
+
+    // 目标消失等被动结束音量拖动：标志先于释放捕获清除，WM_CAPTURECHANGED 不再收尾，
+    // 这里按指针位置重新冻结面板列表，并恢复延迟隐藏。
+    void cancelVolumeDrag() {
+        if (!volumeDragging)
+            return;
+        endVolumePanelDrag();
+        syncVolumePanelFrozen(cursorInVolumePanel());
+        popupHover = cursorInsidePopupCard();
+        scheduleHide();
+    }
+
     void toggleVolumePanel() {
         // 再次点击时先把上一目标交接到主表面，再从该状态反向转场。
         if (volumePanelTransition.active())
@@ -4208,15 +4227,12 @@ void MediaPopup::setAppVolume(const AppVolumeState& state) {
                              state.muted != impl_->volume.muted;
         impl_->volume = state;
         if (!state.available && impl_->volumePanelDrag == kVolumeRowCurrent)
-            impl_->endVolumePanelDrag();
+            impl_->cancelVolumeDrag();
         if (!state.available && impl_->volumeSliderOn) {
             // 会话消失：直接收起滑块，不走过渡动画
             impl_->volumeSliderOn = false;
             impl_->volumeSliderT = 0.0f;
-            const bool wasVolumeDragging = impl_->volumeDragging;
-            impl_->volumeDragging = false;
-            if (wasVolumeDragging && impl_->hwnd && GetCapture() == impl_->hwnd)
-                ReleaseCapture();
+            impl_->cancelVolumeDrag();
             if (impl_->hwnd)
                 KillTimer(impl_->hwnd, kVolumeTimer);
         }
@@ -4254,7 +4270,7 @@ void MediaPopup::setAudioMixer(const AudioMixerState& state) {
             changed = true;
         }
         if (impl.volumePanelDrag >= 0 && !impl.volumePanelRowEnabled(impl.volumePanelDrag))
-            impl.endVolumePanelDrag();
+            impl.cancelVolumeDrag();
         impl.clampVolumePanelScroll();
         if (changed && impl.visibility.visible())
             impl.renderOrDefer();

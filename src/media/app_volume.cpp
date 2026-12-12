@@ -272,6 +272,7 @@ struct AppVolumeController::Impl {
     std::vector<PendingSession> pendingSessions;
     std::vector<SessionEntry> sessions; // 目标应用的会话
     std::vector<SessionEntry> others;   // 其他应用的会话（仅 trackOthers 时维护）
+    bool sessionsEnumerated = false;    // sessions 与 others 已按当前 manager 枚举
 
     ~Impl() {
         endpointGeneration.fetch_add(1, std::memory_order_acq_rel);
@@ -340,6 +341,7 @@ struct AppVolumeController::Impl {
         endpointGeneration.fetch_add(1, std::memory_order_acq_rel);
         clearPendingSessions();
         clearSessions();
+        sessionsEnumerated = false;
         unregisterSessionNotification();
         if (manager) {
             manager->Release();
@@ -527,6 +529,7 @@ struct AppVolumeController::Impl {
     // 开启 trackOthers 时一并重建其他应用的会话。
     void refreshSessions() {
         clearSessions();
+        sessionsEnumerated = false;
         if (target.empty() && !trackOthers) {
             clearPendingSessions();
             return;
@@ -553,6 +556,7 @@ struct AppVolumeController::Impl {
                 addSession(control);
         }
         enumerator->Release();
+        sessionsEnumerated = true;
 
         auto pending = takePendingSessions();
         const uint64_t generation = endpointGeneration.load(std::memory_order_acquire);
@@ -575,17 +579,17 @@ struct AppVolumeController::Impl {
         return false;
     }
 
-    // 默认设备、待接管会话变化，或缓存中有会话已过期时重建。
+    // 默认设备、待接管会话变化，缓存尚未按当前设备枚举，或缓存中有会话已过期时重建。
     void ensureSessionsFresh() {
-        if (!ensureManager() || sessions.empty() || hasPendingSessions() ||
-            hasExpiredEntry(sessions) || hasExpiredEntry(others))
+        if (!ensureManager() || !sessionsEnumerated || sessions.empty() ||
+            hasPendingSessions() || hasExpiredEntry(sessions) || hasExpiredEntry(others))
             refreshSessions();
     }
 
-    // 其他应用不要求目标会话存在，只在设备、待接管会话或过期会话变化时重建。
+    // 其他应用不要求目标会话存在，只在设备、待接管会话、未枚举或过期会话变化时重建。
     void ensureOthersFresh() {
-        if (!ensureManager() || hasPendingSessions() || hasExpiredEntry(sessions) ||
-            hasExpiredEntry(others))
+        if (!ensureManager() || !sessionsEnumerated || hasPendingSessions() ||
+            hasExpiredEntry(sessions) || hasExpiredEntry(others))
             refreshSessions();
     }
 

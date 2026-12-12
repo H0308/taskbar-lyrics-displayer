@@ -242,6 +242,16 @@ struct VolumePopup::Impl {
             onOtherChange(*request);
     }
 
+    // 被动结束拖动：标志先于释放捕获清除，WM_CAPTURECHANGED 不再收尾，这里补齐解冻与延迟隐藏。
+    void cancelDrag() {
+        dragging = false;
+        otherDragRow = -1;
+        if (hwnd && GetCapture() == hwnd)
+            ReleaseCapture();
+        syncListFrozen();
+        scheduleHide();
+    }
+
     void cancelOtherDragIfGone() {
         if (otherDragRow < 0)
             return;
@@ -249,9 +259,7 @@ struct VolumePopup::Impl {
         if (static_cast<size_t>(otherDragRow) < rows.size() &&
             rows[static_cast<size_t>(otherDragRow)].present)
             return;
-        otherDragRow = -1;
-        if (hwnd && GetCapture() == hwnd)
-            ReleaseCapture();
+        cancelDrag();
     }
 
     // 指针停留在浮窗上或拖动期间冻结列表顺序与行数；解冻后可能改变行数，需要重新定位。
@@ -726,11 +734,8 @@ void VolumePopup::setVolume(const AppVolumeState& state) {
     impl_->muted = state.muted;
     impl_->available = state.available;
     impl_->requestRevision = state.requestRevision;
-    if (!state.available && impl_->dragging) {
-        impl_->dragging = false;
-        if (impl_->hwnd && GetCapture() == impl_->hwnd)
-            ReleaseCapture();
-    }
+    if (!state.available && impl_->dragging)
+        impl_->cancelDrag();
     if (changed && impl_->visible)
         impl_->render();
 }
