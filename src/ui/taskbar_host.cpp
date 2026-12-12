@@ -10140,7 +10140,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                             progressPopup_.onAnchorLeave();
                         }
                         mediaPopup.onAnchorLeave();
-                        if (!wasOver)
+                        // 歌词面板头部歌曲信息区与快捷按钮相邻，快速移入按钮时同样要恢复歌曲信息。
+                        const bool infoHoverChanged = updatePanelInfoHover(toolX, toolY);
+                        if (!wasOver || infoHoverChanged)
                             requestFrameAndFlush();
                     }
                     trackMouseLeave();
