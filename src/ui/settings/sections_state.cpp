@@ -81,8 +81,10 @@ bool SettingsSections::backgroundWaveActive() const {
     const auto* spectrum = findRow(kIdSpectrum);
     const auto* style = findRow(kIdSpectrumStyle);
     const auto* background = findRow(kIdSpectrumBackground);
-    return spectrum && spectrum->checked && style && style->selected == 2 && background &&
-           background->checked;
+    // 频谱行的可用态即当前配置显示器能否显示频谱（悬浮、低渲染等置灰但保留勾选），
+    // 不显示频谱时背景波浪不占用背景层。
+    return spectrum && spectrum->enabled && spectrum->checked && style &&
+           style->selected == 2 && background && background->checked;
 }
 
 bool SettingsSections::spectrumBackgroundAvailable() const {

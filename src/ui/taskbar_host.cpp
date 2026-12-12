@@ -3851,9 +3851,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestFrameAndFlush();
     }
 
-    // 进度背景实际生效条件：用户开启 && 背景波浪未占用背景 && 当前歌曲有时长
+    // 进度背景实际生效条件：用户开启 && 背景波浪未占用背景（频谱未显示时不占用）&& 当前歌曲有时长
     bool progressBackgroundActive() const {
-        return progressBackground_ && !backgroundWaveEnabled() && media.durationMs > 0;
+        return progressBackground_ && !(spectrumVisible_ && backgroundWaveEnabled()) &&
+               media.durationMs > 0;
     }
 
     void setProgressBackground(bool on) {
