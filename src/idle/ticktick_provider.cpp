@@ -345,7 +345,9 @@ IdleTaskInfo makeTask(const json& task, const std::string& today) {
 
     std::tm local{};
     bool hasTime = false;
-    if (parseIsoLocal(due, local, hasTime) && hasTime && localDate(due) == today) {
+    // 全天任务的截止时间为当天 00:00，全天有效，当天不算逾期。
+    if (!boolField(task, "isAllDay") && parseIsoLocal(due, local, hasTime) && hasTime &&
+        localDate(due) == today) {
         const std::time_t dueTime = std::mktime(&local);
         result.overdue = dueTime != static_cast<std::time_t>(-1) &&
                          dueTime < std::time(nullptr) && !result.completed;
