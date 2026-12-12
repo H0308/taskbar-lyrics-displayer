@@ -3736,7 +3736,7 @@ struct SettingsDialog::Impl {
         case WM_GETDLGCODE:
             return DLGC_WANTALLKEYS | DLGC_WANTTAB;
         case WM_CHAR:
-            if (slider_.state().open && wp >= L'0' && wp <= L'9')
+            if (slider_.state().open && ((wp >= L'0' && wp <= L'9') || wp == L'-'))
                 replaceSliderSelection(std::wstring(1, static_cast<wchar_t>(wp)));
             return 0;
         case WM_KEYDOWN:
