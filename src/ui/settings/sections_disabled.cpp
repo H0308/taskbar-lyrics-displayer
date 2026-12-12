@@ -416,12 +416,18 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为沉浸或 Dock 模式，不展开悬浮卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                            : L"沉浸模式和 Dock 模式不展开悬浮卡片，切换到内嵌或悬浮模式后可调整");
-        const bool mediaCard = checked(kIdHoverControls) && selected(kIdHoverControlStyle) == 1;
+        // 与可用态一致：歌词面板不展开媒体卡片，只有空闲内容卡片。
+        const bool mediaCard = state.editingMonitorHoverControlsEditable &&
+                               checked(kIdHoverControls) && selected(kIdHoverControlStyle) == 1;
         if (!state.idleTextEnabled && !state.quickStartEnabled && !state.tickTickEnabled &&
-            !mediaCard)
+            !mediaCard) {
+            if (editingLyricPanel)
+                return {{L"歌词面板不展开媒体卡片，需要开启"}, {{}, kIdIdleTextEnabled},
+                        {{}, kIdQuickStartEnabled}, {{}, kIdTickTickEnabled}, {L"之一"}};
             return {{L"没有可展开的卡片，需要将"}, {{}, kIdHoverControlStyle},
                     {L"设为「媒体卡片」，或开启"}, {{}, kIdIdleTextEnabled},
                     {{}, kIdQuickStartEnabled}, {{}, kIdTickTickEnabled}, {L"之一"}};
+        }
         if (id == kIdFloatingCardTrigger || id == kIdFloatingCardBackground)
             return {};
         return requireOption(kIdFloatingCardBackground, L"磨砂玻璃");
@@ -434,6 +440,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
         if (!state.editingMonitorSongTransitionAvailable) {
+            if (editingLyricPanel)
+                return say(multi
+                               ? L"当前配置的显示器为悬浮歌词面板，不播放切歌动画，也不展开媒体卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                               : L"悬浮歌词面板不播放切歌动画，也不展开媒体卡片；切换到其他悬浮样式或展示模式后可调整");
             if (!state.hoverControls)
                 return {{L"悬浮窗口不播放切歌动画，仅媒体卡片播放；需要先开启"},
                         {{}, kIdHoverControls}};

@@ -125,9 +125,9 @@ App::EditingMonitorScope App::editingMonitorScope() const {
         scope.enabled && !scope.layoutVertical && !floatingBar && !floatingPanel;
     scope.easterEggsAvailable = scope.enabled && !scope.layoutVertical && !scope.compact &&
                                 !scope.floatingCapsule && !floatingPanel;
-    // 悬浮窗口本身不做切歌动画，只有展开的媒体卡片播放。
+    // 悬浮窗口本身不做切歌动画，只有展开的媒体卡片播放；歌词面板不展开媒体卡片。
     scope.songTransitionAvailable =
-        scope.enabled && (!floatingMode || (settings_.hoverPlaybackControls_ &&
+        scope.enabled && (!floatingMode || (!floatingPanel && settings_.hoverPlaybackControls_ &&
                                             settings_.hoverControlStyle_ == HoverControlStyle::Popup));
     scope.spectrumAvailable = scope.enabled && !floatingMode &&
                               !(scope.vertical && mode != TaskbarViewMode::AppBar);
