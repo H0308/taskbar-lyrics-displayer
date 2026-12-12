@@ -334,6 +334,10 @@ void SettingsSections::updateMediaControlRowsEnabled() {
         inlineMode->enabled = horizontalInline && controls && controls->checked &&
                               state.hoverControlStyle == 0;
     }
+    // 歌词面板只属于媒体卡片：需要开启播放控件并选择「媒体卡片」。
+    if (auto* lyricPanel = findRow(kIdFloatingCardLyricPanel))
+        lyricPanel->enabled = inlineLayout && !minimal && controls && controls->checked &&
+                              state.hoverControlStyle == 1;
 }
 
 void SettingsSections::updateIdleAppsRowHeight() {
@@ -619,6 +623,8 @@ void SettingsSections::syncMediaControlRows(const SettingsState& s) {
         row->selected = std::clamp(s.inlineControlDisplayMode, 0, 1);
     if (auto* row = findRow(kIdShowOtherAppVolumes))
         row->checked = s.showOtherAppVolumes;
+    if (auto* row = findRow(kIdFloatingCardLyricPanel))
+        row->checked = s.floatingCardLyricPanel;
     updateMediaControlRowsEnabled();
 }
 

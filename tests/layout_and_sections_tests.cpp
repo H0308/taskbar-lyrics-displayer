@@ -140,6 +140,9 @@ TEST_CASE("media_popup_layout.idle_and_media_geometry_and_scroll_bounds") {
     EXPECT_TRUE(media.buttons[0].left < media.buttons[1].left);
     EXPECT_TRUE(media.buttons[1].left < media.buttons[2].left);
     EXPECT_TRUE(media.buttons[2].left < media.buttons[3].left);
+    // 歌词面板按钮在上一首左侧，与播放模式键以播放键为轴对称。
+    EXPECT_TRUE(media.lyricButton.right < media.buttons[0].left);
+    EXPECT_NEAR(160.0f - media.lyricButton.right, media.buttons[3].left - 160.0f, 1e-4);
     EXPECT_TRUE(media.track.right > media.track.left);
 }
 
@@ -360,6 +363,9 @@ TEST_CASE("settings_sections.disabled_row_reasons") {
     const auto cardTrigger = reasons.disabledReason(settings_ui::kIdFloatingCardTrigger);
     EXPECT_TRUE(cardTrigger.size() > 2u);
     EXPECT_EQ(cardTrigger[1].rowId, settings_ui::kIdHoverControlStyle);
+    EXPECT_FALSE(reasons.findRow(settings_ui::kIdFloatingCardLyricPanel)->enabled);
+    EXPECT_EQ(reasons.disabledReason(settings_ui::kIdFloatingCardLyricPanel)[1].rowId,
+              settings_ui::kIdHoverControls);
     EXPECT_TRUE(reasons.disabledReason(settings_ui::kIdSongInfo).empty());
 
     auto minimalState = reasons.state;
@@ -369,6 +375,8 @@ TEST_CASE("settings_sections.disabled_row_reasons") {
     EXPECT_EQ(simulate.size(), 3u);
     EXPECT_EQ(simulate[1].rowId, settings_ui::kIdRenderMode);
     EXPECT_EQ(reasons.disabledReason(settings_ui::kIdFloatingCardTrigger)[1].rowId,
+              settings_ui::kIdRenderMode);
+    EXPECT_EQ(reasons.disabledReason(settings_ui::kIdFloatingCardLyricPanel)[1].rowId,
               settings_ui::kIdRenderMode);
 }
 

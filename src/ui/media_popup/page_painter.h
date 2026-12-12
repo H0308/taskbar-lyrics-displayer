@@ -184,6 +184,12 @@ void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, f
 // 媒体页来源行以下的内容（封面、标题、宠物、进度与播放按钮）。
 void drawMediaBody(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                    bool useCachedLayers);
+// drawMediaBody 的两部分：播放按钮以上的歌曲信息与进度，以及播放按钮。
+// 歌词面板打开时只保留播放按钮。
+void drawMediaInfo(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
+                   bool useCachedLayers);
+void drawMediaButtons(const PagePaintContext& context, ID2D1DeviceContext* rt,
+                      const OverlayMediaInfo& content);
 void drawMediaSnapshot(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                        const OverlayMediaInfo& snapshot, bool useCachedLayers);
 void drawSourceIcon(const PagePaintContext& context, ID2D1DeviceContext* rt,

@@ -181,6 +181,8 @@ MediaPageLayout mediaPageLayout(float w, float origin, bool hasDuration, bool ha
         D2D1::RectF(w * 0.5f + 44.0f, buttonTop, w * 0.5f + 80.0f, buttonBottom),
         // 3 播放模式（下一首右侧）：与前三个按钮保持相同的 62 DIP 中心间距
         D2D1::RectF(w * 0.5f + 106.0f, buttonTop, w * 0.5f + 142.0f, buttonBottom)};
+    result.lyricButton =
+        D2D1::RectF(w * 0.5f - 142.0f, buttonTop, w * 0.5f - 106.0f, buttonBottom);
     result.source = D2D1::RectF(kMediaSourceTextLeftDip, kMediaSourceRowTopDip,
                                 kMediaSourceTextRightDip, kMediaSourceRowBottomDip);
     result.sourceHit = D2D1::RectF(8.0f, origin + 8.0f, 220.0f, origin + 40.0f);

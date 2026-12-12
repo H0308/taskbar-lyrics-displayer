@@ -34,6 +34,7 @@ struct TaskbarAppearance {
     IdleQuoteBackgroundScope idleQuoteBackgroundScope{};
     bool floatingCardFollowAlbum{};
     bool floatingCardAutoTextContrast{};
+    bool floatingCardLyricPanel{};
     AlbumCoverEffect albumCoverEffect{};
     SpectrumStyle spectrumStyle{};
     struct SpectrumColor {

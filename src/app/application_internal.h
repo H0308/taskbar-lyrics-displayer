@@ -730,6 +730,8 @@ private:
 
     void applyFloatingCardAutoTextContrast(bool on);
 
+    void applyFloatingCardLyricPanel(bool on);
+
     void applySongToastEnabled(bool on);
 
     void applySongToastDuration(int seconds);

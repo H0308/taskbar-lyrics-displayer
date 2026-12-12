@@ -182,6 +182,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/media_popup/media_page_painter.cpp
     src/ui/media_popup/idle_page_painter.cpp
     src/ui/media_popup/volume_panel.cpp
+    src/ui/media_popup/lyric_panel.cpp
     src/ui/taskbar/idle_background_renderer.cpp
     src/ui/taskbar/spectrum_renderer.cpp
     src/ui/taskbar/vinyl_renderer.cpp

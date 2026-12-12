@@ -226,6 +226,23 @@ bool sameLyrics(const std::vector<LyricLine>& a, const std::vector<LyricLine>& b
     return true;
 }
 
+// 媒体卡片歌词面板只需要行时间与原文，按值交给卡片线程。
+std::shared_ptr<const std::vector<MediaPopupLyricLine>>
+mediaPopupLyrics(const std::vector<LyricLine>& lyrics) {
+    auto lines = std::make_shared<std::vector<MediaPopupLyricLine>>();
+    lines->reserve(lyrics.size());
+    for (const auto& line : lyrics)
+        lines->push_back({line.ms, line.text});
+    return lines;
+}
+
+// 没有歌词时沿用宿主的状态文字（如“歌词加载中…”），歌曲信息类文字不作为提示。
+std::wstring mediaPopupLyricPlaceholder(const PresentationFrame& frame) {
+    if (!frame.lyrics.empty() || frame.statusTextIsTrackInfo || frame.statusText.empty())
+        return L"暂无歌词";
+    return frame.statusText;
+}
+
 // 这些位表示“需要重新处理什么”，不再分别由多个布尔量表达。它们不是
 // 生命周期阶段：阶段使用下面 RenderState 中的枚举表示，失效位只描述待处理工作。
 } // namespace
@@ -435,6 +452,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!appearance_ ||
             appearance_->floatingCardAutoTextContrast != value.floatingCardAutoTextContrast)
             setFloatingCardAutoTextContrast(value.floatingCardAutoTextContrast);
+        if (!appearance_ || appearance_->floatingCardLyricPanel != value.floatingCardLyricPanel)
+            mediaPopup.setLyricPanelEnabled(value.floatingCardLyricPanel);
     }
 
     void applyPlaybackVisualAppearance(const TaskbarAppearance& value) {
@@ -4313,13 +4332,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             vinyl_.resetClock(monotonicNowMs());
             updateVinylRotation();
             mediaPopup.beginPresentationUpdate();
-            mediaPopup.setProgress(patch.actualPositionMs);
+            mediaPopup.setProgress(patch.actualPositionMs, patch.currentLine);
             mediaPopup.setMedia(media, mediaPopupAvailable(isSessionVisible()));
             mediaPopup.setPresentationMode(scene_, mediaPopupAvailable(isSessionVisible()),
                                            popupUsesInlineStyle());
             mediaPopup.endPresentationUpdate();
         } else {
-            mediaPopup.setProgress(patch.actualPositionMs);
+            mediaPopup.setProgress(patch.actualPositionMs, patch.currentLine);
         }
         if (playingChanged) {
             // 悬浮控制按钮的播放/暂停图标随状态变化，直接提交一帧；弹窗自身
@@ -4431,7 +4450,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 先绘制旧歌曲、随后才收到本帧最新标题/歌手而在转场结束时跳变。
         mediaPopup.setPresentationMode(frame.scene, popupAvailable,
                                        popupUsesInlineStyle());
-        mediaPopup.setProgress(frame.actualPositionMs);
+        mediaPopup.setProgress(frame.actualPositionMs, frame.currentLine);
+        // 歌词面板数据放在进度之后提交，卡片按本帧当前行重置列表位置。
+        if (lyricsChanged || statusChanged)
+            mediaPopup.setLyrics(mediaPopupLyrics(frame.lyrics), mediaPopupLyricPlaceholder(frame));
         mediaPopup.endPresentationUpdate();
 
         frameRevision_ = frame.frameRevision;

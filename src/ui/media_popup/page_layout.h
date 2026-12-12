@@ -53,6 +53,8 @@ private:
 };
 struct MediaPageLayout {
     std::array<D2D1_RECT_F, 4> buttons;
+    // 歌词面板按钮：位于上一首左侧，与播放模式键对称；与 buttons 同为窗口客户区坐标。
+    D2D1_RECT_F lyricButton;
     D2D1_RECT_F source, sourceHit, title, artist, cover, track, timeLeft, timeRight;
     float petTop = kMediaPetLaneTopDip;
 };

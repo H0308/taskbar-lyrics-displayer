@@ -47,6 +47,7 @@ inline constexpr int kIdFloatingCardTrigger = 437;
 inline constexpr int kIdFloatingCardBackground = 418;
 inline constexpr int kIdFloatingCardFollowAlbum = 426;
 inline constexpr int kIdFloatingCardAutoTextContrast = 427;
+inline constexpr int kIdFloatingCardLyricPanel = 573;
 inline constexpr int kIdSongToast = 440;
 inline constexpr int kIdSongToastDuration = 441;
 inline constexpr int kIdSongToastSkipFullscreen = 442;

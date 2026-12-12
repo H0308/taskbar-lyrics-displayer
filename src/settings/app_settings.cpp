@@ -624,6 +624,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                 j.value("mediaPopupFollowAlbum", j.value("idleCardFollowAlbum", false)));
     floatingCardAutoTextContrast_ =
         j.value("floatingCardAutoTextContrast", j.value("mediaPopupAutoTextContrast", true));
+    floatingCardLyricPanel_ = j.value("floatingCardLyricPanel", false);
     songToastEnabled_ = j.value("songToast", false);
     songToastDurationSec_ = std::clamp(j.value("songToastDuration", 4), 1, 10);
     songToastSkipFullscreen_ = j.value("songToastSkipFullscreen", true);
@@ -1043,6 +1044,7 @@ nlohmann::json AppSettings::toJson() const {
         j["floatingCardBackgroundColor"] = static_cast<unsigned>(floatingCardBackgroundColor_);
     j["floatingCardFollowAlbum"] = floatingCardFollowAlbum_;
     j["floatingCardAutoTextContrast"] = floatingCardAutoTextContrast_;
+    j["floatingCardLyricPanel"] = floatingCardLyricPanel_;
     j.erase("mediaPopupTrigger");
     j.erase("mediaPopupBackground");
     j.erase("mediaPopupBackgroundColor");

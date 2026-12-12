@@ -726,6 +726,12 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onShowOtherAppVolumes)
             actions.onShowOtherAppVolumes(row->checked);
         break;
+    case kIdFloatingCardLyricPanel:
+        row->checked = !row->checked;
+        state.floatingCardLyricPanel = row->checked;
+        if (actions.onFloatingCardLyricPanel)
+            actions.onFloatingCardLyricPanel(row->checked);
+        break;
     case kIdTaskbarTheme:
         if (actions.onTaskbarTheme)
             actions.onTaskbarTheme(themeModeFromIndex(row->selected));

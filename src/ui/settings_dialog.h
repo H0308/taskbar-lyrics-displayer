@@ -129,6 +129,7 @@ struct SettingsState {
     COLORREF floatingCardBackgroundColor = RGB(255, 255, 255);
     bool floatingCardFollowAlbum = false; // 播放时磨砂背景颜色跟随当前专辑
     bool floatingCardAutoTextContrast = true; // 磨砂卡片自动适配文字颜色
+    bool floatingCardLyricPanel = false; // 媒体卡片控制行显示歌词面板按钮
     bool songToastEnabled = false;    // 切歌时在屏幕中下方弹出歌曲信息
     int songToastDurationSec = 4;     // 切歌弹窗停留秒数（1~10）
     bool songToastSkipFullscreen = true; // 前台有全屏应用时不弹出
@@ -279,6 +280,7 @@ struct SettingsActions {
     std::function<void(COLORREF)> onFloatingCardBackgroundColor;
     std::function<void(bool)> onFloatingCardFollowAlbum;
     std::function<void(bool)> onFloatingCardAutoTextContrast;
+    std::function<void(bool)> onFloatingCardLyricPanel;
     std::function<void(bool)> onSongToastEnabled;
     std::function<void(int)> onSongToastDuration;
     std::function<void(bool)> onSongToastSkipFullscreen;

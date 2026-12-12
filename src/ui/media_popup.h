@@ -48,6 +48,8 @@ public:
     void setAlbumGlowStatic(bool on);
     void setSongTransitionEnabled(bool on);
     void setSongTransitionStyle(SongTransitionStyle style);
+    // 歌词面板开关（设置「媒体卡片歌词面板」）；关闭时收起已打开的面板。
+    void setLyricPanelEnabled(bool enabled);
     void refreshTheme();
     // animateSongTransition 只由完整展示帧在确认切歌时传入；媒体字段异步补齐不触发转场。
     void setMedia(const OverlayMediaInfo& info, bool available,
@@ -61,7 +63,11 @@ public:
     // 组合面板，关闭后回到媒体卡片。
     // 内嵌控件展开时使用与无播放状态相同的组合页面。
     void setPresentationMode(DisplayScene scene, bool available, bool inlineControls);
-    void setProgress(int64_t positionMs);
+    // lyricLine 为宿主按当前歌词算出的行号，供歌词面板高亮与跟随。
+    void setProgress(int64_t positionMs, int lyricLine);
+    // 歌词面板的歌词与无歌词时的提示；宿主在完整展示帧中歌词或状态文字变化时提交。
+    void setLyrics(std::shared_ptr<const std::vector<MediaPopupLyricLine>> lines,
+                   const std::wstring& placeholder);
     void setAnchor(HWND anchor);
 
     void onAnchorEnter();
@@ -79,6 +85,7 @@ private:
     unsigned updateDepth_ = 0;
     std::vector<std::function<void()>> updateActions_;
     std::atomic<int64_t> pendingProgressMs_{-1};
+    std::atomic<int> pendingLyricLine_{-1};
     std::atomic<bool> progressDispatchQueued_{false};
     ULONGLONG lastEnqueueFailureLogMs_ = 0;
 };

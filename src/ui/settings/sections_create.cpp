@@ -401,6 +401,13 @@ void SettingsSections::createMediaControlRows() {
         state.hoverControls && !state.verticalTaskbar && state.hoverControlStyle == 0 &&
             !forcedHoverByMinimal,
         kRowTallH);
+    Row& lyricPanel = addRow(
+        kMediaPopupPage, kIdFloatingCardLyricPanel, ControlKind::Toggle, L"媒体卡片歌词面板",
+        L"在播放按钮左侧显示歌词按钮，点击展开歌词列表；播放器支持跳转进度时，点击歌词可跳到该句。",
+        40.0f, kRowTallH);
+    lyricPanel.checked = state.floatingCardLyricPanel;
+    lyricPanel.enabled = state.editingMonitorHoverControlsEditable && !minimal &&
+                         state.hoverControls && state.hoverControlStyle == 1;
     addHeader(kMediaPopupPage, L"音量");
     Row& showOtherAppVolumes = addRow(
         kMediaPopupPage, kIdShowOtherAppVolumes, ControlKind::Toggle, L"音量控制显示其他应用",
@@ -587,6 +594,7 @@ void SettingsSections::create() {
                          kIdDockResourcePlacement, kIdIdleQuote, kIdIdleCustomWelcome,
                          kIdIdleQuoteSource, kIdIdleQuoteRefreshInterval, kIdIdleQuoteAlignment,
                          kIdHoverControlStyle, kIdInlineControlDisplayMode,
+                         kIdFloatingCardLyricPanel,
                          kIdGenericSmtcFilterMode, kIdFloatingCardBackgroundColor,
                          kIdFloatingCardFollowAlbum, kIdSongToastDuration,
                          kIdSongToastSkipFullscreen, kIdFullscreenRenderModeMonitor,

@@ -6,6 +6,8 @@
 #include "ui/media_popup/page_layout.h"
 #include "ui/media_popup/page_painter.h"
 #include "ui/media_popup/volume_panel.h"
+#include "ui/media_popup/lyric_panel.h"
+#include "ui/taskbar/frame_scheduler.h"
 
 #include "graphics/pixel_luminance.h"
 #include "graphics/album_glow.h"
@@ -60,6 +62,10 @@ constexpr UINT_PTR kIdleSmoothScrollTimer = 10;
 constexpr UINT_PTR kAlbumGlowTimer = 11;
 constexpr UINT_PTR kSongOverlayTimer = 12;
 constexpr UINT_PTR kVolumePanelTimer = 13;
+constexpr UINT_PTR kLyricPanelTimer = 14;
+constexpr UINT_PTR kLyricFollowTimer = 16;
+// 歌词滚动的帧消息：由高精度定时器按显示器刷新率投递，只在滚动动画期间运行。
+constexpr UINT kLyricFrameMessage = WM_APP + 1;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
 constexpr UINT kOpenAnimationMs = 180;
@@ -83,6 +89,9 @@ constexpr float kVolumeSliderMs = 140.0f;
 // 音量面板打开/关闭：媒体内容与面板由 DComp 合成层交叉淡入淡出，面板伴随少量纵向位移
 constexpr float kVolumePanelMs = 180.0f;
 constexpr float kVolumePanelTravelDip = 8.0f;
+// 歌词面板：当前行变化时列表平滑滚动；手动滚动后停留 3 秒再回到当前行。
+constexpr float kLyricScrollMs = 260.0f;
+constexpr UINT kLyricFollowResumeMs = 3000;
 constexpr float kAlbumTintAlpha = 0.08f;
 
 
@@ -203,12 +212,38 @@ struct MediaPopup::Impl {
     AppVolumeList otherVolumes;
     std::function<void(OtherAppVolumeRequest)> onOtherAppVolume;
     bool volumePanelOn = false;   // 打开目标状态
+    bool volumePanelFromLyricPanel = false; // 本次打开由歌词面板切入，仅供转场旧层绘制
     float volumePanelScroll = 0.0f;
     int volumePanelDrag = kVolumeRowNone; // 拖动中的行（与 volumeDragging 同时置位）
     std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> volumePanelIcons;
     std::vector<std::shared_ptr<const std::vector<uint8_t>>> volumePanelIconSources;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtVolumeName;
     Microsoft::WRL::ComPtr<IDWriteInlineObject> volumeNameTrimmingSign;
+    // 歌词面板：开启「媒体卡片歌词面板」时由控制行左侧按钮打开，只属于媒体页，隐藏即收起。
+    bool lyricPanelEnabled = false;
+    bool lyricPanelOn = false; // 打开目标状态
+    media_popup_detail::LayerTransition lyricPanelTransition;
+    std::shared_ptr<const std::vector<MediaPopupLyricLine>> lyricLines;
+    std::wstring lyricPlaceholder = L"暂无歌词";
+    int currentLyricLine = -1;
+    float lyricScroll = 0.0f;
+    float lyricScrollFrom = 0.0f;
+    float lyricScrollTo = 0.0f;
+    uint64_t lyricScrollStartMs = 0; // runtime_log::uiTimeMs；0 表示没有进行中的滚动动画
+    taskbar_detail::FrameScheduler lyricFrames;
+    bool lyricFramesRunning = false;
+    double lyricFrameMs = 0.0; // 帧间隔缓存；显示器或 DPI 变化后清零重新读取
+    bool lyricManualScroll = false;   // 手动滚动后暂停跟随，kLyricFollowTimer 到期恢复
+    int hoverLyricLine = -1;
+    int pressedLyricLine = -1;
+    bool hoverLyricButton = false;
+    bool pressedLyricButton = false;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtLyric;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtLyricCurrent;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject> lyricTrimmingSign;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject> lyricCurrentTrimmingSign;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushLyricEdgeFade;
+    media_popup_paint::LyricIconGeometry lyricIcon;
     D2D1_RECT_F pageArrowRect{};     // 屏幕客户区坐标，供完整按钮区域命中
     D2D1_RECT_F copyRect{};          // 屏幕客户区坐标，供每日一言复制按钮命中
     OverlayMediaInfo media;
@@ -682,6 +717,13 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kCopyFeedbackTimer);
         KillTimer(hwnd, kAlbumGlowTimer);
         KillTimer(hwnd, kSongOverlayTimer);
+        stopLyricFrames();
+        KillTimer(hwnd, kLyricFollowTimer);
+        if (lyricScrollStartMs != 0) {
+            lyricScroll = lyricScrollTo;
+            lyricScrollStartMs = 0;
+        }
+        lyricManualScroll = false;
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         visibility.finishOpen();
@@ -713,10 +755,14 @@ struct MediaPopup::Impl {
         stopLayerTransition(volumePanelTransition, kVolumePanelTimer);
     }
 
+    void stopLyricPanelTransition() {
+        stopLayerTransition(lyricPanelTransition, kLyricPanelTimer);
+    }
+
     // 任一合成层转场进行中：主表面保持上一张完整卡片，逐帧状态冻结到收尾交接。
     bool layerTransitionActive() const {
         return categoryTransition.active() || quickExpandTransition.active() ||
-               volumePanelTransition.active();
+               volumePanelTransition.active() || lyricPanelTransition.active();
     }
 
     void releaseDeviceResources() {
@@ -728,6 +774,7 @@ struct MediaPopup::Impl {
         stopCategoryTransition();
         stopQuickExpandTransition();
         stopVolumePanelTransition();
+        stopLyricPanelTransition();
         releaseVisualResources();
         pet.discardDeviceResources();
         themeDirty = true;
@@ -799,6 +846,12 @@ struct MediaPopup::Impl {
         fmtArtist.Reset();
         volumeNameTrimmingSign.Reset();
         fmtVolumeName.Reset();
+        lyricTrimmingSign.Reset();
+        lyricCurrentTrimmingSign.Reset();
+        fmtLyric.Reset();
+        fmtLyricCurrent.Reset();
+        brushLyricEdgeFade.Reset();
+        lyricIcon = {};
         fmtIcon.Reset();
         fmtIdleHeader.Reset();
         fmtIdleQuote.Reset();
@@ -960,6 +1013,38 @@ struct MediaPopup::Impl {
                 FAILED(fmtVolumeName->SetTrimming(&volumeNameTrimming,
                                                   volumeNameTrimmingSign.Get()))) {
                 releaseDrawingResources(L"volume-name-format-failed");
+                return false;
+            }
+            // 歌词面板两种字重同字号，当前行加粗时行高不变；可视区上下边缘渐隐，
+            // 渐变端点在绘制时按面板实际高度设置。
+            auto createLyricFormat = [&](DWRITE_FONT_WEIGHT weight,
+                                         Microsoft::WRL::ComPtr<IDWriteTextFormat>& format,
+                                         Microsoft::WRL::ComPtr<IDWriteInlineObject>& sign) {
+                DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+                return createTextFormat(fluent::font_sizes::mediaPopup::lyric, weight, format) &&
+                       SUCCEEDED(format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)) &&
+                       SUCCEEDED(renderer.dwrite()->CreateEllipsisTrimmingSign(format.Get(),
+                                                                               &sign)) &&
+                       SUCCEEDED(format->SetTrimming(&trimming, sign.Get()));
+            };
+            const D2D1_GRADIENT_STOP lyricFadeStops[] = {
+                {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
+                {0.12f, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
+                {0.88f, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
+                {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
+            };
+            Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> lyricFadeStopCollection;
+            if (!createLyricFormat(DWRITE_FONT_WEIGHT_NORMAL, fmtLyric, lyricTrimmingSign) ||
+                !createLyricFormat(DWRITE_FONT_WEIGHT_SEMI_BOLD, fmtLyricCurrent,
+                                   lyricCurrentTrimmingSign) ||
+                FAILED(rt->CreateGradientStopCollection(lyricFadeStops, _countof(lyricFadeStops),
+                                                        &lyricFadeStopCollection)) ||
+                FAILED(rt->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.0f, 0.0f),
+                                                        D2D1::Point2F(0.0f, 1.0f)),
+                    lyricFadeStopCollection.Get(), &brushLyricEdgeFade)) ||
+                !media_popup_paint::createLyricIcon(factory, lyricIcon)) {
+                releaseDrawingResources(L"lyric-panel-resources-failed");
                 return false;
             }
         }
@@ -1745,7 +1830,11 @@ struct MediaPopup::Impl {
         if (volumePanelTransition.active())
             finishLayerTransition(volumePanelTransition, kVolumePanelTimer);
         volumePanelOn = !volumePanelOn;
+        // 两个面板互斥：打开音量面板时歌词面板直接收起，转场旧层改为绘制歌词列表，
+        // 避免先闪回歌曲信息。
+        volumePanelFromLyricPanel = volumePanelOn && lyricPanelOn;
         if (volumePanelOn) {
+            closeLyricPanelImmediate();
             volumePanelScroll = 0.0f;
             hoverButton = -1;
             pressedButton = -1;
@@ -1850,7 +1939,14 @@ struct MediaPopup::Impl {
             return false;
         }
         if (auto* dc = renderer.beginTransitionLayerDraw(0)) {
-            media_popup_paint::drawMediaBody(pagePaintContext(), dc, w, false);
+            if (volumePanelFromLyricPanel) {
+                drawLyricPanelContent(dc, w);
+                media_popup_paint::drawMediaButtons(pagePaintContext(), dc, media);
+            } else {
+                media_popup_paint::drawMediaBody(pagePaintContext(), dc, w, false);
+            }
+            drawLyricToggle(dc);
+            volumePanelFromLyricPanel = false;
             if (!renderer.endTransitionLayerDraw(0, dc))
                 return false;
         } else {
@@ -1879,6 +1975,293 @@ struct MediaPopup::Impl {
                                              durationSec))
             return false;
         volumePanelTransition.markComposited();
+        renderer.commit();
+        return true;
+    }
+
+    // ---- 歌词面板 ----
+    // 打开中或正在关闭的转场期间，歌曲信息与进度条不响应点击，也不播放切歌转场。
+    bool lyricPanelBlocksMedia() const {
+        return lyricPanelOn || lyricPanelTransition.active();
+    }
+
+    std::size_t lyricLineCount() const { return lyricLines ? lyricLines->size() : 0; }
+
+    std::span<const MediaPopupLyricLine> lyricLineSpan() const {
+        return lyricLines ? std::span<const MediaPopupLyricLine>(*lyricLines)
+                          : std::span<const MediaPopupLyricLine>();
+    }
+
+    // 只有能跳转进度的播放器允许点击歌词，判定与进度条一致。
+    bool lyricSeekAvailable() const {
+        return available && media.canSeek && media.durationMs > 0;
+    }
+
+    media_popup_detail::LyricPanelLayout currentLyricPanelLayout() const {
+        return lyricPanelLayout(kPopupWidthDip, mediaLayout_.buttons[1].top - cardOriginDip);
+    }
+
+    bool lyricPanelInteractive() const {
+        return lyricPanelOn && !layerTransitionActive() && currentPage() == PopupPage::Media;
+    }
+
+    bool pointInLyricPanel(float x, float y) const {
+        return lyricPanelInteractive() &&
+               contains(currentLyricPanelLayout().list, x, y - cardOriginDip);
+    }
+
+    // 可点击跳转的歌词行；y 为客户区坐标。
+    int hitLyricLine(float x, float y) const {
+        if (!lyricPanelInteractive() || !lyricSeekAvailable())
+            return -1;
+        return lyricRowAt(currentLyricPanelLayout(), lyricLineCount(), x, y - cardOriginDip,
+                          lyricScroll);
+    }
+
+    bool hitLyricButton(float x, float y) const {
+        return lyricPanelEnabled && available && !categoryTransition.active() &&
+               currentPage() == PopupPage::Media && !volumePanelBlocksMedia() &&
+               contains(mediaLayout_.lyricButton, x, y);
+    }
+
+    void refreshLyricHover() {
+        POINT point{};
+        int line = -1;
+        if (hwnd && cursorInsidePopupCard() && GetCursorPos(&point) &&
+            ScreenToClient(hwnd, &point))
+            line = hitLyricLine(clientDipX(point.x), clientDipY(point.y));
+        hoverLyricLine = line;
+    }
+
+    void setLyricScrollTarget(float target, bool animate) {
+        target = std::clamp(target, 0.0f, lyricMaxScroll(lyricLineCount()));
+        if (!animate || !clientAnimations || !hwnd || !lyricPanelOn || !visibility.visible() ||
+            visibility.animating() || std::fabs(target - lyricScroll) < 0.5f) {
+            lyricScroll = target;
+            lyricScrollStartMs = 0;
+            stopLyricFrames();
+            return;
+        }
+        lyricScrollFrom = lyricScroll;
+        lyricScrollTo = target;
+        lyricScrollStartMs = runtime_log::uiTimeMs();
+        startLyricFrames();
+    }
+
+    // 滚动节拍跟随卡片所在显示器的刷新率；读取失败时按 60Hz。
+    double lyricFrameInterval() {
+        if (lyricFrameMs > 0.0)
+            return lyricFrameMs;
+        lyricFrameMs = 1000.0 / 60.0;
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        if (hwnd &&
+            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) &&
+            EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
+            (mode.dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency >= 24)
+            lyricFrameMs = 1000.0 / static_cast<double>(mode.dmDisplayFrequency);
+        return lyricFrameMs;
+    }
+
+    void startLyricFrames() {
+        if (!hwnd)
+            return;
+        if (lyricFramesRunning) {
+            lyricFrames.setInterval(lyricFrameInterval());
+            return;
+        }
+        lyricFramesRunning = lyricFrames.start(hwnd, kLyricFrameMessage, lyricFrameInterval());
+        if (!lyricFramesRunning) {
+            // 高精度定时器不可用时直接落到目标位置，不退回低精度动画。
+            lyricScroll = lyricScrollTo;
+            lyricScrollStartMs = 0;
+        }
+    }
+
+    void stopLyricFrames() {
+        if (!lyricFramesRunning)
+            return;
+        lyricFrames.stop();
+        lyricFramesRunning = false;
+        MSG message{};
+        while (hwnd &&
+               PeekMessageW(&message, hwnd, kLyricFrameMessage, kLyricFrameMessage, PM_REMOVE)) {
+        }
+    }
+
+    void advanceLyricScroll() {
+        if (lyricScrollStartMs == 0) {
+            stopLyricFrames();
+            return;
+        }
+        const float t = std::clamp(
+            static_cast<float>(runtime_log::uiTimeMs() - lyricScrollStartMs) / kLyricScrollMs,
+            0.0f, 1.0f);
+        const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+        lyricScroll = lyricScrollFrom + (lyricScrollTo - lyricScrollFrom) * eased;
+        if (t >= 1.0f) {
+            lyricScroll = lyricScrollTo;
+            lyricScrollStartMs = 0;
+            stopLyricFrames();
+        }
+        refreshLyricHover();
+        renderOrDefer();
+    }
+
+    void followCurrentLyric(bool animate) {
+        if (!lyricManualScroll)
+            setLyricScrollTarget(lyricScrollForLine(currentLyricLine), animate);
+    }
+
+    // 返回是否需要重绘歌词面板。
+    bool applyLyricLine(int line) {
+        if (line == currentLyricLine)
+            return false;
+        currentLyricLine = line;
+        if (!lyricPanelOn)
+            return false;
+        followCurrentLyric(true);
+        return true;
+    }
+
+    void scrollLyricsBy(float delta) {
+        if (!hwnd || lyricLineCount() == 0)
+            return;
+        lyricManualScroll = true;
+        const float base = lyricScrollStartMs != 0 ? lyricScrollTo : lyricScroll;
+        setLyricScrollTarget(base + delta, true);
+        SetTimer(hwnd, kLyricFollowTimer, kLyricFollowResumeMs, nullptr);
+        refreshLyricHover();
+        renderOrDefer();
+    }
+
+    void resumeLyricFollow() {
+        if (hwnd)
+            KillTimer(hwnd, kLyricFollowTimer);
+        if (!lyricManualScroll)
+            return;
+        lyricManualScroll = false;
+        followCurrentLyric(true);
+        renderOrDefer();
+    }
+
+    void resetLyricScrollState() {
+        stopLyricFrames();
+        if (hwnd)
+            KillTimer(hwnd, kLyricFollowTimer);
+        lyricScrollStartMs = 0;
+        lyricManualScroll = false;
+        hoverLyricLine = -1;
+        pressedLyricLine = -1;
+        lyricScroll = std::clamp(lyricScrollForLine(currentLyricLine), 0.0f,
+                                 lyricMaxScroll(lyricLineCount()));
+    }
+
+    void toggleLyricPanel() {
+        // 再次点击时先把上一目标交接到主表面，再从该状态反向转场。
+        if (lyricPanelTransition.active())
+            finishLayerTransition(lyricPanelTransition, kLyricPanelTimer);
+        lyricPanelOn = !lyricPanelOn;
+        resetLyricScrollState();
+        if (lyricPanelOn) {
+            // 面板覆盖歌曲信息，进行中的切歌覆盖层与根动画直接结束。
+            songTransitionPending = false;
+            cancelSongAnimation();
+        }
+        runtime_log::writef(L"[action][media-popup] lyric-panel %s lines=%zu",
+                            lyricPanelOn ? L"open" : L"close", lyricLineCount());
+        if (!clientAnimations || !hwnd || !visibility.visible() || visibility.animating()) {
+            renderOrDefer();
+            return;
+        }
+        lyricPanelTransition.begin();
+        SetTimer(hwnd, kLyricPanelTimer, static_cast<UINT>(kVolumePanelMs) + 32, nullptr);
+        render();
+    }
+
+    // 不经过渡收起（翻页、隐藏、打开音量面板、关闭设置）。
+    void closeLyricPanelImmediate() {
+        lyricPanelOn = false;
+        hoverLyricButton = false;
+        pressedLyricButton = false;
+        stopLyricPanelTransition();
+        resetLyricScrollState();
+    }
+
+    void drawLyricPanelContent(ID2D1DeviceContext* rt, float w) {
+        const auto layout = lyricPanelLayout(w, mediaLayout_.buttons[1].top - cardOriginDip);
+        media_popup_paint::drawLyricPanel(
+            pagePaintContext(), rt,
+            {layout, lyricLineSpan(), lyricPlaceholder, fmtLyric.Get(), fmtLyricCurrent.Get(),
+             brushLyricEdgeFade.Get(), lyricScroll, currentLyricLine, hoverLyricLine,
+             pressedLyricLine});
+    }
+
+    void drawLyricToggle(ID2D1DeviceContext* rt) {
+        if (!lyricPanelEnabled)
+            return;
+        const auto& hit = mediaLayout_.lyricButton;
+        media_popup_paint::drawLyricButton(
+            pagePaintContext(), rt,
+            D2D1::RectF(hit.left, hit.top - cardOriginDip, hit.right, hit.bottom - cardOriginDip),
+            available, lyricPanelOn, hoverLyricButton, pressedLyricButton, lyricIcon);
+    }
+
+    // 歌词面板转场：固定背景层为卡片底板、来源行、音量图标、翻页箭头与播放按钮；层 0 为
+    // 歌曲信息与进度，层 1 为歌词列表。交叉淡入淡出方式与音量面板一致，播放按钮保持不动。
+    bool startLyricPanelLayerTransition(float w) {
+        if (!hwnd || cardWidthPx <= 0 || cardHeightPx <= 0 ||
+            !renderer.ensureTransitionLayers(cardWidthPx, cardHeightPx, cardWidthPx,
+                                             cardHeightPx, kPopupCornerDip * scale()))
+            return false;
+        const float s = scale();
+        const float baseY = cardOriginDip * s;
+        if (!renderer.ensureTransitionBackdrop(cardWidthPx, cardHeightPx, baseY,
+                                               kPopupCornerDip * s))
+            return false;
+        if (auto* dc = renderer.beginTransitionBackdropDraw()) {
+            drawCardBackground(dc, w, popupHeightDip(), PopupPage::Media, false);
+            media_popup_paint::drawSource(pagePaintContext(), dc);
+            drawVolumeControl(dc, w, PopupPage::Media, false);
+            drawPageArrow(dc, w, PopupPage::Media, false);
+            media_popup_paint::drawMediaButtons(pagePaintContext(), dc, media);
+            drawLyricToggle(dc);
+            if (!renderer.endTransitionBackdropDraw(dc))
+                return false;
+        } else {
+            return false;
+        }
+        if (auto* dc = renderer.beginTransitionLayerDraw(0)) {
+            media_popup_paint::drawMediaInfo(pagePaintContext(), dc, w, false);
+            if (!renderer.endTransitionLayerDraw(0, dc))
+                return false;
+        } else {
+            return false;
+        }
+        if (auto* dc = renderer.beginTransitionLayerDraw(1)) {
+            drawLyricPanelContent(dc, w);
+            if (!renderer.endTransitionLayerDraw(1, dc))
+                return false;
+        } else {
+            return false;
+        }
+
+        renderer.commit();
+        renderer.waitForCommitCompletion();
+        const bool opening = lyricPanelOn;
+        const float travel = kVolumePanelTravelDip * s;
+        const float durationSec = kVolumePanelMs / 1000.0f;
+        if (!renderer.showTransitionBackdrop() ||
+            !renderer.animateTransitionLayer(0, baseY, baseY, opening ? 1.0f : 0.0f,
+                                             opening ? 0.0f : 1.0f, durationSec) ||
+            !renderer.animateTransitionLayer(1, opening ? baseY + travel : baseY,
+                                             opening ? baseY : baseY + travel,
+                                             opening ? 0.0f : 1.0f, opening ? 1.0f : 0.0f,
+                                             durationSec))
+            return false;
+        lyricPanelTransition.markComposited();
         renderer.commit();
         return true;
     }
@@ -1949,8 +2332,16 @@ struct MediaPopup::Impl {
         if (page == PopupPage::Media && !oldLayer && volumePanelOn) {
             media_popup_paint::drawSource(pagePaintContext(), rt);
             drawVolumePanelContent(rt, w);
+        } else if (page == PopupPage::Media && !oldLayer && lyricPanelOn) {
+            // 歌词面板替换歌曲信息与进度，播放按钮保留。
+            media_popup_paint::drawSource(pagePaintContext(), rt);
+            drawLyricPanelContent(rt, w);
+            media_popup_paint::drawMediaButtons(pagePaintContext(), rt, media);
+            drawLyricToggle(rt);
         } else {
             drawPageContent(rt, w, page, oldLayer, updateHitTest, useCachedLayers);
+            if (page == PopupPage::Media)
+                drawLyricToggle(rt);
         }
         if (page == PopupPage::Media)
             drawVolumeControl(rt, w, page, updateHitTest);
@@ -2434,7 +2825,8 @@ struct MediaPopup::Impl {
         // 合成层已经覆盖卡片时保留主表面；状态会在转场收尾时统一预绘制并交接。
         if ((categoryTransition.active() && categoryTransition.hasLayers()) ||
             (quickExpandTransition.active() && quickExpandTransition.hasLayers()) ||
-            (volumePanelTransition.active() && volumePanelTransition.hasLayers()))
+            (volumePanelTransition.active() && volumePanelTransition.hasLayers()) ||
+            (lyricPanelTransition.active() && lyricPanelTransition.hasLayers()))
             return true;
         if (presentationUpdateDepth > 0) {
             presentationUpdatePending = true;
@@ -2540,13 +2932,21 @@ struct MediaPopup::Impl {
             stopVolumePanelTransition();
             return render();
         }
+        if (lyricPanelTransition.active() && !lyricPanelTransition.hasLayers() &&
+            !startLyricPanelLayerTransition(w)) {
+            stopLyricPanelTransition();
+            return render();
+        }
         const bool categoryLayersCoverCard =
             categoryTransition.active() && categoryTransition.hasLayers();
         const bool quickExpandLayersCoverCard =
             quickExpandTransition.active() && quickExpandTransition.hasLayers();
         const bool volumePanelLayersCoverCard =
             volumePanelTransition.active() && volumePanelTransition.hasLayers();
-        if (categoryLayersCoverCard || quickExpandLayersCoverCard || volumePanelLayersCoverCard) {
+        const bool lyricPanelLayersCoverCard =
+            lyricPanelTransition.active() && lyricPanelTransition.hasLayers();
+        if (categoryLayersCoverCard || quickExpandLayersCoverCard || volumePanelLayersCoverCard ||
+            lyricPanelLayersCoverCard) {
             idleScrollView.setVisible(false);
             return true;
         }
@@ -2657,15 +3057,16 @@ struct MediaPopup::Impl {
         render();
     }
 
-    void applyProgress(int64_t nextPositionMs) {
+    void applyProgress(int64_t nextPositionMs, int lyricLine) {
         nextPositionMs = std::max<int64_t>(nextPositionMs, 0);
+        const bool lyricLineChanged = applyLyricLine(lyricLine);
         // 层转场期间新页内容承载在静态合成层快照上：进度只挂起不应用，
         // 由 finishLayerTransition 在撤层交接后再落到 positionMs 并重绘。
         if (layerTransitionActive()) {
             deferredPositionMs = nextPositionMs;
             return;
         }
-        if (positionMs == nextPositionMs)
+        if (positionMs == nextPositionMs && !lyricLineChanged)
             return;
         positionMs = nextPositionMs;
         // 每日一言/快捷启动页不展示播放进度，仅保留状态供切回媒体页使用，不触发重绘。
@@ -2710,6 +3111,8 @@ struct MediaPopup::Impl {
     }
 
     void reposition() {
+        // 卡片可能换到刷新率不同的显示器，下次滚动重新读取帧间隔。
+        lyricFrameMs = 0.0;
         if (!hwnd || !anchor || !IsWindow(anchor))
             return;
         RECT anchorRect{};
@@ -2857,7 +3260,7 @@ struct MediaPopup::Impl {
         const float localY = y - cardOriginDip;
         return available && media.canSeek && media.durationMs > 0 &&
                currentPage() == PopupPage::Media && !categoryTransition.active() &&
-               !volumePanelBlocksMedia() &&
+               !volumePanelBlocksMedia() && !lyricPanelBlocksMedia() &&
                track.right > track.left && x >= track.left && x <= track.right &&
                localY >= track.top - 5.0f && localY <= track.bottom + 5.0f;
     }
@@ -2955,8 +3358,9 @@ struct MediaPopup::Impl {
         const PopupPage from = currentPage();
         if (from == target)
             return;
-        // 音量面板只属于媒体页，翻页前直接关闭，转场快照按普通媒体页绘制。
+        // 音量面板与歌词面板只属于媒体页，翻页前直接关闭，转场快照按普通媒体页绘制。
         closeVolumePanelImmediate();
+        closeLyricPanelImmediate();
 
         if (from == PopupPage::Idle) {
             idleScrollOffset = idleScrollView.offset();
@@ -3421,7 +3825,8 @@ struct MediaPopup::Impl {
 
     void hideAnimated() {
         if (!visibility.visible() || visibility.closing() || categoryTransition.active() ||
-            quickExpandTransition.active() || volumePanelTransition.active())
+            quickExpandTransition.active() || volumePanelTransition.active() ||
+            lyricPanelTransition.active())
             return;
         idleScrollOffset = idleScrollView.offset();
         idleScrollView.stop();
@@ -3534,6 +3939,8 @@ struct MediaPopup::Impl {
         volumePanelOn = false;
         volumePanelScroll = 0.0f;
         otherVolumes.reset();
+        // 歌词面板不记忆打开状态，隐藏即收起。
+        closeLyricPanelImmediate();
         hoverVolume = false;
         pressedVolume = false;
         hoverIdleApp = -1;
@@ -3560,6 +3967,22 @@ struct MediaPopup::Impl {
         switch (msg) {
         case WM_CREATE:
             return 0;
+        case kLyricFrameMessage:
+            lyricFrames.acknowledge();
+            if (!lyricFramesRunning)
+                return 0;
+            // 开合动画或隐藏时直接落到目标位置；层转场期间等待撤层后继续推进。
+            if (visibility.animating() || !visibility.visible()) {
+                if (lyricScrollStartMs != 0) {
+                    lyricScroll = lyricScrollTo;
+                    lyricScrollStartMs = 0;
+                }
+                stopLyricFrames();
+                return 0;
+            }
+            if (!layerTransitionActive())
+                advanceLyricScroll();
+            return 0;
         case WM_SETCURSOR:
             if (LOWORD(lp) == HTCLIENT) {
                 POINT point{};
@@ -3572,6 +3995,8 @@ struct MediaPopup::Impl {
                          kVolumeRowNone ||
                      hitVolumePanelIcon(clientDipX(point.x), clientDipY(point.y)) !=
                          kVolumeRowNone ||
+                     hitLyricButton(clientDipX(point.x), clientDipY(point.y)) ||
+                     hitLyricLine(clientDipX(point.x), clientDipY(point.y)) >= 0 ||
                      hitPageArrow(clientDipX(point.x), clientDipY(point.y)) ||
                      hitCopy(clientDipX(point.x), clientDipY(point.y)) ||
                      hitIdleQuickExpand(clientDipX(point.x), clientDipY(point.y)) ||
@@ -3627,10 +4052,15 @@ struct MediaPopup::Impl {
             const int button = hitButton(mx, my);
             const bool volHover = hitVolumeIcon(mx, my) || hitVolumeSlider(mx, my);
             const bool arrow = hitPageArrow(mx, my);
-            if (button != hoverButton || volHover != hoverVolume || arrow != hoverPageArrow) {
+            const bool lyricButton = hitLyricButton(mx, my);
+            const int lyricLine = hitLyricLine(mx, my);
+            if (button != hoverButton || volHover != hoverVolume || arrow != hoverPageArrow ||
+                lyricButton != hoverLyricButton || lyricLine != hoverLyricLine) {
                 hoverButton = button;
                 hoverVolume = volHover;
                 hoverPageArrow = arrow;
+                hoverLyricButton = lyricButton;
+                hoverLyricLine = lyricLine;
                 renderOrDefer();
             }
             return 0;
@@ -3638,6 +4068,8 @@ struct MediaPopup::Impl {
         case WM_MOUSELEAVE:
             hoverButton = -1;
             hoverVolume = false;
+            hoverLyricButton = false;
+            hoverLyricLine = -1;
             if (!volumeDragging)
                 syncVolumePanelFrozen(false);
             hoverIdleApp = -1;
@@ -3731,6 +4163,20 @@ struct MediaPopup::Impl {
             }
             if (hitVolumeIcon(x, y)) {
                 pressedVolume = true;
+                SetCapture(hwnd);
+                renderOrDefer();
+                return 0;
+            }
+            if (hitLyricButton(x, y)) {
+                pressedLyricButton = true;
+                SetCapture(hwnd);
+                renderOrDefer();
+                return 0;
+            }
+            // 歌词行按下只记录，松开仍在同一行时才跳转，避免滚动浏览时误触。
+            if (const int line = hitLyricLine(x, y); line >= 0) {
+                pressedLyricLine = line;
+                pressedControlSessionGeneration = media.sessionGeneration;
                 SetCapture(hwnd);
                 renderOrDefer();
                 return 0;
@@ -3884,6 +4330,33 @@ struct MediaPopup::Impl {
                 renderOrDefer();
                 return 0;
             }
+            if (pressedLyricButton) {
+                pressedLyricButton = false;
+                if (GetCapture() == hwnd)
+                    ReleaseCapture();
+                if (hitLyricButton(x, y))
+                    toggleLyricPanel();
+                else
+                    renderOrDefer();
+                return 0;
+            }
+            if (pressedLyricLine >= 0) {
+                const int pressed = pressedLyricLine;
+                const auto pressedSession = pressedControlSessionGeneration;
+                pressedLyricLine = -1;
+                if (GetCapture() == hwnd)
+                    ReleaseCapture();
+                renderOrDefer();
+                if (pressed == hitLyricLine(x, y) && onControl &&
+                    pressedSession == media.sessionGeneration &&
+                    static_cast<size_t>(pressed) < lyricLineCount()) {
+                    const int64_t target = (*lyricLines)[static_cast<size_t>(pressed)].ms;
+                    // 跳转后恢复跟随，列表随新进度滚到所点的行。
+                    resumeLyricFollow();
+                    onControl(MediaControl::Seek, pressedSession, std::max<int64_t>(target, 0));
+                }
+                return 0;
+            }
             const bool source = hitSource(x, y);
             const int button = source ? -1 : hitButton(x, y);
             const int pressed = pressedButton;
@@ -3918,6 +4391,11 @@ struct MediaPopup::Impl {
                     scrollIdleBy(-static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) /
                                  WHEEL_DELTA * 32.0f);
                 }
+                return 0;
+            }
+            if (pointInLyricPanel(x, y)) {
+                scrollLyricsBy(-static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA *
+                               kLyricRowHeightDip);
                 return 0;
             }
             if (volumePanelInteractive() && pointInVolumePanel(y)) {
@@ -3973,6 +4451,8 @@ struct MediaPopup::Impl {
             pressedSource = false;
             pressedSourceAppUserModelId.clear();
             pressedVolume = false;
+            pressedLyricButton = false;
+            pressedLyricLine = -1;
             pressedIdleApp = -1;
             pressedIdleTask = -1;
             pressedIdleTaskCheckbox = -1;
@@ -4077,6 +4557,8 @@ struct MediaPopup::Impl {
             } else if (wp == kSongOverlayTimer) {
                 KillTimer(hwnd, kSongOverlayTimer);
                 finishSongOverlay();
+            } else if (wp == kLyricFollowTimer) {
+                resumeLyricFollow();
             } else if (wp == kAlbumGlowTimer) {
                 if (visibility.animating() || !visibility.visible()) {
                     KillTimer(hwnd, kAlbumGlowTimer);
@@ -4092,11 +4574,12 @@ struct MediaPopup::Impl {
                 renderOrDefer();
                 updateAlbumGlowTimer();
             } else if (wp == kIdleQuickExpandTimer || wp == kCategoryTimer ||
-                       wp == kVolumePanelTimer) {
+                       wp == kVolumePanelTimer || wp == kLyricPanelTimer) {
                 // 合成器动画已到终点并静止：先隐藏着预绘制最终页面，再撤层完成交接。
                 KillTimer(hwnd, wp);
                 auto& transition = wp == kIdleQuickExpandTimer ? quickExpandTransition
                                    : wp == kVolumePanelTimer   ? volumePanelTransition
+                                   : wp == kLyricPanelTimer    ? lyricPanelTransition
                                                                : categoryTransition;
                 if (transition.active()) {
                     finishLayerTransition(transition, wp);
@@ -4438,6 +4921,19 @@ void MediaPopup::setSongTransitionStyle(SongTransitionStyle style) {
     enqueue([=, this] { impl_->setSongTransitionStyle(style); });
 }
 
+void MediaPopup::setLyricPanelEnabled(bool enabled) {
+    enqueue([=, this] {
+        auto& impl = *impl_;
+        if (impl.lyricPanelEnabled == enabled)
+            return;
+        impl.lyricPanelEnabled = enabled;
+        if (!enabled)
+            impl.closeLyricPanelImmediate();
+        if (impl.visibility.visible() && !impl.idleMode)
+            impl.renderOrDefer();
+    });
+}
+
 void MediaPopup::setAlbumGlowStatic(bool on) {
     enqueue([=, this]() mutable {
         if (impl_->albumGlowStatic == on)
@@ -4490,6 +4986,10 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
                 impl_->pressedButton = -1;
         }
         impl_->syncPetMode(textChanged);
+        if (!impl_->lyricSeekAvailable()) {
+            impl_->hoverLyricLine = -1;
+            impl_->pressedLyricLine = -1;
+        }
         if (coverChanged)
             impl_->coverDirty = true;
         if (sourceChanged)
@@ -4510,7 +5010,7 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
             impl_->songTransitionEnabled && animateSongTransition && changed &&
             impl_->visibility.visible() && !impl_->visibility.animating() &&
             impl_->clientAnimations && !impl_->idleMode && !impl_->categoryTransition.active() &&
-            !impl_->volumePanelBlocksMedia();
+            !impl_->volumePanelBlocksMedia() && !impl_->lyricPanelBlocksMedia();
         if (changed && impl_->visibility.visible() && !impl_->categoryTransition.active() &&
             !impl_->quickExpandTransition.active() && (!impl_->idleMode || dominantColorChanged)) {
             if (impl_->visibility.animating())
@@ -4719,27 +5219,50 @@ void MediaPopup::setPresentationMode(DisplayScene scene, bool available, bool in
     });
 }
 
-void MediaPopup::setProgress(int64_t positionMs) {
+void MediaPopup::setProgress(int64_t positionMs, int lyricLine) {
     const int64_t nextPositionMs = std::max<int64_t>(positionMs, 0);
     if (updateDepth_ != 0) {
         // 完整帧批次中的进度直接按序落地，同时作废待处理的独立高频进度，
         // 避免旧进度晚于本次批次覆盖新曲目进度。
         pendingProgressMs_.store(-1, std::memory_order_relaxed);
-        enqueue([this, nextPositionMs] { impl_->applyProgress(nextPositionMs); });
+        enqueue([this, nextPositionMs, lyricLine] {
+            impl_->applyProgress(nextPositionMs, lyricLine);
+        });
         return;
     }
-    pendingProgressMs_.store(nextPositionMs, std::memory_order_relaxed);
+    // 行号先于进度写入；读取方取到进度后读到的行号不会早于这次写入。
+    pendingLyricLine_.store(lyricLine, std::memory_order_relaxed);
+    pendingProgressMs_.store(nextPositionMs, std::memory_order_release);
     if (progressDispatchQueued_.exchange(true, std::memory_order_acq_rel))
         return;
     if (!thread_->post([this] {
         progressDispatchQueued_.store(false, std::memory_order_release);
         const int64_t latest = pendingProgressMs_.exchange(-1, std::memory_order_acq_rel);
         if (latest >= 0)
-            impl_->applyProgress(latest);
+            impl_->applyProgress(latest, pendingLyricLine_.load(std::memory_order_relaxed));
     })) {
         progressDispatchQueued_.store(false, std::memory_order_release);
         logEnqueueFailure();
     }
+}
+
+void MediaPopup::setLyrics(std::shared_ptr<const std::vector<MediaPopupLyricLine>> lines,
+                           const std::wstring& placeholder) {
+    enqueue([this, lines = std::move(lines), placeholder]() mutable {
+        auto& impl = *impl_;
+        const bool sameLines = lines && impl.lyricLines ? *lines == *impl.lyricLines
+                                                        : lines == impl.lyricLines;
+        const bool placeholderChanged = placeholder != impl.lyricPlaceholder;
+        impl.lyricPlaceholder = std::move(placeholder);
+        if (!sameLines) {
+            impl.lyricLines = std::move(lines);
+            // 换歌或歌词替换后回到当前行，不沿用上一份歌词的手动滚动位置。
+            impl.resetLyricScrollState();
+        }
+        if ((!sameLines || placeholderChanged) && impl.lyricPanelOn &&
+            impl.visibility.visible() && !impl.idleMode)
+            impl.renderOrDefer();
+    });
 }
 
 void MediaPopup::setAnchor(HWND anchor) {

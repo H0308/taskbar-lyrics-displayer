@@ -117,6 +117,7 @@ struct AppSettings {
     COLORREF floatingCardBackgroundColor_ = RGB(255, 255, 255);
     bool floatingCardFollowAlbum_ = false;
     bool floatingCardAutoTextContrast_ = true;
+    bool floatingCardLyricPanel_ = false; // 媒体卡片控制行显示歌词面板按钮
     bool songToastEnabled_ = false;
     int songToastDurationSec_ = 4;
     bool songToastSkipFullscreen_ = true; // 前台有全屏应用时不弹出

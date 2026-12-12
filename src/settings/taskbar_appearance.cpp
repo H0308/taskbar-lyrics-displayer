@@ -72,6 +72,7 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
         minimal ? IdleQuoteBackgroundScope::None : settings.idleQuoteBackgroundScope_;
     result.floatingCardFollowAlbum = settings.floatingCardFollowAlbum_;
     result.floatingCardAutoTextContrast = settings.floatingCardAutoTextContrast_;
+    result.floatingCardLyricPanel = settings.floatingCardLyricPanel_;
     result.albumCoverEffect = minimal ? AlbumCoverEffect::Default : settings.albumCoverEffect_;
     result.spectrumStyle = vertical ? SpectrumStyle::Default : settings.spectrumStyle_;
     result.spectrumColor = {settings.spectrumColor_, !vertical && settings.spectrumCustomColor_,

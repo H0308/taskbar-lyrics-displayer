@@ -395,6 +395,21 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (minimal && state.hoverControlStyle == 1)
             return minimalMode();
         return requireOption(kIdHoverControlStyle, L"内嵌控件");
+    case kIdFloatingCardLyricPanel:
+        // 与可用态一致：只在当前配置显示器展开媒体卡片时可调整。
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (editingLyricPanel)
+            return lyricPanelControls();
+        if (!state.editingMonitorInlineLayout)
+            return say(state.multiMonitorConnected
+                           ? L"当前配置的显示器为沉浸或 Dock 模式，不支持内嵌控件和媒体卡片；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                           : L"沉浸模式和 Dock 模式不支持内嵌控件和媒体卡片，切换到内嵌或悬浮模式后可调整");
+        if (minimal)
+            return minimalMode();
+        if (!checked(kIdHoverControls))
+            return requireOn(kIdHoverControls);
+        return requireOption(kIdHoverControlStyle, L"媒体卡片");
 
     case kIdGenericSmtcFilterMode:
         return requireOn(kIdGenericSmtcEnabled);

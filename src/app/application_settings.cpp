@@ -1173,6 +1173,15 @@ void App::applyFloatingCardAutoTextContrast(bool on) {
     commitAppearanceSettings();
 }
 
+void App::applyFloatingCardLyricPanel(bool on) {
+    const auto scope = editingMonitorScope();
+    if (!scope.inlineLayout || !scope.hoverControlsEditable)
+        return;
+    settings_.floatingCardLyricPanel_ = on;
+    logSettingBool(L"floating-card-lyric-panel", on);
+    commitAppearanceSettings();
+}
+
 void App::applySongToastEnabled(bool on) {
     settings_.songToastEnabled_ = on;
     if (!on)
@@ -2677,6 +2686,7 @@ SettingsState App::currentSettingsState() const {
     st.floatingCardBackgroundColor = effectiveFloatingCardBackgroundColor();
     st.floatingCardFollowAlbum = settings_.floatingCardFollowAlbum_;
     st.floatingCardAutoTextContrast = settings_.floatingCardAutoTextContrast_;
+    st.floatingCardLyricPanel = settings_.floatingCardLyricPanel_;
     st.songToastEnabled = settings_.songToastEnabled_;
     st.songToastDurationSec = settings_.songToastDurationSec_;
     st.songToastSkipFullscreen = settings_.songToastSkipFullscreen_;
@@ -2908,6 +2918,7 @@ SettingsActions App::buildSettingsActions() {
     };
     act.onFloatingCardFollowAlbum = [this](bool on) { applyFloatingCardFollowAlbum(on); };
     act.onFloatingCardAutoTextContrast = [this](bool on) { applyFloatingCardAutoTextContrast(on); };
+    act.onFloatingCardLyricPanel = [this](bool on) { applyFloatingCardLyricPanel(on); };
     act.onSongToastEnabled = [this](bool on) { applySongToastEnabled(on); };
     act.onSongToastDuration = [this](int seconds) { applySongToastDuration(seconds); };
     act.onSongToastSkipFullscreen = [this](bool on) { applySongToastSkipFullscreen(on); };

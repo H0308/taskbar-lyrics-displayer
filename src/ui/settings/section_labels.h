@@ -189,6 +189,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Eye;
     case kIdShowOtherAppVolumes:
         return Kind::Apps;
+    case kIdFloatingCardLyricPanel:
+        return Kind::MusicNote;
     // 识别播放器
     case kIdGenericSmtcEnabled:
         return Kind::MediaSession;

@@ -42,6 +42,13 @@ struct OverlayMediaInfo {
     bool playing = false;
 };
 
+// 媒体卡片歌词面板只消费行起始时间与原文，不复制逐字时间轴、翻译等字段。
+struct MediaPopupLyricLine {
+    int64_t ms = 0;
+    std::wstring text;
+    bool operator==(const MediaPopupLyricLine&) const = default;
+};
+
 // 频谱属于高频展示数据，不进入完整展示帧；TaskbarHost 与 AudioSpectrum 共用 12 段。
 constexpr int kPresentationSpectrumBands = 12;
 
