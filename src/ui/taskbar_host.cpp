@@ -1278,7 +1278,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (display == displays.end())
             return false;
 
-        targetMonitor_ = display->monitor;
+        if (targetMonitor_ != display->monitor) {
+            targetMonitor_ = display->monitor;
+            if (renderer.renderTarget()) {
+                lyricTextRenderer_.invalidate();
+                clearLyricEffectGeometry();
+            }
+        }
         if (targetMonitorDeviceName_.empty())
             targetMonitorDeviceName_ = display->deviceName;
         taskbar_ = display->taskbarWindow;
@@ -5499,7 +5505,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     bool bindRenderer(int width, int height) {
-        if (!renderer.bind(hwnd, width, height))
+        if (!renderer.bind(hwnd, width, height, nullptr, targetMonitor_))
             return false;
         if (deviceGeneration_ != renderer.deviceGeneration()) {
             // 其他窗口也可能使共享设备失效，不能只依赖本窗口的 Present 失败路径。

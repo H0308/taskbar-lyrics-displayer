@@ -1,4 +1,5 @@
 #include "graphics/composition_renderer.h"
+#include "graphics/text_rendering.h"
 
 #include "logging/runtime_logger.h"
 #include "logging/ui_timing.h"
@@ -406,7 +407,20 @@ void CompositionRenderer::releaseBackBuffer() {
     }
 }
 
-bool CompositionRenderer::bind(HWND hwnd, int width, int height, BindTimings* timings) {
+void CompositionRenderer::syncTextRendering(HMONITOR monitor) {
+    if (monitor == textMonitor_)
+        return;
+    graphics::configureTextRendering(dc_, dwrite_, monitor);
+    textMonitor_ = monitor;
+}
+
+void CompositionRenderer::prepareSurfaceContext(ID2D1DeviceContext* dc) const {
+    dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    graphics::inheritTextRendering(dc_, dc);
+}
+
+bool CompositionRenderer::bind(HWND hwnd, int width, int height, BindTimings* timings,
+                               HMONITOR monitor) {
     const auto started = timings ? runtime_log::uiTimeMs() : 0;
     if (timings)
         *timings = {};
@@ -423,6 +437,7 @@ bool CompositionRenderer::bind(HWND hwnd, int width, int height, BindTimings* ti
     if (!ensureSwapchain(hwnd, width, height)) {
         return false;
     }
+    syncTextRendering(monitor ? monitor : MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
     if (timings) {
         timings->factoriesMs = factoriesReady - started;
         timings->deviceMs = deviceReady - factoriesReady;
@@ -481,6 +496,7 @@ bool CompositionRenderer::bindSurface(HWND hwnd, int width, int height, BindTimi
         width_ = width;
         height_ = height;
     }
+    syncTextRendering(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
     if (timings) {
         timings->factoriesMs = factoriesReady - started;
         timings->deviceMs = deviceReady - factoriesReady;
@@ -518,7 +534,7 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
         return nullptr;
     }
     const float scale = static_cast<float>(dpi_) / 96.0f;
-    dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    prepareSurfaceContext(dc);
     // 偏移对应更新区域左上角；平移后调用方仍按整面表面坐标绘制。
     dc->SetTransform(D2D1::Matrix3x2F::Translation((offset.x - update.left) / scale,
                                                    (offset.y - update.top) / scale));
@@ -825,7 +841,7 @@ ID2D1DeviceContext* CompositionRenderer::beginTransitionBackdropDraw() {
     }
     const float dipX = static_cast<float>(offset.x) * 96.0f / static_cast<float>(dpi_);
     const float dipY = static_cast<float>(offset.y) * 96.0f / static_cast<float>(dpi_);
-    dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    prepareSurfaceContext(dc);
     dc->SetTransform(D2D1::Matrix3x2F::Translation(dipX, dipY));
     dc->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
     return dc;
@@ -853,7 +869,7 @@ ID2D1DeviceContext* CompositionRenderer::beginTransitionLayerDraw(int index) {
     }
     const float dipX = static_cast<float>(offset.x) * 96.0f / static_cast<float>(dpi_);
     const float dipY = static_cast<float>(offset.y) * 96.0f / static_cast<float>(dpi_);
-    dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    prepareSurfaceContext(dc);
     dc->SetTransform(D2D1::Matrix3x2F::Translation(dipX, dipY));
     dc->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
     return dc;
@@ -1351,7 +1367,7 @@ ID2D1DeviceContext* CompositionRenderer::beginOutgoingFlipInDraw() {
     }
     const float dipX = static_cast<float>(offset.x) * 96.0f / static_cast<float>(dpi_);
     const float dipY = static_cast<float>(offset.y) * 96.0f / static_cast<float>(dpi_);
-    dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    prepareSurfaceContext(dc);
     dc->SetTransform(D2D1::Matrix3x2F::Translation(dipX, dipY));
     dc->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
     outgoing_.flipInSurface = surface;
@@ -1857,6 +1873,7 @@ void CompositionRenderer::discard() {
     if (dc_) {
         dc_->Release();
         dc_ = nullptr;
+        textMonitor_ = nullptr;
     }
     if (d2dDevice_) {
         d2dDevice_->Release();
