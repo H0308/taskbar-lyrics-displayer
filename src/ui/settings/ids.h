@@ -158,6 +158,7 @@ inline constexpr int kIdDockResourceHideLabels = 492;
 inline constexpr int kIdImmersiveBackgroundAdjustment = 479;
 inline constexpr int kIdDockBackgroundAdjustment = 480;
 inline constexpr int kIdContentScrollBar = 401;
+inline constexpr int kIdNavScrollBar = 402;
 inline constexpr int kIdIdleAppNames = 460;
 inline constexpr int kIdleAppNamesOption = -2;
 inline constexpr int kIdleAppEditOptionBase = 1000;

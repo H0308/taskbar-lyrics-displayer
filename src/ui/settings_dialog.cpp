@@ -62,6 +62,7 @@ constexpr ULONGLONG kSearchLocateFadeMs = 800;
 constexpr UINT_PTR kNoticeTimer = 6;
 constexpr UINT kNoticeDurationMs = 5000;
 constexpr UINT_PTR kMotionTimer = 7;
+constexpr UINT_PTR kNavScrollTimer = 8;
 using fluent::kHoverFadeMs;
 using fluent::kSegmentMotionMs;
 using fluent::kToggleMotionMs;
@@ -157,6 +158,40 @@ int navSlotOf(int page) {
             return slot;
     }
     return 0;
+}
+
+bool isScrollBar(int id) {
+    return id == kIdNavScrollBar || id == kIdContentScrollBar;
+}
+
+bool isNavElement(int id) {
+    return id == kIdNav || id == kIdNavScrollBar || isFooterItem(id);
+}
+
+struct ScrollBarGeometry {
+    D2D1_RECT_F track{};
+    D2D1_RECT_F thumb{};
+
+    bool hit(float x, float y) const {
+        const float center = (track.left + track.right) * 0.5f;
+        return track.bottom > track.top && std::abs(x - center) <= kScrollBarHitWidth * 0.5f &&
+               y >= track.top - 4.0f && y <= track.bottom + 4.0f;
+    }
+};
+
+ScrollBarGeometry scrollBarGeometry(const D2D1_RECT_F& viewport, float left, float offset,
+                                    float maxScroll) {
+    const float height = viewport.bottom - viewport.top;
+    const float top = viewport.top + kScrollBarInset;
+    const float bottom = viewport.bottom - kScrollBarInset;
+    const float trackHeight = bottom - top;
+    if (maxScroll <= 0.0f || trackHeight <= 0.0f)
+        return {};
+    const float thumbHeight = std::clamp(trackHeight * height / (height + maxScroll),
+                                         std::min(kScrollMinThumbHeight, trackHeight), trackHeight);
+    const float thumbTop = top + offset / maxScroll * (trackHeight - thumbHeight);
+    return {D2D1::RectF(left, top, left + kScrollBarWidth, bottom),
+            D2D1::RectF(left, thumbTop, left + kScrollBarWidth, thumbTop + thumbHeight)};
 }
 
 using fluent::clientAnimationsEnabled;
@@ -363,6 +398,11 @@ struct SettingsDialog::Impl {
         L"显示", L"展示模式", L"悬浮卡片", L"媒体控件", L"识别播放器", L"频谱", L"歌词",
         L"AI 辅助服务", L"切歌行为", L"性能与存储", L"封面与背景", L"每日一言与更多"};
     D2D1_RECT_F navRect{};
+    D2D1_RECT_F navViewport{};
+    float navMaxScroll = 0.0f;
+    // 导航列表在合成层中滚动；顶部搜索框、滚动条、底部入口和版本号仍由根表面绘制。
+    fluent::CompositedScrollView navView;
+    ScrollBarGeometry navBar;
     std::array<D2D1_RECT_F, kSettingsPageCount> navItemRects{};
     std::array<D2D1_RECT_F, kNavGroupCount> navGroupLabelRects{};
     std::array<D2D1_RECT_F, kFooterItemCount> footerItemRects{};
@@ -400,8 +440,7 @@ struct SettingsDialog::Impl {
     float scopeToggleLabelW = 104.0f;
     float scopeSyncW = 112.0f;
     bool noticeCoversScope = false;
-    D2D1_RECT_F scrollTrackRect{};
-    D2D1_RECT_F scrollThumbRect{};
+    ScrollBarGeometry contentBar;
     float contentHeight = 0.0f;
     float contentScroll = 0.0f;
     float contentPaintScroll = 0.0f;
@@ -410,7 +449,6 @@ struct SettingsDialog::Impl {
     float contentScrollVelocity = 0.0f;
     float contentScrollTarget = 0.0f;
     float contentMaxScroll = 0.0f;
-    bool scrollDragging = false;
     float scrollDragOffset = 0.0f;
     bool idleAppDragging = false;
     int idleAppDragIndex = -1;
@@ -610,43 +648,97 @@ struct SettingsDialog::Impl {
     }
 
 
-    D2D1_RECT_F scrollBarHitRect() const {
-        if (contentMaxScroll <= 0.0f || scrollTrackRect.bottom <= scrollTrackRect.top)
-            return {};
-        const float extra = std::max(0.0f, (kScrollBarHitWidth - kScrollBarWidth) * 0.5f);
-        return D2D1::RectF(scrollTrackRect.left - extra, scrollTrackRect.top - 4.0f,
-                           scrollTrackRect.right + extra, scrollTrackRect.bottom + 4.0f);
-    }
-
     void updateScrollBarGeometry() {
-        scrollTrackRect = {};
-        scrollThumbRect = {};
-        if (contentMaxScroll <= 0.0f)
+        if (contentMaxScroll <= 0.0f) {
+            contentBar = {};
             return;
-
-        const float trackTop = contentViewportRect.top + kScrollBarInset;
-        const float trackBottom = contentViewportRect.bottom - kScrollBarInset;
-        const float trackHeight = std::max(0.0f, trackBottom - trackTop);
-        const float viewportHeight =
-            std::max(0.0f, contentViewportRect.bottom - contentViewportRect.top);
-        if (trackHeight <= 0.0f || viewportHeight <= 0.0f)
-            return;
-
-        const float thumbHeight = std::min(
-            trackHeight, std::max(kScrollMinThumbHeight,
-                                  trackHeight * viewportHeight / std::max(1.0f, contentHeight)));
-        const float usable = std::max(0.0f, trackHeight - thumbHeight);
-        const float thumbTop =
-            trackTop + contentScroll / std::max(1.0f, contentMaxScroll) * usable;
+        }
         RECT client{};
         GetClientRect(hwnd, &client);
         const float clientWidth = static_cast<float>(client.right - client.left) /
                                   surface.dipScale();
         const float trackLeft = clientWidth - kScrollBarInset - kScrollBarWidth;
-        scrollTrackRect =
-            D2D1::RectF(trackLeft, trackTop, trackLeft + kScrollBarWidth, trackBottom);
-        scrollThumbRect = D2D1::RectF(scrollTrackRect.left, thumbTop, scrollTrackRect.right,
-                                      thumbTop + thumbHeight);
+        contentBar =
+            scrollBarGeometry(contentViewportRect, trackLeft, contentScroll, contentMaxScroll);
+    }
+
+    void invalidateNav() {
+        const float scale = surface.dipScale();
+        const RECT dirty{0, static_cast<LONG>(std::floor(navRect.top * scale)),
+                         static_cast<LONG>(std::floor(navRect.right * scale)),
+                         static_cast<LONG>(std::ceil(navRect.bottom * scale))};
+        surface.invalidate(&dirty);
+    }
+
+    // 列表区与滚动条区的像素分界；只失效滚动条时不重绘列表层。
+    LONG navBarPixelLeft() const {
+        return static_cast<LONG>(
+            std::floor((navViewport.right - kScrollBarWidth) * surface.dipScale()));
+    }
+
+    void invalidateNavBar() {
+        const float scale = surface.dipScale();
+        const RECT dirty{navBarPixelLeft(), static_cast<LONG>(std::floor(navViewport.top * scale)),
+                         static_cast<LONG>(std::ceil(navViewport.right * scale)),
+                         static_cast<LONG>(std::ceil(navViewport.bottom * scale))};
+        surface.invalidate(&dirty);
+    }
+
+    void updateNavBar() {
+        navBar = scrollBarGeometry(navViewport, navViewport.right - kScrollBarWidth,
+                                   navView.offset(), navMaxScroll);
+    }
+
+    // redraw 为 false 时只在缓存不再覆盖可见区域时重绘。
+    void paintNavList(bool redraw) {
+        navView.paint([this](fluent::FluentDialogSurface::Painter& painter, const D2D1_RECT_F&,
+                             float position) { drawNavList(painter, position); },
+                      redraw, redraw);
+    }
+
+    void setNavScroll(float offset) {
+        navView.setOffset(offset);
+        updateNavBar();
+        paintNavList(false);
+        invalidateNavBar();
+    }
+
+    void onNavScrolled() {
+        updateNavBar();
+        paintNavList(false);
+        invalidateNavBar();
+        // 指针静止时，滚动也会改变它下方的导航项。
+        POINT point{};
+        if (pressedId || search_.isOpen() || !GetCursorPos(&point) ||
+            WindowFromPoint(point) != hwnd || !ScreenToClient(hwnd, &point))
+            return;
+        const float scale = surface.dipScale();
+        const float x = point.x / scale;
+        const float y = point.y / scale;
+        if (contains(navViewport, x, y) || navBar.hit(x, y)) {
+            int option = -1;
+            const int hit = hitTest(x, y, &option);
+            setHover(hit, option);
+        }
+    }
+
+    void revealActiveNavItem() {
+        const auto& item = navItemRects[activePage];
+        // 回到分组首项时尽量把组名一起带入视口。
+        float top = item.top;
+        for (int group = 0; group < kNavGroupCount; ++group) {
+            if (activePage == kNavOrder[kNavGroupStart[group]] &&
+                item.bottom - navGroupLabelRects[group].top <= navViewport.bottom - navViewport.top) {
+                top = navGroupLabelRects[group].top;
+                break;
+            }
+        }
+        float offset = navView.offset();
+        if (top - offset < navViewport.top)
+            offset = top - navViewport.top;
+        else if (item.bottom - offset > navViewport.bottom)
+            offset = item.bottom - navViewport.bottom;
+        setNavScroll(offset);
     }
 
     bool contentCacheNeedsUpdate() const {
@@ -748,7 +840,7 @@ struct SettingsDialog::Impl {
         }
         RECT dirty{};
         GetClientRect(hwnd, &dirty);
-        dirty.left = static_cast<LONG>(std::floor((scrollTrackRect.left - kScrollBarHitWidth) * scale));
+        dirty.left = static_cast<LONG>(std::floor((contentBar.track.left - kScrollBarHitWidth) * scale));
         dirty.top = static_cast<LONG>(std::floor(contentViewportRect.top * surface.dipScale()));
         surface.invalidate(&dirty);
     }
@@ -775,17 +867,19 @@ struct SettingsDialog::Impl {
     }
 
     void scrollFromPointer(float y) {
-        if (contentMaxScroll <= 0.0f)
-            return;
-        const float trackHeight = scrollTrackRect.bottom - scrollTrackRect.top;
-        const float thumbHeight = scrollThumbRect.bottom - scrollThumbRect.top;
+        const bool nav = pressedId == kIdNavScrollBar;
+        const auto& bar = nav ? navBar : contentBar;
+        const float trackHeight = bar.track.bottom - bar.track.top;
+        const float thumbHeight = bar.thumb.bottom - bar.thumb.top;
         const float usable = trackHeight - thumbHeight;
         if (usable <= 0.0f)
             return;
-        const float thumbTop = std::clamp(y - scrollDragOffset, scrollTrackRect.top,
-                                          scrollTrackRect.bottom - thumbHeight);
-        const float ratio = (thumbTop - scrollTrackRect.top) / usable;
-        setContentScroll(ratio * contentMaxScroll);
+        const float ratio = std::clamp((y - scrollDragOffset - bar.track.top) / usable, 0.0f, 1.0f);
+        if (nav) {
+            setNavScroll(ratio * navMaxScroll);
+        } else {
+            setContentScroll(ratio * contentMaxScroll);
+        }
     }
 
     void scrollBy(float delta, bool smooth = false) {
@@ -1567,6 +1661,15 @@ struct SettingsDialog::Impl {
 
         const float contentLeft = 12.0f + kNavW + 16.0f;
         const float footerTop = h - 24.0f - kFooterItemCount * kFooterItemH - 20.0f;
+        // 导航项和选中指示条共用未滚动的坐标。底部入口、版本和顶部搜索框固定。
+        const float navBottom = std::max(navTop, footerTop - 8.0f);
+        const bool navResized = navTop != navViewport.top || navBottom != navViewport.bottom;
+        navViewport = D2D1::RectF(navRect.left, navTop, navRect.right, navBottom);
+        navMaxScroll = std::max(0.0f, navY - navBottom);
+        navView.layout(navViewport, navY - navTop, surface.dpi());
+        updateNavBar();
+        if (navResized)
+            revealActiveNavItem();
         for (int index = 0; index < kFooterItemCount; ++index) {
             footerItemRects[index] = D2D1::RectF(
                 navRect.left + 4.0f, footerTop + index * kFooterItemH,
@@ -2073,6 +2176,9 @@ struct SettingsDialog::Impl {
     void setHover(int id, int option) {
         if (id == hoverId && option == hoverOption)
             return;
+        const bool navOnly = (hoverId == 0 || isNavElement(hoverId)) &&
+                             (leaveId == 0 || isNavElement(leaveId)) &&
+                             (id == 0 || isNavElement(id));
         const bool animate = hwnd && clientAnimationsEnabled();
         const float resumed = id == leaveId && option == leaveOption ? leaveAmount() : 0.0f;
         if (animate && hoverId != 0) {
@@ -2094,7 +2200,10 @@ struct SettingsDialog::Impl {
                            : 0;
         if (animate)
             startMotionTimer();
-        surface.invalidate();
+        if (navOnly)
+            invalidateNav();
+        else
+            surface.invalidate();
     }
 
     float togglePosition(const Row& row) const {
@@ -2177,21 +2286,16 @@ struct SettingsDialog::Impl {
     }
 
     void advanceMotion() {
-        const auto navElement = [](int id) { return id == 0 || id == kIdNav || isFooterItem(id); };
         // 只有导航项在过渡时只重绘导航区，避免每帧重绘内容合成层。
         const bool hoverOnly = toggleMotionId == 0 && segmentMotionId == 0;
-        const bool navOnly = hoverOnly && navElement(hoverId) && navElement(leaveId);
+        const bool navOnly = hoverOnly && (hoverId == 0 || isNavElement(hoverId)) &&
+                             (leaveId == 0 || isNavElement(leaveId));
         if (!motionActive())
             finishMotion();
-        if (navOnly) {
-            const float scale = surface.dipScale();
-            const RECT dirty{0, static_cast<LONG>(std::floor(navRect.top * scale)),
-                             static_cast<LONG>(std::floor(navRect.right * scale)),
-                             static_cast<LONG>(std::ceil(navRect.bottom * scale))};
-            surface.invalidate(&dirty);
-        } else {
+        if (navOnly)
+            invalidateNav();
+        else
             surface.invalidate();
-        }
         UpdateWindow(hwnd);
     }
 
@@ -2237,8 +2341,13 @@ struct SettingsDialog::Impl {
 
     void showPage(int page) {
         stopSearchLocateHighlight();
-        if (page < 0 || page >= kSettingsPageCount || page == activePage)
+        if (page < 0 || page >= kSettingsPageCount)
             return;
+        if (page == activePage) {
+            revealActiveNavItem();
+            invalidateNav();
+            return;
+        }
         hideNotice();
         stopContentScroll();
         if (slider_.state().open)
@@ -2266,6 +2375,7 @@ struct SettingsDialog::Impl {
         contentScroll = 0.0f;
         groupBanners.clear();
         layout();
+        revealActiveNavItem();
         if (hwnd)
             surface.invalidate();
     }
@@ -2314,6 +2424,48 @@ struct SettingsDialog::Impl {
                                      trigger.top, shortcutBadgeRect.left - 6.0f, trigger.bottom),
                          triggerHovered || search_.isOpen() ? p.text : p.textSecondary);
 
+        // 选中指示条随列表层绘制；根表面也推进一次，保证列表层未就绪时指示条计时器仍能结束。
+        advanceNavIndicator();
+        drawScrollBar(painter, navBar, kIdNavScrollBar);
+
+        const wchar_t* footerLabels[] = {L"新手引导", L"文档中心", L"问题反馈", L"关于与更新"};
+        const settings_icon::Kind footerIcons[] = {
+            settings_icon::Kind::Guide, settings_icon::Kind::Book,
+            settings_icon::Kind::Feedback, settings_icon::Kind::Info};
+        for (int index = 0; index < kFooterItemCount; ++index) {
+            const int id = kFooterItemIds[index];
+            const auto& rect = footerItemRects[index];
+            if (pressedId == id && hoverId == id) {
+                painter.fillRoundRect(p.controlPressed, rect, 6.0f);
+            } else if (const float hover = hoverWeight(id, -1); hover > 0.0f) {
+                D2D1_COLOR_F hoverFill = p.listHover;
+                hoverFill.a *= hover;
+                painter.fillRoundRect(hoverFill, rect, 6.0f);
+            }
+            if (focusedId == id && focusVisible)
+                painter.strokeRoundRect(p.accent, rect, 1.5f, 6.0f);
+            const float iconTop = (rect.top + rect.bottom - kNavIconSize) * 0.5f;
+            if (auto* brush = painter.brush(p.textSecondary))
+                settings_icon::draw(painter.target(), footerIcons[index],
+                    D2D1::RectF(navRect.left + kNavIconLeft, iconTop,
+                                navRect.left + kNavIconLeft + kNavIconSize,
+                                iconTop + kNavIconSize), brush);
+            painter.drawText(footerLabels[index], painter.textFormat(fluent::font_sizes::settings::navigationFooter, 400, false, true),
+                D2D1::RectF(navRect.left + kNavIconLeft + kNavIconSize + kNavIconTextGap,
+                            rect.top, rect.right - 8.0f, rect.bottom), p.textSecondary);
+        }
+        painter.drawText(std::wstring(L"版本 ") + app_info::kVersion,
+                         painter.textFormat(fluent::font_sizes::smallText, 400, false, true), versionRect,
+                         p.textSecondary);
+    }
+
+    // 由导航合成层调用；position 为本次缓存对应的滚动位置。
+    void drawNavList(fluent::FluentDialogSurface::Painter& painter, float position) {
+        const auto& p = painter.colors();
+        auto* target = painter.target();
+        D2D1_MATRIX_3X2_F previous;
+        target->GetTransform(&previous);
+        target->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -position) * previous);
         auto* groupFormat = painter.textFormat(fluent::font_sizes::settings::navigationGroup, 600,
                                                false, true);
         for (int group = 0; group < kNavGroupCount; ++group) {
@@ -2365,35 +2517,7 @@ struct SettingsDialog::Impl {
             D2D1::RectF(navRect.left + 7.0f, centerY - halfHeight,
                         navRect.left + 10.0f, centerY + halfHeight),
             1.5f);
-        const wchar_t* footerLabels[] = {L"新手引导", L"文档中心", L"问题反馈", L"关于与更新"};
-        const settings_icon::Kind footerIcons[] = {
-            settings_icon::Kind::Guide, settings_icon::Kind::Book,
-            settings_icon::Kind::Feedback, settings_icon::Kind::Info};
-        for (int index = 0; index < kFooterItemCount; ++index) {
-            const int id = kFooterItemIds[index];
-            const auto& rect = footerItemRects[index];
-            if (pressedId == id && hoverId == id) {
-                painter.fillRoundRect(p.controlPressed, rect, 6.0f);
-            } else if (const float hover = hoverWeight(id, -1); hover > 0.0f) {
-                D2D1_COLOR_F hoverFill = p.listHover;
-                hoverFill.a *= hover;
-                painter.fillRoundRect(hoverFill, rect, 6.0f);
-            }
-            if (focusedId == id && focusVisible)
-                painter.strokeRoundRect(p.accent, rect, 1.5f, 6.0f);
-            const float iconTop = (rect.top + rect.bottom - kNavIconSize) * 0.5f;
-            if (auto* brush = painter.brush(p.textSecondary))
-                settings_icon::draw(painter.target(), footerIcons[index],
-                    D2D1::RectF(navRect.left + kNavIconLeft, iconTop,
-                                navRect.left + kNavIconLeft + kNavIconSize,
-                                iconTop + kNavIconSize), brush);
-            painter.drawText(footerLabels[index], painter.textFormat(fluent::font_sizes::settings::navigationFooter, 400, false, true),
-                D2D1::RectF(navRect.left + kNavIconLeft + kNavIconSize + kNavIconTextGap,
-                            rect.top, rect.right - 8.0f, rect.bottom), p.textSecondary);
-        }
-        painter.drawText(std::wstring(L"版本 ") + app_info::kVersion,
-                         painter.textFormat(fluent::font_sizes::smallText, 400, false, true), versionRect,
-                         p.textSecondary);
+        target->SetTransform(previous);
     }
 
     row_painters::RowPaintContext rowPaintContext() {
@@ -2437,13 +2561,13 @@ struct SettingsDialog::Impl {
         return ctx;
     }
 
-    void drawScrollBar(fluent::FluentDialogSurface::Painter& painter) {
-        if (contentMaxScroll <= 0.0f || scrollThumbRect.bottom <= scrollThumbRect.top)
+    void drawScrollBar(fluent::FluentDialogSurface::Painter& painter,
+                       const ScrollBarGeometry& bar, int id) {
+        if (bar.thumb.bottom <= bar.thumb.top)
             return;
         const auto& p = painter.colors();
-        const bool active = hoverId == kIdContentScrollBar ||
-                            pressedId == kIdContentScrollBar || scrollDragging;
-        painter.fillRoundRect(active ? p.accent : p.textSecondary, scrollThumbRect,
+        const bool active = hoverId == id || pressedId == id;
+        painter.fillRoundRect(active ? p.accent : p.textSecondary, bar.thumb,
                               kScrollBarWidth * 0.5f);
     }
 
@@ -2593,7 +2717,7 @@ struct SettingsDialog::Impl {
     void paint(fluent::FluentDialogSurface::Painter& painter, float, float,
                bool navOnly = false, bool contentOnly = false, bool scrollBarOnly = false) {
         if (scrollBarOnly) {
-            drawScrollBar(painter);
+            drawScrollBar(painter, contentBar, kIdContentScrollBar);
             return;
         }
         const auto& p = painter.colors();
@@ -2617,7 +2741,7 @@ struct SettingsDialog::Impl {
         }
 
         renderContentLayer();
-        drawScrollBar(painter);
+        drawScrollBar(painter, contentBar, kIdContentScrollBar);
     }
 
     static IDWriteTextFormat* pageTitleFormat(fluent::FluentDialogSurface::Painter& painter) {
@@ -2954,14 +3078,18 @@ struct SettingsDialog::Impl {
             if (contains(footerItemRects[index], x, y))
                 return kFooterItemIds[index];
         }
-        for (int i = 0; i < kSettingsPageCount; ++i) {
-            if (contains(navItemRects[i], x, y)) {
-                if (option)
-                    *option = i;
-                return kIdNav;
+        if (navBar.hit(x, y))
+            return kIdNavScrollBar;
+        if (contains(navViewport, x, y)) {
+            for (int i = 0; i < kSettingsPageCount; ++i) {
+                if (contains(navItemRects[i], x, y + navView.offset())) {
+                    if (option)
+                        *option = i;
+                    return kIdNav;
+                }
             }
         }
-        if (contains(scrollBarHitRect(), x, y))
+        if (contentBar.hit(x, y))
             return kIdContentScrollBar;
         for (const auto& row : sections_.scopeRows) {
             if (!noticeCoversScope && row.enabled &&
@@ -3120,6 +3248,8 @@ struct SettingsDialog::Impl {
         index = (index + direction + static_cast<int>(order.size())) % order.size();
         focusedId = order[index];
         focusVisible = true;
+        if (focusedId == kIdNav)
+            revealActiveNavItem();
         // 焦点跟随分组后的真实行位置，避免 Tab 导航停在可视区域之外。
         // 显示器作用域栏固定在滚动区域之外，聚焦时不滚动内容。
         if (const Row* row = findRow(focusedId == kIdIdleAppNames ? kIdIdleApps : focusedId);
@@ -3174,6 +3304,10 @@ struct SettingsDialog::Impl {
                 }
                 return 0;
             }
+            if (navView.tick(wp)) {
+                UpdateWindow(hwnd);
+                return 0;
+            }
             if (wp == kContentScrollTimer) {
                 advanceContentScroll();
                 UpdateWindow(hwnd);
@@ -3218,6 +3352,9 @@ struct SettingsDialog::Impl {
             backdrop = fluent::styleDialogWindow(hwnd, false);
             surface.initialize(hwnd, backdrop, true);
             if (!createContentWindow())
+                return -1;
+            if (!navView.create(hwnd, kNavScrollTimer,
+                                [this](float, bool) { onNavScrolled(); }, &contentRenderer))
                 return -1;
             createControls();
             caption_.attach(hwnd, surface, kDialogStyle, kDialogExStyle,
@@ -3296,6 +3433,17 @@ struct SettingsDialog::Impl {
                               fluent::FluentDialogSurface::Painter& painter, float w, float h) {
                               paint(painter, w, h, navOnly, contentOnly, scrollBarOnly);
                           });
+            {
+                // 导航列表层不随根表面失效自动更新；只失效滚动条时跳过列表重绘。
+                const float scale = surface.dipScale();
+                const RECT navList{static_cast<LONG>(std::floor(navViewport.left * scale)),
+                                   static_cast<LONG>(std::floor(navViewport.top * scale)),
+                                   navBarPixelLeft(),
+                                   static_cast<LONG>(std::ceil(navViewport.bottom * scale))};
+                RECT overlap{};
+                if (IntersectRect(&overlap, &ps.rcPaint, &navList))
+                    paintNavList(true);
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -3311,11 +3459,9 @@ struct SettingsDialog::Impl {
                 placeSliderCaret(GET_X_LPARAM(lp) / s, true);
                 return 0;
             }
-            if (scrollDragging) {
+            if (isScrollBar(pressedId)) {
                 scrollFromPointer(GET_Y_LPARAM(lp) / s);
-                if (hoverId != kIdContentScrollBar || hoverOption != -1) {
-                    setHover(kIdContentScrollBar, -1);
-                }
+                setHover(pressedId, -1);
                 return 0;
             }
             const float pointerX = GET_X_LPARAM(lp) / s;
@@ -3371,7 +3517,7 @@ struct SettingsDialog::Impl {
             return 0;
         }
         case WM_MOUSELEAVE:
-            if (!scrollDragging)
+            if (!isScrollBar(pressedId))
                 setHover(0, -1);
             surface.invalidate();
             return 0;
@@ -3393,6 +3539,9 @@ struct SettingsDialog::Impl {
         }
         case WM_LBUTTONDOWN: {
             const bool suppressSearchTrigger = search_.consumeTriggerSuppression();
+            // 按下时停住导航列表，命中位置与屏幕上的列表保持一致。
+            if (navView.animating())
+                setNavScroll(navView.offset());
             advanceContentScroll();
             stopContentScroll();
             SetFocus(hwnd);
@@ -3448,18 +3597,17 @@ struct SettingsDialog::Impl {
             }
             if (pressedRow && pressedRow->kind == ControlKind::Slider && pressedRow->enabled)
                 updateSliderFromPointer(*pressedRow, pointerX);
-            if (pressedId != 0 && pressedId != kIdContentScrollBar &&
+            if (pressedId != 0 && !isScrollBar(pressedId) &&
                 pressedId != kIdGroupBanner && pressedId != kIdHintLink)
                 focusedId = pressedId == kIdIdleApps && option == kIdleAppNamesOption
                                  ? kIdIdleAppNames
                                  : pressedId;
-            if (pressedId == kIdContentScrollBar) {
-                const float y = GET_Y_LPARAM(lp) / s;
-                scrollDragOffset = contains(scrollThumbRect, GET_X_LPARAM(lp) / s, y)
-                                        ? y - scrollThumbRect.top
-                                        : (scrollThumbRect.bottom - scrollThumbRect.top) * 0.5f;
-                scrollDragging = true;
-                scrollFromPointer(y);
+            if (isScrollBar(pressedId)) {
+                const auto& thumb = pressedId == kIdNavScrollBar ? navBar.thumb : contentBar.thumb;
+                scrollDragOffset = pointerY >= thumb.top && pointerY <= thumb.bottom
+                                       ? pointerY - thumb.top
+                                       : (thumb.bottom - thumb.top) * 0.5f;
+                scrollFromPointer(pointerY);
             }
             if (pressedId != 0)
                 SetCapture(hwnd);
@@ -3499,11 +3647,10 @@ struct SettingsDialog::Impl {
             const int pressedDisabledOptionValue = std::exchange(pressedDisabledOption, -1);
             pressedId = 0;
             pressedOption = -1;
-            const bool wasScroll = scrollDragging || pressed == kIdContentScrollBar;
-            scrollDragging = false;
             if (GetCapture() == hwnd)
                 ReleaseCapture();
-            if (wasScroll) {
+            if (isScrollBar(pressed)) {
+                setHover(hit, option);
                 surface.invalidate();
                 return 0;
             }
@@ -3515,7 +3662,7 @@ struct SettingsDialog::Impl {
                     explainDisabled(pressedDisabled, disabledOption);
                 return 0;
             }
-            if (pressed == kIdNav && hit == kIdNav && option >= 0)
+            if (pressed == kIdNav && hit == kIdNav && option == pressedOptionValue && option >= 0)
                 showPage(option);
             else if (pressed == kIdGroupBanner && hit == kIdGroupBanner &&
                      option == pressedOptionValue && option >= 0 &&
@@ -3567,7 +3714,6 @@ struct SettingsDialog::Impl {
             pressedOption = -1;
             pressedDisabledId = 0;
             pressedDisabledOption = -1;
-            scrollDragging = false;
             resetIdleAppDrag();
             surface.invalidate();
             return 0;
@@ -3575,11 +3721,15 @@ struct SettingsDialog::Impl {
             POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ScreenToClient(hwnd, &point);
             const float s = surface.dipScale();
-            if (contains(contentViewportRect, point.x / s, point.y / s) &&
-                contentMaxScroll > 0.0f) {
-                const int delta = GET_WHEEL_DELTA_WPARAM(wp);
-                scrollBy(-static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA) *
-                         kScrollWheelDip, true);
+            const float x = point.x / s;
+            const float y = point.y / s;
+            const float delta = -static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) /
+                                WHEEL_DELTA * kScrollWheelDip;
+            if (navMaxScroll > 0.0f && (contains(navViewport, x, y) || navBar.hit(x, y))) {
+                if (!pressedId)
+                    navView.scrollBy(delta);
+            } else if (contains(contentViewportRect, x, y) && contentMaxScroll > 0.0f) {
+                scrollBy(delta, true);
             }
             return 0;
         }
@@ -3608,6 +3758,7 @@ struct SettingsDialog::Impl {
                 if (focusedId == kIdSettingsSearch && wp == VK_DOWN) {
                     focusedId = kIdNav;
                     focusVisible = true;
+                    revealActiveNavItem();
                     surface.invalidate();
                 } else if (focusedId == kIdNav) {
                     const int slot = (navSlotOf(activePage) + (wp == VK_DOWN ? 1 : -1) +
@@ -3738,6 +3889,7 @@ struct SettingsDialog::Impl {
             KillTimer(hwnd, kNoticeTimer);
             noticeText.clear();
             KillTimer(hwnd, kSliderCaretTimer);
+            navView.reset();
             stopContentScroll();
             stopNavIndicator();
             finishMotion();
