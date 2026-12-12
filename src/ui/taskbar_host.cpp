@@ -3620,16 +3620,21 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         mediaPopup.setTriggerOnHover(floatingCardTrigger_ == MediaPopupTrigger::Hover);
         if (enabled && mouseOver_) {
             POINT cursor{};
-            bool inPinned = false;
-            if (hwnd && GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor)) {
-                inPinned = pointInPinnedControlsZone(static_cast<float>(cursor.x),
-                                                       static_cast<float>(cursor.y));
-            }
-            if (inPinned)
+            const bool cursorKnown = hwnd && GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor);
+            if (!cursorKnown || mediaPopupBlockedAt(static_cast<float>(cursor.x),
+                                                    static_cast<float>(cursor.y)))
                 mediaPopup.onAnchorLeave();
             else
                 mediaPopup.onAnchorEnter();
         }
+    }
+
+    // 指针位于此处时不展开媒体卡片：悬浮锁定态、悬浮快捷按钮区、常驻控件区与折叠态灵动岛。
+    // 悬停路径与帧同步路径共用此判定。
+    bool mediaPopupBlockedAt(float clientX, float clientY) const {
+        if (isFloatingView() && (floating_.locked() || hitFloatingTool(clientX, clientY) >= 0))
+            return true;
+        return pointInPinnedControlsZone(clientX, clientY) || floatingIslandShrunk();
     }
 
     void releaseCoverBackgroundResources() { cover_.releaseBackground(); }
@@ -10178,7 +10183,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             mouseOver_ = true;
             if (mediaPopupEnabledForScene()) {
                 // 灵动岛完全展开后才允许展开媒体卡片。
-                if (inPinnedControls || floatingIslandShrunk())
+                if (mediaPopupBlockedAt(mouseX, mouseY))
                     mediaPopup.onAnchorLeave();
                 else
                     mediaPopup.onAnchorEnter();
