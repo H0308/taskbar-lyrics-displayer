@@ -146,7 +146,9 @@ public:
         // 其余部分淡出；区域为空时按 Fade 处理。
         RECT flipRect{};
     };
-    bool captureOutgoingFrame();
+    // keepFlipInCover：上一段封面翻转尚未收尾、最近上屏的根内容省略了封面时传 true，
+    // 保留上一段的入场封面层叠在旧画面上，使旧画面完整。
+    bool captureOutgoingFrame(bool keepFlipInCover = false);
     // Flip 入场层：与旧画面同尺寸的透明表面，调用方按窗口坐标（DIP）绘制转入的内容。
     ID2D1DeviceContext* beginOutgoingFlipInDraw();
     bool endOutgoingFlipInDraw(ID2D1DeviceContext* dc);
@@ -192,6 +194,8 @@ private:
     struct OutgoingFrame {
         Microsoft::WRL::ComPtr<IDCompositionSurface> surface;
         Microsoft::WRL::ComPtr<IDCompositionSurface> flipInSurface;
+        // 叠在旧画面之上的上一段入场封面（见 captureOutgoingFrame 的 keepFlipInCover）。
+        Microsoft::WRL::ComPtr<IDCompositionSurface> coverPatch;
         Microsoft::WRL::ComPtr<IDCompositionVisual> container;
         Microsoft::WRL::ComPtr<IDCompositionVisual> flipOut;
         Microsoft::WRL::ComPtr<IDCompositionVisual> flipIn;

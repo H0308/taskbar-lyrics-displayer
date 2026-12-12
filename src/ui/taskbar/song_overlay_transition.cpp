@@ -21,9 +21,11 @@ CompositionRenderer::OutgoingFrameEffect effectFor(SongTransitionStyle style, bo
 bool SongOverlayTransition::prepare(CompositionRenderer& renderer, SongTransitionStyle style) {
     if (!song_transition::usesOutgoingFrame(style))
         return false;
-    renderer.clearOutgoingFrame();
+    // 上一段封面翻转尚未收尾时，最近上屏的根内容省略了封面，新封面只在入场翻转层上。
+    const bool coverOmitted =
+        state_ && state_->installed && state_->hideCover && !state_->finishPresented;
     state_.reset();
-    if (!renderer.captureOutgoingFrame())
+    if (!renderer.captureOutgoingFrame(coverOmitted))
         return false;
     State state;
     state.style = style;

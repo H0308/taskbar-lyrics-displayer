@@ -1275,7 +1275,10 @@ bool CompositionRenderer::commit() {
     return dcomp_ && SUCCEEDED(dcomp_->Commit());
 }
 
-bool CompositionRenderer::captureOutgoingFrame() {
+bool CompositionRenderer::captureOutgoingFrame(bool keepFlipInCover) {
+    Microsoft::WRL::ComPtr<IDCompositionSurface> coverPatch;
+    if (keepFlipInCover)
+        coverPatch = outgoing_.flipInSurface;
     clearOutgoingFrame();
     if (!dcomp_ || !visual_ || width_ <= 0 || height_ <= 0)
         return false;
@@ -1286,6 +1289,7 @@ bool CompositionRenderer::captureOutgoingFrame() {
             return false;
         outgoing_.surface.Attach(surface_);
         surface_ = nullptr;
+        outgoing_.coverPatch = coverPatch;
         outgoing_.width = width_;
         outgoing_.height = height_;
         return true;
@@ -1341,6 +1345,7 @@ bool CompositionRenderer::captureOutgoingFrame() {
         return false;
     }
     outgoing_.surface = surface;
+    outgoing_.coverPatch = coverPatch;
     outgoing_.width = width_;
     outgoing_.height = height_;
     return true;
@@ -1547,6 +1552,19 @@ bool CompositionRenderer::animateOutgoingFrame(const OutgoingFrameAnimation& ani
     if (SUCCEEDED(hr))
         hr = container->SetClip(clip.Get());
 
+    // 旧画面由根内容和上一段入场封面两层组成时，封面层作为子视觉随各片段一同裁剪与翻转。
+    const auto addCoverPatch = [&](IDCompositionVisual* parent) {
+        if (!outgoing_.coverPatch)
+            return S_OK;
+        ComPtr<IDCompositionVisual> patch;
+        HRESULT patchHr = dcomp_->CreateVisual(&patch);
+        if (SUCCEEDED(patchHr))
+            patchHr = patch->SetContent(outgoing_.coverPatch.Get());
+        if (SUCCEEDED(patchHr))
+            patchHr = parent->AddVisual(patch.Get(), FALSE, nullptr);
+        return patchHr;
+    };
+
     RECT strips[4]{};
     int stripCount = 0;
     if (flip) {
@@ -1577,6 +1595,8 @@ bool CompositionRenderer::animateOutgoingFrame(const OutgoingFrameAnimation& ani
         if (SUCCEEDED(hr))
             hr = piece->SetClip(pieceClip.Get());
         if (SUCCEEDED(hr))
+            hr = addCoverPatch(piece.Get());
+        if (SUCCEEDED(hr))
             hr = container->AddVisual(piece.Get(), FALSE, nullptr);
     }
 
@@ -1588,6 +1608,8 @@ bool CompositionRenderer::animateOutgoingFrame(const OutgoingFrameAnimation& ani
             static_cast<float>(flipRect.right), static_cast<float>(flipRect.bottom));
         hr = createFlipVisual(outgoing_.surface.Get(), &flipRect, pivot, 0.0f, 180.0f, true,
                               duration, flipOut);
+        if (SUCCEEDED(hr))
+            hr = addCoverPatch(flipOut.Get());
         if (SUCCEEDED(hr) && outgoing_.flipInSurface)
             hr = createFlipVisual(outgoing_.flipInSurface.Get(), nullptr, pivot, -180.0f, 0.0f,
                                   false, duration, flipIn);
