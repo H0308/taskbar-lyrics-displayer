@@ -64,8 +64,8 @@ constexpr UINT_PTR kSongOverlayTimer = 12;
 constexpr UINT_PTR kVolumePanelTimer = 13;
 constexpr UINT_PTR kLyricPanelTimer = 14;
 constexpr UINT_PTR kLyricFollowTimer = 16;
-// 歌词滚动的帧消息：由高精度定时器按显示器刷新率投递，只在滚动动画期间运行。
-constexpr UINT kLyricFrameMessage = WM_APP + 1;
+// 歌词面板与音量面板滚动的帧消息：由高精度定时器按显示器刷新率投递，只在滚动动画期间运行。
+constexpr UINT kPanelScrollFrameMessage = WM_APP + 1;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
 constexpr UINT kOpenAnimationMs = 180;
@@ -89,6 +89,8 @@ constexpr float kVolumeSliderMs = 140.0f;
 // 音量面板打开/关闭：媒体内容与面板由 DComp 合成层交叉淡入淡出，面板伴随少量纵向位移
 constexpr float kVolumePanelMs = 180.0f;
 constexpr float kVolumePanelTravelDip = 8.0f;
+// 音量面板其他应用列表的滚轮平滑滚动时长
+constexpr float kVolumePanelScrollMs = 220.0f;
 // 歌词面板：当前行变化时列表平滑滚动；手动滚动后停留 3 秒再回到当前行。
 constexpr float kLyricScrollMs = 260.0f;
 constexpr UINT kLyricFollowResumeMs = 3000;
@@ -214,6 +216,9 @@ struct MediaPopup::Impl {
     bool volumePanelOn = false;   // 打开目标状态
     bool volumePanelFromLyricPanel = false; // 本次打开由歌词面板切入，仅供转场旧层绘制
     float volumePanelScroll = 0.0f;
+    float volumePanelScrollFrom = 0.0f;
+    float volumePanelScrollTo = 0.0f;
+    uint64_t volumePanelScrollStartMs = 0; // runtime_log::uiTimeMs；0 表示没有进行中的滚动动画
     int volumePanelDrag = kVolumeRowNone; // 拖动中的行（与 volumeDragging 同时置位）
     std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> volumePanelIcons;
     std::vector<std::shared_ptr<const std::vector<uint8_t>>> volumePanelIconSources;
@@ -230,9 +235,10 @@ struct MediaPopup::Impl {
     float lyricScrollFrom = 0.0f;
     float lyricScrollTo = 0.0f;
     uint64_t lyricScrollStartMs = 0; // runtime_log::uiTimeMs；0 表示没有进行中的滚动动画
-    taskbar_detail::FrameScheduler lyricFrames;
-    bool lyricFramesRunning = false;
-    double lyricFrameMs = 0.0; // 帧间隔缓存；显示器或 DPI 变化后清零重新读取
+    // 歌词面板与音量面板互斥显示，共用同一个滚动帧调度器。
+    taskbar_detail::FrameScheduler panelScrollFrames;
+    bool panelScrollFramesRunning = false;
+    double panelScrollFrameMs = 0.0; // 帧间隔缓存；显示器或 DPI 变化后清零重新读取
     bool lyricManualScroll = false;   // 手动滚动后暂停跟随，kLyricFollowTimer 到期恢复
     int hoverLyricLine = -1;
     int pressedLyricLine = -1;
@@ -717,12 +723,13 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kCopyFeedbackTimer);
         KillTimer(hwnd, kAlbumGlowTimer);
         KillTimer(hwnd, kSongOverlayTimer);
-        stopLyricFrames();
+        stopPanelScrollFrames();
         KillTimer(hwnd, kLyricFollowTimer);
         if (lyricScrollStartMs != 0) {
             lyricScroll = lyricScrollTo;
             lyricScrollStartMs = 0;
         }
+        finishVolumePanelScroll();
         lyricManualScroll = false;
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
@@ -1765,8 +1772,54 @@ struct MediaPopup::Impl {
     }
 
     void clampVolumePanelScroll() {
+        const float maxScroll = currentVolumePanelLayout().maxScroll;
+        volumePanelScroll = std::clamp(volumePanelScroll, 0.0f, maxScroll);
+        if (volumePanelScrollStartMs != 0 && volumePanelScrollTo > maxScroll)
+            setVolumePanelScrollTarget(maxScroll);
+    }
+
+    void setVolumePanelScrollTarget(float target) {
+        target = std::clamp(target, 0.0f, currentVolumePanelLayout().maxScroll);
+        if (!clientAnimations || !hwnd || !volumePanelOn || !visibility.visible() ||
+            visibility.animating() || std::fabs(target - volumePanelScroll) < 0.5f) {
+            volumePanelScroll = target;
+            volumePanelScrollStartMs = 0;
+            stopPanelScrollFramesIfIdle();
+            return;
+        }
+        volumePanelScrollFrom = volumePanelScroll;
+        volumePanelScrollTo = target;
+        volumePanelScrollStartMs = runtime_log::uiTimeMs();
+        startPanelScrollFrames();
+    }
+
+    void finishVolumePanelScroll() {
+        if (volumePanelScrollStartMs == 0)
+            return;
+        volumePanelScroll = volumePanelScrollTo;
+        volumePanelScrollStartMs = 0;
+    }
+
+    void resetVolumePanelScroll() {
+        volumePanelScroll = 0.0f;
+        volumePanelScrollStartMs = 0;
+        stopPanelScrollFramesIfIdle();
+    }
+
+    // 返回本帧滚动位置是否推进。
+    bool advanceVolumePanelScroll() {
+        if (volumePanelScrollStartMs == 0)
+            return false;
+        const float t = std::clamp(
+            static_cast<float>(runtime_log::uiTimeMs() - volumePanelScrollStartMs) /
+                kVolumePanelScrollMs,
+            0.0f, 1.0f);
+        const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
         volumePanelScroll =
-            std::clamp(volumePanelScroll, 0.0f, currentVolumePanelLayout().maxScroll);
+            volumePanelScrollFrom + (volumePanelScrollTo - volumePanelScrollFrom) * eased;
+        if (t >= 1.0f)
+            finishVolumePanelScroll();
+        return true;
     }
 
     // 指针位于面板内或拖动期间冻结其他应用的顺序与行数。
@@ -1835,7 +1888,7 @@ struct MediaPopup::Impl {
         volumePanelFromLyricPanel = volumePanelOn && lyricPanelOn;
         if (volumePanelOn) {
             closeLyricPanelImmediate();
-            volumePanelScroll = 0.0f;
+            resetVolumePanelScroll();
             hoverButton = -1;
             pressedButton = -1;
             hoverPageArrow = false;
@@ -1864,7 +1917,7 @@ struct MediaPopup::Impl {
             endVolumePanelDrag();
         volumePanelOn = false;
         stopVolumePanelTransition();
-        volumePanelScroll = 0.0f;
+        resetVolumePanelScroll();
         otherVolumes.reset();
     }
 
@@ -2039,20 +2092,20 @@ struct MediaPopup::Impl {
             visibility.animating() || std::fabs(target - lyricScroll) < 0.5f) {
             lyricScroll = target;
             lyricScrollStartMs = 0;
-            stopLyricFrames();
+            stopPanelScrollFramesIfIdle();
             return;
         }
         lyricScrollFrom = lyricScroll;
         lyricScrollTo = target;
         lyricScrollStartMs = runtime_log::uiTimeMs();
-        startLyricFrames();
+        startPanelScrollFrames();
     }
 
     // 滚动节拍跟随卡片所在显示器的刷新率；读取失败时按 60Hz。
-    double lyricFrameInterval() {
-        if (lyricFrameMs > 0.0)
-            return lyricFrameMs;
-        lyricFrameMs = 1000.0 / 60.0;
+    double panelScrollFrameInterval() {
+        if (panelScrollFrameMs > 0.0)
+            return panelScrollFrameMs;
+        panelScrollFrameMs = 1000.0 / 60.0;
         MONITORINFOEXW info{};
         info.cbSize = sizeof(info);
         DEVMODEW mode{};
@@ -2061,41 +2114,50 @@ struct MediaPopup::Impl {
             GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) &&
             EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
             (mode.dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency >= 24)
-            lyricFrameMs = 1000.0 / static_cast<double>(mode.dmDisplayFrequency);
-        return lyricFrameMs;
+            panelScrollFrameMs = 1000.0 / static_cast<double>(mode.dmDisplayFrequency);
+        return panelScrollFrameMs;
     }
 
-    void startLyricFrames() {
+    void startPanelScrollFrames() {
         if (!hwnd)
             return;
-        if (lyricFramesRunning) {
-            lyricFrames.setInterval(lyricFrameInterval());
+        if (panelScrollFramesRunning) {
+            panelScrollFrames.setInterval(panelScrollFrameInterval());
             return;
         }
-        lyricFramesRunning = lyricFrames.start(hwnd, kLyricFrameMessage, lyricFrameInterval());
-        if (!lyricFramesRunning) {
+        panelScrollFramesRunning = panelScrollFrames.start(hwnd, kPanelScrollFrameMessage,
+                                                           panelScrollFrameInterval());
+        if (!panelScrollFramesRunning) {
             // 高精度定时器不可用时直接落到目标位置，不退回低精度动画。
-            lyricScroll = lyricScrollTo;
-            lyricScrollStartMs = 0;
+            if (lyricScrollStartMs != 0) {
+                lyricScroll = lyricScrollTo;
+                lyricScrollStartMs = 0;
+            }
+            finishVolumePanelScroll();
         }
     }
 
-    void stopLyricFrames() {
-        if (!lyricFramesRunning)
+    void stopPanelScrollFrames() {
+        if (!panelScrollFramesRunning)
             return;
-        lyricFrames.stop();
-        lyricFramesRunning = false;
+        panelScrollFrames.stop();
+        panelScrollFramesRunning = false;
         MSG message{};
-        while (hwnd &&
-               PeekMessageW(&message, hwnd, kLyricFrameMessage, kLyricFrameMessage, PM_REMOVE)) {
+        while (hwnd && PeekMessageW(&message, hwnd, kPanelScrollFrameMessage,
+                                    kPanelScrollFrameMessage, PM_REMOVE)) {
         }
     }
 
-    void advanceLyricScroll() {
-        if (lyricScrollStartMs == 0) {
-            stopLyricFrames();
-            return;
-        }
+    // 两个面板的滚动动画都结束后才停止帧调度。
+    void stopPanelScrollFramesIfIdle() {
+        if (lyricScrollStartMs == 0 && volumePanelScrollStartMs == 0)
+            stopPanelScrollFrames();
+    }
+
+    // 返回本帧滚动位置是否推进。
+    bool advanceLyricScroll() {
+        if (lyricScrollStartMs == 0)
+            return false;
         const float t = std::clamp(
             static_cast<float>(runtime_log::uiTimeMs() - lyricScrollStartMs) / kLyricScrollMs,
             0.0f, 1.0f);
@@ -2104,10 +2166,9 @@ struct MediaPopup::Impl {
         if (t >= 1.0f) {
             lyricScroll = lyricScrollTo;
             lyricScrollStartMs = 0;
-            stopLyricFrames();
         }
         refreshLyricHover();
-        renderOrDefer();
+        return true;
     }
 
     void followCurrentLyric(bool animate) {
@@ -2148,10 +2209,10 @@ struct MediaPopup::Impl {
     }
 
     void resetLyricScrollState() {
-        stopLyricFrames();
         if (hwnd)
             KillTimer(hwnd, kLyricFollowTimer);
         lyricScrollStartMs = 0;
+        stopPanelScrollFramesIfIdle();
         lyricManualScroll = false;
         hoverLyricLine = -1;
         pressedLyricLine = -1;
@@ -3112,7 +3173,7 @@ struct MediaPopup::Impl {
 
     void reposition() {
         // 卡片可能换到刷新率不同的显示器，下次滚动重新读取帧间隔。
-        lyricFrameMs = 0.0;
+        panelScrollFrameMs = 0.0;
         if (!hwnd || !anchor || !IsWindow(anchor))
             return;
         RECT anchorRect{};
@@ -3937,7 +3998,7 @@ struct MediaPopup::Impl {
         volumeDragging = false;
         volumePanelDrag = kVolumeRowNone;
         volumePanelOn = false;
-        volumePanelScroll = 0.0f;
+        resetVolumePanelScroll();
         otherVolumes.reset();
         // 歌词面板不记忆打开状态，隐藏即收起。
         closeLyricPanelImmediate();
@@ -3967,9 +4028,9 @@ struct MediaPopup::Impl {
         switch (msg) {
         case WM_CREATE:
             return 0;
-        case kLyricFrameMessage:
-            lyricFrames.acknowledge();
-            if (!lyricFramesRunning)
+        case kPanelScrollFrameMessage:
+            panelScrollFrames.acknowledge();
+            if (!panelScrollFramesRunning)
                 return 0;
             // 开合动画或隐藏时直接落到目标位置；层转场期间等待撤层后继续推进。
             if (visibility.animating() || !visibility.visible()) {
@@ -3977,11 +4038,17 @@ struct MediaPopup::Impl {
                     lyricScroll = lyricScrollTo;
                     lyricScrollStartMs = 0;
                 }
-                stopLyricFrames();
+                finishVolumePanelScroll();
+                stopPanelScrollFrames();
                 return 0;
             }
-            if (!layerTransitionActive())
-                advanceLyricScroll();
+            if (!layerTransitionActive()) {
+                const bool lyricAdvanced = advanceLyricScroll();
+                const bool volumeAdvanced = advanceVolumePanelScroll();
+                stopPanelScrollFramesIfIdle();
+                if (lyricAdvanced || volumeAdvanced)
+                    renderOrDefer();
+            }
             return 0;
         case WM_SETCURSOR:
             if (LOWORD(lp) == HTCLIENT) {
@@ -4399,9 +4466,7 @@ struct MediaPopup::Impl {
                 return 0;
             }
             if (volumePanelInteractive() && pointInVolumePanel(y)) {
-                const int steps = GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
-                if (steps == 0)
-                    return 0;
+                const int delta = GET_WHEEL_DELTA_WPARAM(wp);
                 const auto layout = currentVolumePanelLayout();
                 const float localY = y - cardOriginDip;
                 const int row = volumeRowAt(layout, otherVolumes.rows().size(), localY,
@@ -4412,10 +4477,17 @@ struct MediaPopup::Impl {
                 // 列表内：滑块与数值列调整该行音量；图标与名称列在可滚动时滚动列表。
                 if (row != kVolumeRowCurrent && layout.maxScroll > 0.0f && !sliderColumn &&
                     localY >= layout.list.top) {
-                    volumePanelScroll -= static_cast<float>(steps) * 36.0f;
-                    clampVolumePanelScroll();
+                    const float base =
+                        volumePanelScrollStartMs != 0 ? volumePanelScrollTo : volumePanelScroll;
+                    setVolumePanelScrollTarget(base - static_cast<float>(delta) / WHEEL_DELTA *
+                                                          36.0f);
                     renderOrDefer();
-                } else if (row == kVolumeRowCurrent) {
+                    return 0;
+                }
+                const int steps = delta / WHEEL_DELTA;
+                if (steps == 0)
+                    return 0;
+                if (row == kVolumeRowCurrent) {
                     if (volume.available)
                         applyCurrentVolume(volume.percent + steps * 2);
                 } else if (row >= 0) {
