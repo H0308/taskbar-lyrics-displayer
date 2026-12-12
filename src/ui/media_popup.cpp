@@ -2841,6 +2841,8 @@ struct MediaPopup::Impl {
         if (!windowRectUnchanged) {
             SetWindowPos(hwnd, HWND_TOPMOST, winLeft, winTop, winW, winH,
                          SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            // 卡片位置或尺寸变化后，磨砂背景与文字对比度需要按新位置重新抓取。
+            backdrop.markDirty();
         }
     }
 
@@ -3336,6 +3338,12 @@ struct MediaPopup::Impl {
             const float progress = t * t * (3.0f - 2.0f * t);
             const UINT duration = std::max(1u, static_cast<UINT>(kOpenAnimationMs * t));
             visibility.beginOpen();
+            // 先绑定设备并绘制退场期间累积的新内容，再提交反向恢复动画。
+            deferredRender = false;
+            if (!render()) {
+                hideImmediate();
+                return;
+            }
             if (!renderer.animateRoot(closeOffset.x * progress, 0, closeOffset.y * progress, 0,
                                       1, 1, static_cast<float>(duration) / 1000.0f))
                 resetRootVisual();
@@ -3481,7 +3489,9 @@ struct MediaPopup::Impl {
 
     void onAnchorClick() {
         anchorHover = true;
-        if (!hwnd || !enabled || !available || visibility.visible() || opensOnHover())
+        // 退场动画期间仍处于可见阶段，点击锚点应打断退场恢复显示。
+        if (!hwnd || !enabled || !available || opensOnHover() ||
+            (visibility.visible() && !visibility.closing()))
             return;
         KillTimer(hwnd, kHideTimer);
         KillTimer(hwnd, kShowTimer);
@@ -4352,15 +4362,14 @@ void MediaPopup::setBackgroundMode(MediaPopupBackground mode) {
         impl_->backgroundMode = mode;
         if (mode != MediaPopupBackground::Frosted)
             impl_->releaseDynamicBackgroundResources();
-        if (!impl_->hwnd)
+        // 卡片底色、描边与文字对比度由 createResources 原地更新画刷，不重建设备链；
+        // 切到磨砂时需要抓取背景。
+        impl_->themeDirty = true;
+        if (mode == MediaPopupBackground::Frosted)
+            impl_->backdrop.markDirty();
+        if (!impl_->hwnd || !impl_->visibility.visible())
             return;
-        impl_->releaseDrawingResources();
-        if (!impl_->visibility.visible())
-            return;
-        if (impl_->visibility.animating())
-            impl_->deferredRender = true;
-        else
-            impl_->render();
+        impl_->renderOrDefer();
     });
 }
 
@@ -4371,15 +4380,11 @@ void MediaPopup::setBackgroundColor(COLORREF color, bool customized) {
             return;
         impl_->floatingCardBackgroundColor = color;
         impl_->floatingCardBackgroundColorCustomized = customized;
-        if (!impl_->hwnd)
+        // 只影响磨砂卡片的底色画刷，原地更新即可。
+        impl_->themeDirty = true;
+        if (!impl_->hwnd || !impl_->visibility.visible())
             return;
-        impl_->releaseDrawingResources();
-        if (!impl_->visibility.visible())
-            return;
-        if (impl_->visibility.animating())
-            impl_->deferredRender = true;
-        else
-            impl_->render();
+        impl_->renderOrDefer();
     });
 }
 
