@@ -38,7 +38,7 @@
 - **任务栏内嵌歌词**：以接近 Windows 11 原生媒体卡片的样式，把专辑封面、歌名歌手和当前歌词嵌入任务栏空闲区，自动避开任务栏按钮，可拖动换位，支持上、下、左、右四边任务栏与竖排歌词
 - **四种展示模式**：内嵌、沉浸（覆盖整条任务栏并居中显示歌词）、Dock（屏幕顶部或底部的独立歌词栏）和悬浮（桌面上的透明歌词条、胶囊，或可平行、扇形排列并左右转向、上下仰俯的多行滚动歌词面板），多显示器可分别配置
 - **多播放器支持**：适配 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐和酷狗音乐（歌词同步需安装随软件附带的进度插件），可自动或手动选择播放来源；开启通用 SMTC 识别后，也能识别浏览器等其他应用
-- **多来源歌词**：自动从酷狗、QQ 音乐、LRCLIB、网易云音乐和汽水音乐五个在线来源匹配歌词，也支持本地 `.lrc`、音频内嵌歌词和 QQ 音乐本地缓存，繁体曲目信息可以匹配简体歌词
+- **多来源歌词**：自动从酷狗、QQ 音乐、LRCLIB、网易云音乐和汽水音乐五个在线来源匹配歌词，也支持本地 `.lrc`、音频内嵌歌词和 QQ 音乐本地缓存，繁体曲目信息可以匹配简体歌词；开启「繁体转简体显示」后，歌曲信息、歌词与翻译中的繁体字按词组转为简体显示（日文歌曲保留原文）
 - **手动搜索歌词**：自动匹配不准时，可跨来源搜索、预览候选并微调时间轴，选择结果按歌曲保存
 - **逐字高亮与歌词特效**：逐字歌词平滑填充，各来源逐字时间轴中缺失或过短的词会在显示前自动修正，逐行歌词可模拟逐字推进；提供星尘跟唱、跟唱流光、长音辉光、逐字弹入等可组合使用的歌词特效
 - **翻译与罗马音**：显示歌词源提供的翻译或罗马音，没有辅助歌词时可用双行歌词预览下一句
@@ -83,7 +83,7 @@
 | 语言 / 标准 | C++20（MSVC） |
 | 窗口 / 渲染 | Win32 分层窗口（UpdateLayeredWindow）、DirectComposition、Direct2D、DirectWrite |
 | 系统接口 | C++/WinRT（SMTC）、WASAPI 进程级回环捕获、UI Automation（任务栏按钮避让） |
-| 网络 / 数据 | libcurl、nlohmann/json、zlib、yaml-cpp（Lyricsfile 解析）、TagLib（音频内嵌歌词解析） |
+| 网络 / 数据 | libcurl、nlohmann/json、zlib、yaml-cpp（Lyricsfile 解析）、TagLib（音频内嵌歌词解析）、OpenCC（繁体转简体显示） |
 | 构建 | CMake + Ninja + vcpkg |
 
 ## 构建
@@ -238,6 +238,7 @@ Windows 10 22H2 的任务栏 UI Automation 树与 Windows 11 不完全一致。�
 - 网易云音乐 SMTC 增强依赖 [BetterNCM](https://github.com/std-microblock/BetterNCM-Installer) 和 [InfLink-rs](https://github.com/apoint123/inflink-rs)
 - 海外同步歌词来自 [LRCLIB](https://lrclib.net/)，词级时间轴使用 [Lyricsfile](https://github.com/tranxuanthang/lyricsfile) 格式，由 [yaml-cpp](https://github.com/jbeder/yaml-cpp) 解析
 - 本地音频文件内嵌歌词读取依赖 [TagLib](https://taglib.org/)
+- 繁体转简体显示使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的词典与转换
 - 海外专辑信息与封面来自 [MusicBrainz](https://musicbrainz.org/) 和 [Cover Art Archive](https://coverartarchive.org/)
 - 频谱捕获方案参考微软 [Application Loopback Audio 官方示例](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)
 - 部分歌词操作参考[Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper)

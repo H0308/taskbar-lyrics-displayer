@@ -2699,6 +2699,7 @@ SettingsState App::currentSettingsState() const {
     st.followAlbum = settings_.lyricFollowAlbum_;
     st.lyricPlayedGradient = settings_.lyricPlayedGradient_;
     st.simulateWordByWordLyrics = settings_.simulateWordByWordLyrics_;
+    st.convertTraditionalChinese = settings_.convertTraditionalChinese_;
     // 双行与对齐展示保存的偏好，临时限制由设置页按当前配置显示器推导。
     st.doubleLineLyrics = settings_.doubleLineLyricsEnabled_;
     st.compactTaskbar = scope.compact;
@@ -2886,6 +2887,12 @@ SettingsActions App::buildSettingsActions() {
         commitAppearanceSettings();
         syncAiSyllables();
         syncAiEasterEggs();
+    };
+    act.onConvertTraditionalChinese = [this](bool on) {
+        settings_.convertTraditionalChinese_ = on;
+        logSettingBool(L"convert-traditional-chinese", on);
+        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        saveSettings();
     };
     act.onSpectrumEffect = [this](int effect, bool on) { applySpectrumEffect(effect, on); };
     act.onSpectrumBackground = [this](bool on) { applySpectrumBackground(on); };

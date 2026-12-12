@@ -143,6 +143,7 @@ struct SettingsState {
     bool followAlbum = false;
     bool lyricPlayedGradient = false;
     bool simulateWordByWordLyrics = false;
+    bool convertTraditionalChinese = false;
     bool doubleLineLyrics = false;
     uint32_t lyricEffects = 0;
     int lyricAlignment = 0; // 0 左对齐 1 居中 2 右对齐
@@ -296,6 +297,7 @@ struct SettingsActions {
     std::function<void(bool)> onFollowAlbum;
     std::function<void(bool)> onLyricPlayedGradient;
     std::function<void(bool)> onSimulateWordByWordLyrics;
+    std::function<void(bool)> onConvertTraditionalChinese;
     std::function<void(bool)> onDoubleLineLyrics;
     std::function<void(int, bool)> onLyricEffect;
     std::function<void(int)> onLyricAlignment;

@@ -235,6 +235,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::TextColor;
     case kIdSimulateWordByWord:
         return Kind::WordByWord;
+    case kIdConvertTraditionalChinese:
+        return Kind::Font;
     case kIdLyricEffectFirst:
         return Kind::Stardust;
     case kIdLyricEffectFirst + 1:

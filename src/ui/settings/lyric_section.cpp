@@ -223,6 +223,10 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
                          displayedLyricAlignment(state), state.editingMonitorAlignmentEditable,
                          kRowH),
         state);
+    Row& simplify = builder.addRow(
+        kIdConvertTraditionalChinese, ControlKind::Toggle, L"繁体转简体显示",
+        L"歌曲信息、歌词与翻译中的繁体字转为简体；日文歌曲保留原文。", 40.0f, kRowTallH);
+    simplify.checked = state.convertTraditionalChinese;
     builder.addHeader(L"颜色与效果");
     builder.addButton(kIdFontColor, L"歌词字体颜色与效果", nullptr, L"打开…");
     builder.addToggle(kIdFollowAlbum, L"歌词已播放颜色跟随专辑", state.followAlbum);
@@ -327,6 +331,8 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
         row->checked = s.simulateWordByWordLyrics;
         row->enabled = !minimal;
     }
+    if (auto* row = findRow(kIdConvertTraditionalChinese))
+        row->checked = s.convertTraditionalChinese;
     if (auto* row = findRow(kIdDoubleLine)) {
         row->checked = doubleLineForcedOff(s) ? false : s.doubleLineLyrics;
         row->enabled = s.editingMonitorDoubleLineEditable;
@@ -443,6 +449,12 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
         state.simulateWordByWordLyrics = row->checked;
         if (actions.onSimulateWordByWordLyrics)
             actions.onSimulateWordByWordLyrics(row->checked);
+        break;
+    case kIdConvertTraditionalChinese:
+        row->checked = !row->checked;
+        state.convertTraditionalChinese = row->checked;
+        if (actions.onConvertTraditionalChinese)
+            actions.onConvertTraditionalChinese(row->checked);
         break;
     case kIdFollowAlbum:
         row->checked = !row->checked;

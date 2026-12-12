@@ -165,6 +165,7 @@ struct AppSettings {
     uint32_t lyricEffects_ = 0;
     bool lyricPlayedGradient_ = false;
     bool simulateWordByWordLyrics_ = false;
+    bool convertTraditionalChinese_ = false; // 歌曲信息与歌词的繁体字转为简体显示
     LyricAlignment lyricAlignment_ = LyricAlignment::Left;
     LyricAlignment idleQuoteAlignment_ = LyricAlignment::Left;
     bool songInfoVisible_ = true;

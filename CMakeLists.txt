@@ -40,6 +40,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(CURL REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+# OpenCC 导出的链接接口引用 rapidjson 目标，但其配置文件未声明该依赖，需要先引入。
+find_package(RapidJSON CONFIG REQUIRED)
+find_package(OpenCC CONFIG REQUIRED)
 find_package(TagLib CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -81,6 +84,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/lyric/ai_secondary_lyric.cpp
     src/lyric/ai_syllable_timing.cpp
     src/lyric/ai_track_match.cpp
+    src/lyric/chinese_simplify.cpp
     src/lyric/cover_provider.cpp
     src/lyric/custom_local_lyric_index.cpp
     src/lyric/local_lyric_index.cpp
@@ -146,6 +150,7 @@ target_compile_options(WindowsTaskbarLyricsCore PUBLIC /utf-8 /EHsc)
 target_link_libraries(WindowsTaskbarLyricsCore PUBLIC
     CURL::libcurl
     nlohmann_json::nlohmann_json
+    OpenCC::OpenCC
     TagLib::tag
     yaml-cpp::yaml-cpp
     ZLIB::ZLIB
@@ -270,6 +275,19 @@ target_link_options(WindowsTaskbarLyrics PRIVATE /MANIFEST:NO
 target_compile_definitions(WindowsTaskbarLyrics PRIVATE
     $<$<CONFIG:Release>:QQMUSICLYRIC_RELEASE_BUILD=1>)
 
+# 繁体转简体显示使用 OpenCC t2s 配置与词典，构建目录和发布目录都放在主程序旁的 opencc 子目录。
+set(_opencc_share_dir "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/opencc")
+set(OPENCC_T2S_DATA_FILES
+    "${_opencc_share_dir}/t2s.json"
+    "${_opencc_share_dir}/TSPhrases.ocd2"
+    "${_opencc_share_dir}/TSCharacters.ocd2")
+unset(_opencc_share_dir)
+add_custom_command(TARGET WindowsTaskbarLyrics POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WindowsTaskbarLyrics>/opencc"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OPENCC_T2S_DATA_FILES}
+            "$<TARGET_FILE_DIR:WindowsTaskbarLyrics>/opencc"
+    VERBATIM)
+
 target_link_libraries(WindowsTaskbarLyrics PRIVATE
     WindowsTaskbarLyricsCore
     d3d11
@@ -346,7 +364,12 @@ install(TARGETS WindowsTaskbarLyrics
     RUNTIME DESTINATION .)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION .)
 install(TARGETS KugouTimelinePlugin RUNTIME DESTINATION plugins)
+install(FILES ${OPENCC_T2S_DATA_FILES} DESTINATION opencc)
 if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
     install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/yaml-cpp/copyright"
             DESTINATION . RENAME LICENSE-yaml-cpp OPTIONAL)
+    install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/opencc/copyright"
+            DESTINATION . RENAME LICENSE-opencc OPTIONAL)
+    install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/marisa-trie/copyright"
+            DESTINATION . RENAME LICENSE-marisa-trie OPTIONAL)
 endif()
