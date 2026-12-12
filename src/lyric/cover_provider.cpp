@@ -299,7 +299,7 @@ void CoverProvider::requestNeteaseAsync(const std::wstring& songId, ReadyCallbac
                                 : song.contains("al") && song["al"].is_object() ? &song["al"]
                                                                                   : nullptr;
             if (album)
-                imageUrl = album->value("picUrl", std::string());
+                imageUrl = jsonText(*album, "picUrl");
         }
         if (imageUrl.starts_with("//"))
             imageUrl.insert(0, "https:");
