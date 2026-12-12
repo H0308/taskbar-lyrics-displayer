@@ -272,6 +272,16 @@ void App::applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mod
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring targetId =
         deviceName.empty() ? resolveEditingMonitorDeviceName(displays) : deviceName;
+    // 内嵌与沉浸依附系统任务栏，目标显示器未开启任务栏时拒绝写入（菜单与设置页共用此入口）。
+    const auto target = std::find_if(displays.begin(), displays.end(),
+                                     [&](const TaskbarDisplayInfo& display) {
+                                         return display.deviceName == targetId;
+                                     });
+    if (display_rules::viewModeNeedsTaskbar(static_cast<TaskbarViewMode>(mode)) &&
+        target != displays.end() && !target->taskbarWindow) {
+        refreshSettingsDialog(true);
+        return;
+    }
     if (!updateMonitorSettings(targetId, [mode](MonitorTaskbarSettings& profile) {
             profile.viewMode = static_cast<TaskbarViewMode>(mode);
         })) {

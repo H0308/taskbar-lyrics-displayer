@@ -291,6 +291,12 @@ private:
     std::function<std::vector<fluent::FluentMenuItem>()> mainMenuRebuild_;
     std::vector<std::pair<int, std::wstring>> taskbarMonitorMenuItems_;
     std::unordered_map<const TaskbarHost*, std::vector<TaskbarAnchorOption>> taskbarAnchorOptions_;
+    // 各宿主最近一次同步的排版方向与小任务栏状态，供 syncTaskbarOrientation 判断变化；随宿主一同清空。
+    struct TaskbarOrientationState {
+        bool vertical = false;
+        bool compact = false;
+    };
+    std::unordered_map<const TaskbarHost*, TaskbarOrientationState> taskbarOrientations_;
     std::vector<TaskbarAnchorSpec> activeTaskbarAnchorMenuSpecs_;
     std::vector<std::wstring> playbackSourceMenuIds_;
     bool taskbarAllowOverlap_ = false;

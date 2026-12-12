@@ -596,17 +596,29 @@ void App::tryRestoreSpectrumAfterNoSpace() {
 void App::syncTaskbarOrientation() {
     if (!taskbarHost)
         return;
-    const bool compact = taskbarHost->isCompactTaskbar();
-    if (compact != taskbarCompact_) {
-        taskbarCompact_ = compact;
-        syncAiEasterEggs();
-        refreshSettingsDialog(true);
-    }
-    const bool vertical = taskbarHost->isVerticalTaskbar();
-    if (vertical == taskbarVertical_)
+    // 每个宿主独立比较：副屏的方向或小任务栏变化同样要更新有效外观、频谱与彩蛋。
+    bool compactChanged = false;
+    bool verticalChanged = false;
+    forEachHost([&](TaskbarHost* host) {
+        auto& cached = taskbarOrientations_[host];
+        const bool compact = host->isCompactTaskbar();
+        const bool vertical = host->isVerticalTaskbar();
+        compactChanged = compactChanged || compact != cached.compact;
+        verticalChanged = verticalChanged || vertical != cached.vertical;
+        cached = {vertical, compact};
+        if (host == taskbarHost.get()) {
+            taskbarCompact_ = compact;
+            taskbarVertical_ = vertical;
+        }
+    });
+    if (!verticalChanged) {
+        if (compactChanged) {
+            syncAiEasterEggs();
+            refreshSettingsDialog(true);
+        }
         return;
+    }
 
-    taskbarVertical_ = vertical;
     // 方向只影响实际显示与采样，保留用户配置，回到横向后重新应用。
     forEachHost([&](TaskbarHost* host) {
         const auto profile = monitorSettingsForHost(host);
@@ -681,14 +693,14 @@ void App::configureTaskbarHostCallbacks(TaskbarHost* host, bool primary) {
         if (tickOwner == host)
             onFrame();
     });
+    // 排版方向由宿主线程在变化时推送，主线程不再逐帧同步查询宿主；每个宿主都要上报。
+    host->setOrientationChangedCallback([this, host] {
+        if (isLiveTaskbarHost(host))
+            syncTaskbarOrientation();
+    });
     if (primary) {
         host->setStatusTextCycleCompletedCallback(
             [this] { idle_.onStartupTaskSummaryCompleted(); });
-        // 排版方向由宿主线程在变化时推送，主线程不再逐帧同步查询宿主。
-        host->setOrientationChangedCallback([this, host] {
-            if (taskbarHost.get() == host)
-                syncTaskbarOrientation();
-        });
         host->setPlacementStatusCallback(
             [this, host](TaskbarPlacementStatus status) {
                 // 状态通知异步回到主线程后，不能用旧的空间判定覆盖当前宿主状态。
@@ -1037,6 +1049,7 @@ void App::destroyTaskbar() {
     auto host = std::move(taskbarHost);
     host.reset();
     taskbarAnchorOptions_.clear();
+    taskbarOrientations_.clear();
     activeTaskbarAnchorMenuSpecs_.clear();
     activeTaskbarDisplayIds_.clear();
     updateTrayIcon();

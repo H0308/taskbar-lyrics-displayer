@@ -320,6 +320,13 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         viewMode.text = L"展示模式";
         viewMode.icon = settings_icon::Kind::Layout;
         const auto displays = enumerateTaskbarDisplays();
+        // 未开启系统任务栏的显示器不能切换为内嵌或沉浸（与设置页一致）。
+        const auto targetDisplay =
+            std::find_if(displays.begin(), displays.end(), [&](const TaskbarDisplayInfo& display) {
+                return !targetMonitorId.empty() && display.deviceName == targetMonitorId;
+            });
+        const bool targetHasTaskbar =
+            targetDisplay == displays.end() || targetDisplay->taskbarWindow != nullptr;
         if (displays.size() > 1) {
             const auto compactDeviceName = [](std::wstring deviceName) {
                 if (deviceName.rfind(L"\\\\.\\", 0) == 0)
@@ -349,9 +356,10 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
             sub.enabled = enabled;
             viewMode.submenu.push_back(std::move(sub));
         };
-        addViewMode(kCmdTaskbarModeEmbedded, L"内嵌", TaskbarViewMode::Embedded);
+        addViewMode(kCmdTaskbarModeEmbedded, L"内嵌", TaskbarViewMode::Embedded,
+                    targetHasTaskbar);
         addViewMode(kCmdTaskbarModeImmersive, L"沉浸", TaskbarViewMode::Immersive,
-                    !targetVertical);
+                    targetHasTaskbar && !targetVertical);
         addViewMode(kCmdTaskbarModeAppBar, L"Dock 模式", TaskbarViewMode::AppBar);
         addViewMode(kCmdTaskbarModeFloating, L"悬浮", TaskbarViewMode::Floating);
         items.push_back(std::move(viewMode));
