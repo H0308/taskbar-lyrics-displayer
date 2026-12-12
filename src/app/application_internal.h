@@ -436,6 +436,7 @@ private:
     std::wstring settingsPath_;
     bool qqLocalLyricsPickerOpen_ = false;
     bool customLocalLyricsPickerOpen_ = false;
+    bool logDirectoryPickerOpen_ = false;
     // 可在设置中增删的播放器规则列表，共用同一套添加菜单和 EXE 选择流程。
     // OpenProgram 为点击封面时的打开方式列表，选好播放器后还需选择要运行的程序。
     enum class PlayerRuleList { CustomLocalLyrics, AiTrackMatchFirst, OpenProgram };
@@ -1072,6 +1073,7 @@ private:
     void pickQqLocalLyricsPath();
     void applyQqLocalLyricsPath(const std::wstring& path);
     void pickCustomLocalLyricsPath();
+    void pickLogDirectory();
     void applyCustomLocalLyricsPath(const std::wstring& path);
     void applyTickTickEnabled(bool enabled);
     void disconnectTickTick();

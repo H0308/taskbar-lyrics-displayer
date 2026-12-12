@@ -32,5 +32,7 @@ constexpr UINT kMsgKugouTimelineStatus = WM_APP + 27;
 constexpr UINT kMsgKugouPluginUninstallRequested = WM_APP + 28;
 // 设置页为打开方式列表选好了要运行的程序（选择窗口在独立线程中运行）。
 constexpr UINT kMsgPlayerOpenProgramReady = WM_APP + 29;
+// 运行日志窗口选好了日志保存目录（选择窗口在独立线程中运行）。
+constexpr UINT kMsgLogDirectoryReady = WM_APP + 30;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

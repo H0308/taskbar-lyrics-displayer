@@ -190,6 +190,12 @@ void App::dispatchAppMessage(const MSG& msg) {
         customLocalLyricsPickerOpen_ = false;
         if (payload)
             applyCustomLocalLyricsPath(payload->path);
+    } else if (msg.message == kMsgLogDirectoryReady) {
+        auto payload = std::unique_ptr<QqLocalFolderPayload>(
+            reinterpret_cast<QqLocalFolderPayload*>(msg.lParam));
+        logDirectoryPickerOpen_ = false;
+        if (payload && !payload->path.empty())
+            setLogDirectory(payload->path);
     } else if (msg.message == kMsgPlayerRuleExeReady) {
         auto payload =
             std::unique_ptr<IdleAppPayload>(reinterpret_cast<IdleAppPayload*>(msg.lParam));

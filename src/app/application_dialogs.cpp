@@ -971,7 +971,7 @@ void App::showRuntimeLog() {
         runtimeLogDialog = std::make_unique<RuntimeLogDialog>();
         if (!runtimeLogDialog->create(
                 GetModuleHandleW(nullptr), trayHwnd, &runtimeLogger_,
-                [this](const std::wstring& path) { setLogDirectory(path); },
+                [this] { pickLogDirectory(); },
                 [this](int days) { setLogRetentionDays(days); })) {
             runtimeLogDialog.reset();
             return;
@@ -1093,6 +1093,66 @@ void App::pickCustomLocalLyricsPath() {
                             selectedPath.c_str());
         auto* payload = new QqLocalFolderPayload{std::move(selectedPath)};
         if (!PostMessageW(messageWindow, kMsgCustomLocalFolderReady, 0,
+                          reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    }).detach();
+}
+
+void App::pickLogDirectory() {
+    if (logDirectoryPickerOpen_)
+        return;
+
+    runtime_log::writef(L"[action][runtime-log] choose-directory start current=%s",
+                        runtimeLogger_.directory().c_str());
+    logDirectoryPickerOpen_ = true;
+    const HWND messageWindow = appMessageHwnd_;
+    const std::wstring initialPath = runtimeLogger_.directory();
+
+    // IFileDialog 要求 STA；主线程由 C++/WinRT 初始化为 MTA，单独在线程 STA 中打开。
+    // 结果投递到应用主消息窗，与运行日志窗口的生命周期无关。
+    std::thread([messageWindow, initialPath] {
+        std::wstring selectedPath;
+        const HRESULT init =
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if (SUCCEEDED(init)) {
+            IFileDialog* dialog = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&dialog)))) {
+                DWORD options = 0;
+                if (SUCCEEDED(dialog->GetOptions(&options)))
+                    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+                dialog->SetTitle(L"选择运行日志保存位置");
+
+                if (!initialPath.empty()) {
+                    IShellItem* folder = nullptr;
+                    if (SUCCEEDED(SHCreateItemFromParsingName(initialPath.c_str(), nullptr,
+                                                              IID_PPV_ARGS(&folder)))) {
+                        dialog->SetFolder(folder);
+                        folder->Release();
+                    }
+                }
+
+                if (SUCCEEDED(dialog->Show(nullptr))) {
+                    IShellItem* item = nullptr;
+                    if (SUCCEEDED(dialog->GetResult(&item))) {
+                        PWSTR path = nullptr;
+                        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                            selectedPath = path;
+                            CoTaskMemFree(path);
+                        }
+                        item->Release();
+                    }
+                }
+                dialog->Release();
+            }
+            CoUninitialize();
+        }
+
+        runtime_log::writef(L"[action][runtime-log] choose-directory result=%s path=%s",
+                            selectedPath.empty() ? L"cancelled" : L"selected",
+                            selectedPath.c_str());
+        auto* payload = new QqLocalFolderPayload{std::move(selectedPath)};
+        if (!PostMessageW(messageWindow, kMsgLogDirectoryReady, 0,
                           reinterpret_cast<LPARAM>(payload)))
             delete payload;
     }).detach();
