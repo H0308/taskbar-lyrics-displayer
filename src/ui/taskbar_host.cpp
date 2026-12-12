@@ -1300,7 +1300,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             notifyIsSecondaryClock_ = notify_ != nullptr;
         }
         start_ = taskbar_ ? FindWindowExW(taskbar_, nullptr, L"Start", nullptr) : nullptr;
-        if (isFloatingView()) {
+        if (isDetachedView()) {
             UINT dpiX = 0;
             UINT dpiY = 0;
             if (SUCCEEDED(GetDpiForMonitor(appBarMonitor(), MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) &&
@@ -1378,18 +1378,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!GetMonitorInfoW(appBarMonitor(), &monitor))
             return false;
 
-        UINT nextDpi = GetDpiForWindow(hwnd);
-        if (nextDpi == 0 && taskbar_)
-            nextDpi = GetDpiForWindow(taskbar_);
-        if (nextDpi == 0)
-            nextDpi = 96;
-        if (dpi_ != nextDpi) {
-            dpi_ = nextDpi;
-            renderer.setDpi(dpi_);
-            requestInvalidation(toMask(RenderInvalidation::Layout) |
-                                toMask(RenderInvalidation::Text) |
-                                toMask(RenderInvalidation::Cover));
-        }
+        // 首次注册时窗口仍在创建位置（可能是另一块屏幕），高度必须按目标显示器 DPI 计算。
+        syncDetachedDpi();
 
         const LONG height =
             std::max<LONG>(1, static_cast<LONG>(std::lround(kAppBarHeightDip * dpi_ / 96.0f)));
@@ -2526,8 +2516,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         rt->SetTransform(previous);
     }
 
-    // 悬浮窗口可能尚未移动到目标显示器，DPI 以目标显示器为准，而不是窗口当前所在位置。
-    void syncFloatingDpi() {
+    // 脱离任务栏的视图（Dock 与悬浮）可能尚未移动到目标显示器，DPI 以目标显示器为准，
+    // 而不是窗口当前所在位置或任务栏窗口。
+    void syncDetachedDpi() {
         UINT dpiX = 0;
         UINT dpiY = 0;
         if (FAILED(GetDpiForMonitor(appBarMonitor(), MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) ||
@@ -3009,7 +3000,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         }
         if (isFloatingView()) {
-            syncFloatingDpi();
+            syncDetachedDpi();
             // 工作区或 DPI 变化可能让胶囊贴上或离开屏幕边缘。
             syncFloatingIslandDock();
         }
@@ -3222,9 +3213,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     bool detectChanges() {
-        if (isFloatingView()) {
+        if (isDetachedView()) {
             const UINT oldDpi = dpi_;
-            syncFloatingDpi();
+            syncDetachedDpi();
             const bool dpiChanged = dpi_ != oldDpi;
             const bool themeChanged = effectiveLightTheme() != lightTheme_;
             if (themeChanged)
@@ -9804,7 +9795,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void processPlacementProbe() {
-        if (isFloatingView()) {
+        if (isDetachedView()) {
             const UpdateScope update(*this);
             updateDisplayRefresh();
             if (detectChanges())
@@ -10034,7 +10025,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             hoverTip_.hide();
             if (isFloatingView()) {
                 // 位置与尺寸始终按目标显示器重新计算，不采用系统建议的矩形。
-                syncFloatingDpi();
+                syncDetachedDpi();
                 if (rendering_ || floatingIslandAnimating()) {
                     requestInvalidation(RenderInvalidation::Layout);
                     requestFrame();
@@ -10045,11 +10036,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 return 0;
             }
             if (isAppBarView() && appBar_.registered()) {
-                dpi_ = HIWORD(wp) ? HIWORD(wp) : LOWORD(wp);
-                renderer.setDpi(dpi_);
-                requestInvalidation(toMask(RenderInvalidation::Layout) |
-                                    toMask(RenderInvalidation::Text) |
-                                    toMask(RenderInvalidation::Cover));
+                // 同样以目标显示器 DPI 为准；注册定位期间移屏触发的本消息不会改变 DPI，
+                // 由 updateAppBarPosition 自身的重入守卫跳过重复定位。
                 updateAppBarPosition();
                 requestFrameAndFlush();
                 return 0;
