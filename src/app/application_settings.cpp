@@ -213,11 +213,16 @@ void App::applyLyricEffect(int effect, bool on) {
     }
     settings_.lyricEffects_ = withLyricEffect(settings_.lyricEffects_,
                                              static_cast<LyricEffect>(effect), on);
-    if (on && effect == static_cast<int>(LyricEffect::Stardust) &&
-        display_rules::resolveLyricConflict(settings_, display_rules::LyricPriority::Effects))
+    const bool secondaryClosed =
+        on && effect == static_cast<int>(LyricEffect::Stardust) &&
+        display_rules::resolveLyricConflict(settings_, display_rules::LyricPriority::Effects);
+    if (secondaryClosed)
         logSettingBool(L"secondary-lyrics", false);
     logSettingInt(L"lyric-effects", static_cast<int>(settings_.lyricEffects_));
     commitAppearanceSettings();
+    // 冲突规则连带关闭了辅助歌词：取消不再需要的在途 AI 辅助歌词请求。
+    if (secondaryClosed)
+        syncAiSecondary();
 }
 
 void App::applySpectrumBackground(bool on) {
@@ -1482,6 +1487,7 @@ void App::applyAiSecondaryEnabled(bool on) {
     logSettingBool(L"ai-secondary", on);
     saveSettings();
     syncAiSecondary();
+    syncManualSearchAi();
     refreshSettingsDialog(true);
 }
 
@@ -1489,6 +1495,9 @@ void App::applyAiServiceEnabled(bool on) {
     settings_.aiServiceEnabled_ = on;
     logSettingBool(L"ai-service", on);
     saveSettings();
+    // 作废在途的模型列表与连接测试结果，关闭后不再弹出模型菜单。
+    if (!on)
+        resetAiServiceStatus();
     // 关闭时立即更新有效外观撤下正在播放的彩蛋动画，并撤下 AI 辅助歌词与在途识别；
     // 开启时按保留的各项开关恢复。
     publishTaskbarAppearance();
@@ -1499,6 +1508,7 @@ void App::applyAiServiceEnabled(bool on) {
         playback_.startAiTrackMatch();
     else
         playback_.discardAiTrackMatch();
+    syncManualSearchAi();
     refreshSettingsDialog(true);
 }
 
@@ -1511,6 +1521,7 @@ void App::applyAiTranslationStyle(int style) {
     runtime_log::writef(L"[settings] ai-translation-style=%S", aiTranslationStyleCode(value));
     saveSettings();
     syncAiSecondary();
+    syncManualSearchAi();
     refreshSettingsDialog(true);
 }
 
@@ -1531,6 +1542,7 @@ void App::applyAiTrackMatchEnabled(bool on) {
     } else {
         playback_.startAiTrackMatch();
     }
+    syncManualSearchAi();
     refreshSettingsDialog(true);
 }
 
@@ -1718,6 +1730,11 @@ ManualSearchAiSettings App::manualSearchAiSettings() const {
     return value;
 }
 
+void App::syncManualSearchAi() {
+    if (manualSearchDialog && manualSearchDialog->isOpen())
+        manualSearchDialog->syncAiSettings();
+}
+
 std::optional<ManualSearchAiService> App::manualSearchAiService() {
     if (!aiServiceActive())
         return std::nullopt;
@@ -1753,7 +1770,8 @@ bool App::alwaysAiTranslationApplies() const {
 }
 
 SecondaryVersion App::effectiveSecondaryVersion(AiSecondaryKind kind) const {
-    if (!settings_.aiServiceEnabled_ || !settings_.aiSecondaryEnabled_)
+    // 服务配置失效（如清空接口地址或 API Key）同样退回原歌词。
+    if (!aiSecondaryAvailable())
         return {};
     if (const auto& choice = playback_.secondaryChoice(kind))
         return *choice;
@@ -1763,6 +1781,12 @@ SecondaryVersion App::effectiveSecondaryVersion(AiSecondaryKind kind) const {
 }
 
 void App::syncAiSecondary(bool userInitiated) {
+    // 取消在途请求后设置页的“正在生成”提示需要同步收起。
+    const auto anyPending = [this] {
+        return playback_.aiSecondaryTask(AiSecondaryKind::Translation).pending ||
+               playback_.aiSecondaryTask(AiSecondaryKind::Romanization).pending;
+    };
+    const bool wasPending = anyPending();
     bool started = false;
     std::optional<AiServiceConfig> service;
     for (const auto kind : {AiSecondaryKind::Translation, AiSecondaryKind::Romanization}) {
@@ -1776,11 +1800,14 @@ void App::syncAiSecondary(bool userInitiated) {
             continue;
         }
         // 只为正在显示的一类发起请求；另一类在切换显示时再同步，避免无用请求。
+        // 不再显示的一类（关闭辅助歌词、切换类型）取消其在途请求。
         const bool displayed = settings_.secondaryLyricEnabled_ &&
                                settings_.preferRomanization_ ==
                                    (kind == AiSecondaryKind::Romanization);
-        if (!displayed || !aiServiceActive())
+        if (!displayed) {
+            playback_.cancelAiSecondary(kind);
             continue;
+        }
         if (!service) {
             service = AiServiceConfig{settings_.aiBaseUrl_, settings_.aiModel_, {}};
             if (!ai_secondary::loadApiKey(service->apiKey)) {
@@ -1794,7 +1821,7 @@ void App::syncAiSecondary(bool userInitiated) {
                                                userInitiated) ||
                   started;
     }
-    if (started)
+    if (started || wasPending != anyPending())
         refreshSettingsDialog(true);
 }
 
@@ -1876,6 +1903,7 @@ void App::editAiServiceField(int field) {
         syncAiSecondary(true);
         syncAiSyllables();
         syncAiEasterEggs();
+        syncManualSearchAi();
         refreshSettingsDialog(true);
     });
     aiServiceFieldDialog_ = std::move(dialog);

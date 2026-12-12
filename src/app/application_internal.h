@@ -834,6 +834,8 @@ private:
     void fetchAiModels();
     void onAiModelListReady(std::unique_ptr<AiModelListPayload> payload);
     void resetAiServiceStatus();
+    // 已打开的手动搜索窗口按当前 AI 开关与服务配置撤下预览、作废在途请求。
+    void syncManualSearchAi();
     void testAiConnection();
     void onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload> payload);
 
