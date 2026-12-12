@@ -350,7 +350,7 @@ bool FloatingController::toolZoneContains(bool floatingActive, float clientX, fl
     }
     const auto& lock = rects[kToolLock];
     if (isPanel(floatingActive))
-        return x >= lock.left - 2.0f && y < lock.bottom + 2.0f;
+        return x >= lock.left - 2.0f && x < wDip && y >= 0.0f && y < lock.bottom + 2.0f;
     return isVerticalCapsule(floatingActive) ? y >= lock.top - 2.0f : x >= lock.left - 2.0f;
 }
 

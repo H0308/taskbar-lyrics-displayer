@@ -1957,9 +1957,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const bool hiddenPhase = presence_.phase() == ImmersivePresence::Hidden;
         const bool visible = isWindowVisible();
         POINT cursor{};
-        RECT bounds{};
         const bool inside = !hiddenPhase && visible && GetCursorPos(&cursor) &&
-                            GetWindowRect(hwnd, &bounds) && PtInRect(&bounds, cursor);
+                            floatingWindowContainsScreenPoint(cursor);
         bool inToolZone = false;
         if (inside) {
             POINT client = cursor;
@@ -2055,6 +2054,26 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         x = clientX;
         y = clientY;
         return true;
+    }
+
+    // 屏幕坐标是否落在悬浮窗口的有效区域内。倾斜的歌词面板只认投影四边形内部，
+    // 外接矩形四角的透明区属于下层窗口。
+    bool floatingWindowContainsScreenPoint(POINT screen) const {
+        RECT bounds{};
+        if (!hwnd || !GetWindowRect(hwnd, &bounds) || !PtInRect(&bounds, screen))
+            return false;
+        if (!isFloatingPanel())
+            return true;
+        POINT client = screen;
+        if (!ScreenToClient(hwnd, &client))
+            return false;
+        const auto projection = floatingPanelProjection();
+        float x = 0.0f;
+        float y = 0.0f;
+        return projection.toContent(static_cast<float>(client.x), static_cast<float>(client.y),
+                                    x, y) &&
+               x >= 0.0f && y >= 0.0f && x < static_cast<float>(projection.contentWidth) &&
+               y < static_cast<float>(projection.contentHeight);
     }
 
     // 内容坐标矩形（物理像素）→ 客户区外接矩形，供悬停提示定位。
@@ -7097,10 +7116,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         POINT cursor{};
         if (!GetCursorPos(&cursor))
             return false;
-        const HWND anchor = isFloatingView() ? hwnd : taskbar_;
-        RECT anchorRect{};
-        if (anchor && GetWindowRect(anchor, &anchorRect) && PtInRect(&anchorRect, cursor))
-            return false;
+        if (isFloatingView()) {
+            if (floatingWindowContainsScreenPoint(cursor))
+                return false;
+        } else {
+            RECT anchorRect{};
+            if (taskbar_ && GetWindowRect(taskbar_, &anchorRect) && PtInRect(&anchorRect, cursor))
+                return false;
+        }
         for (const int button : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON}) {
             if ((GetAsyncKeyState(button) & 0x8000) != 0)
                 return false;
