@@ -95,6 +95,8 @@ public:
     void setVisibilitySuppressed(bool on);
     TaskbarPlacementStatus refreshPlacement();
     TaskbarPlacementStatus placementStatus() const;
+    // 显示频谱后的空间判定；当前已无法放置时返回 Unavailable。
+    TaskbarPlacementStatus spectrumPlacementStatus() const;
     bool isDisplayed() const;
 
     std::vector<LyricLine> lyrics() const override;

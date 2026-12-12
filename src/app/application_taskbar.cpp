@@ -577,6 +577,13 @@ void App::tryRestoreSpectrumAfterNoSpace() {
     });
     if (!anyRequested)
         return;
+    // 只有主宿主空间不足会关闭频谱；显示频谱后仍放不下时保持关闭，
+    // 否则恢复频谱会再次判定无空间，窗口在显示和隐藏之间往复闪烁。
+    // 宿主在空间增长到可容纳频谱时会再次发出放置状态通知。
+    const TaskbarPlacementStatus spectrumStatus = taskbarHost->spectrumPlacementStatus();
+    if (spectrumStatus == TaskbarPlacementStatus::NoSpace ||
+        spectrumStatus == TaskbarPlacementStatus::Unavailable)
+        return;
 
     // 频谱本身会扩大任务栏歌词窗口；恢复空间时先试着恢复用户设置，
     // 如果再次判定无空间，状态回调会重新保留抑制标记并关闭频谱。
@@ -972,9 +979,9 @@ TaskbarCreateResult App::createTaskbar(HINSTANCE inst, bool allowOverlap) {
                 recovered = true;
         });
         if (recovered) {
-            // 释放频谱占用后已有足够空间，继续保留宿主但不需要进入无空间状态。
+            // 释放频谱占用后已有足够空间，继续保留宿主但不需要进入无空间状态；
+            // 频谱保持抑制，等空间足以容纳频谱时再恢复。
             taskbarAutoClosedForNoSpace_ = false;
-            taskbarSpectrumSuppressedForNoSpace_ = false;
             cancelTaskbarAutoRestore();
             syncMissingMonitorCheck();
             updateTrayIcon();
@@ -1212,8 +1219,8 @@ void App::handleTaskbarNoSpace() {
             anyHostRecovered = true;
     });
     if (anyHostRecovered) {
+        // 频谱保持抑制，等空间足以容纳频谱时由 tryRestoreSpectrumAfterNoSpace 恢复。
         taskbarAutoClosedForNoSpace_ = false;
-        taskbarSpectrumSuppressedForNoSpace_ = false;
         return;
     }
     cancelTaskbarAutoRestore();

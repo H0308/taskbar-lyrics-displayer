@@ -513,6 +513,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     bool allowOverlap_ = false;
     bool probeReady_ = false;
     TaskbarPlacementStatus placementStatus_ = TaskbarPlacementStatus::Unavailable;
+    // 当前空间下显示频谱后的放置结果；当前已无法放置时为 Unavailable。仅由 calculateWindowPlacement 写入。
+    TaskbarPlacementStatus spectrumPlacementStatus_ = TaskbarPlacementStatus::Unavailable;
     std::function<void(TaskbarPlacementStatus)> onPlacementStatusChanged_;
 
     // 任务栏句柄与子部件
@@ -2735,7 +2737,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     TaskbarPlacementStatus calculateWindowPlacement(WindowPlacement& placement,
                                                     bool updateStatus = true) {
         auto finishStatus = [&](TaskbarPlacementStatus status) {
-            return updateStatus ? setPlacementStatus(status) : status;
+            if (!updateStatus)
+                return status;
+            updateSpectrumPlacementStatus(status, status);
+            return setPlacementStatus(status);
         };
         if (isFloatingView()) {
             if (!hwnd || !calculateFloatingPlacement(placement))
@@ -2773,7 +2778,57 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const TaskbarPlacementStatus status = taskbar_detail::calculatePlacement(input, placement);
         if (updateStatus && (probeReady_ || allowOverlap_))
             syncAvailableAnchorOptions(input, placement, status);
-        return finishStatus(status);
+        if (!updateStatus)
+            return status;
+        updateSpectrumPlacementStatus(status, spectrumPlacementFor(input, status));
+        return setPlacementStatus(status);
+    }
+
+    static bool placementAvailable(TaskbarPlacementStatus status) {
+        return status != TaskbarPlacementStatus::NoSpace &&
+               status != TaskbarPlacementStatus::Unavailable;
+    }
+
+    // 频谱隐藏时按显示频谱后的宽度重新计算一次，只做几何判定，不改变窗口状态。
+    TaskbarPlacementStatus spectrumPlacementFor(taskbar_detail::PlacementInput input,
+                                                TaskbarPlacementStatus status) const {
+        if (!placementAvailable(status))
+            return TaskbarPlacementStatus::Unavailable;
+        if (spectrumVisible_ || input.vertical)
+            return status;
+        const float hiddenDip = spectrumExtraForScene(scene_);
+        const float shownDip = spectrumExtraFor(scene_, -1.0f, true);
+        const int hiddenPx = hiddenDip > 0.0f ? (int)std::lround(hiddenDip * scale()) : 0;
+        const int shownPx = shownDip > 0.0f ? (int)std::lround(shownDip * scale()) : 0;
+        const int extra = shownPx - hiddenPx;
+        if (extra <= 0)
+            return status;
+        input.minMajor += extra;
+        input.compressedMinMajor += extra;
+        input.maxMajor += extra;
+        WindowPlacement placement;
+        return taskbar_detail::calculatePlacement(input, placement);
+    }
+
+    void updateSpectrumPlacementStatus(TaskbarPlacementStatus status,
+                                       TaskbarPlacementStatus spectrumStatus) {
+        if (!placementAvailable(status))
+            spectrumStatus = TaskbarPlacementStatus::Unavailable;
+        const bool wasBlocked = spectrumPlacementStatus_ == TaskbarPlacementStatus::NoSpace;
+        spectrumPlacementStatus_ = spectrumStatus;
+        // 空间增长到可容纳频谱而放置状态不变时，setPlacementStatus 不会通知，
+        // 这里补发一次，让应用层恢复因空间不足关闭的频谱。
+        if (wasBlocked && placementAvailable(spectrumStatus) && status == placementStatus_ &&
+            onPlacementStatusChanged_)
+            onPlacementStatusChanged_(status);
+    }
+
+    TaskbarPlacementStatus spectrumPlacementStatus() const {
+        if (!placementAvailable(placementStatus_))
+            return TaskbarPlacementStatus::Unavailable;
+        if (spectrumVisible_ || isDetachedView())
+            return placementStatus_;
+        return spectrumPlacementStatus_;
     }
 
     bool applyWindowPlacement(const WindowPlacement& placement, bool bringToFront = true,
@@ -4590,7 +4645,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     float spectrumContentWForScene(DisplayScene scene, float hostW) const {
-        if (scene == DisplayScene::Idle || !spectrumVisible_ || backgroundWaveEnabled() ||
+        return spectrumContentW(scene, hostW, spectrumVisible_);
+    }
+
+    float spectrumContentW(DisplayScene scene, float hostW, bool visible) const {
+        if (scene == DisplayScene::Idle || !visible || backgroundWaveEnabled() ||
             integratedSpectrum())
             return 0.0f;
         return horizontalImmersiveMode() ? immersiveSpectrumZoneW(hostW) : spectrumClusterW();
@@ -4599,6 +4658,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // 嵌入模式按开关预留独立频谱和资源区；沉浸模式始终保留右侧
     // “频谱 + 时钟/资源状态”固定区，避免开关频谱时歌词安全区发生变化。
     float spectrumExtraForScene(DisplayScene scene, float hostW = -1.0f) const {
+        return spectrumExtraFor(scene, hostW, spectrumVisible_);
+    }
+
+    float spectrumExtraFor(DisplayScene scene, float hostW, bool visible) const {
         if (hostW <= 0.0f) {
             int pxW = 0;
             int pxH = 0;
@@ -4616,10 +4679,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 extra += dockResW + kDockResourceZoneGap;
             return extra;
         }
-        if (scene == DisplayScene::Idle || !spectrumVisible_ || backgroundWaveEnabled() ||
+        if (scene == DisplayScene::Idle || !visible || backgroundWaveEnabled() ||
             integratedSpectrum())
             return embeddedResourceExtra() + floatingToolsWidthDip();
-        return spectrumContentWForScene(scene, hostW) + kTextPadding + embeddedResourceExtra() +
+        return spectrumContentW(scene, hostW, visible) + kTextPadding + embeddedResourceExtra() +
                floatingToolsWidthDip();
     }
 
@@ -8323,11 +8386,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawPlatformIcon(coverX, coverY, s);
         }
 
-        if (songInfoVisible_ && !idleScene) {
+        const float songInfoX = infoStartX();
+        const float songInfoW = leftW - songInfoX - kTextPadding;
+        // 压缩宽度下封面右侧可能已没有歌曲信息区，此时不绘制，避免文字越过分隔线进入歌词区。
+        if (songInfoVisible_ && !idleScene && songInfoW > 0.0f) {
             // 左侧歌曲信息（封面显示时位于封面右侧，整体垂直居中，超长自动滚动）
             // 左右边缘都保留渐隐，右缘在分隔线前收束，避免标题/歌手撞到歌词区
-            const float infoX = infoStartX();
-            const float infoW = std::max(1.0f, leftW - infoX - kTextPadding);
+            const float infoX = songInfoX;
+            const float infoW = songInfoW;
             const float infoGap = taskbar_detail::kSongInfoLineGap;
             const float totalInfoH = titleHeight_ + infoGap + artistHeight_;
             const float infoY = (h - totalInfoH) * 0.5f;
@@ -9125,11 +9191,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 drawPlatformIcon(coverX, coverY, s);
             }
 
-            if (songInfoVisible_ && !idleScene) {
+            const float songInfoX = infoStartX();
+            const float songInfoW = leftW - songInfoX - kTextPadding;
+            // 压缩宽度下封面右侧可能已没有歌曲信息区，此时不绘制，避免文字越过分隔线进入歌词区。
+            if (songInfoVisible_ && !idleScene && songInfoW > 0.0f) {
                 // 左侧歌曲信息（封面显示时位于封面右侧，整体垂直居中，超长自动滚动）
                 // 左右边缘都保留渐隐，右缘在分隔线前收束，避免标题/歌手撞到歌词区
-                float infoX = infoStartX();
-                float infoW = std::max(1.0f, leftW - infoX - kTextPadding);
+                float infoX = songInfoX;
+                float infoW = songInfoW;
                 const float infoGap = taskbar_detail::kSongInfoLineGap;
                 float totalInfoH = titleHeight_ + infoGap + artistHeight_;
                 float infoY = (h - totalInfoH) * 0.5f;
@@ -10867,6 +10936,12 @@ TaskbarPlacementStatus TaskbarHost::refreshPlacement() {
 TaskbarPlacementStatus TaskbarHost::placementStatus() const {
     return thread_->invoke([=, this]() mutable {
         return impl_->placementStatus_;
+    });
+}
+
+TaskbarPlacementStatus TaskbarHost::spectrumPlacementStatus() const {
+    return thread_->invoke([=, this]() mutable {
+        return impl_->spectrumPlacementStatus();
     });
 }
 
