@@ -4445,8 +4445,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 // 与内容转场使用同一段平滑时间曲线，窗口宽度/锚点连续变化，避免
                 // 在转场开始或结束时一次性收窄/撑开并触发位图重绑闪烁。
                 if (beginSceneWindowResize()) {
-                    // 窗口尺寸动画接管本次布局失效；render() 在动画期间不再执行
-                    // 一次性的 adjustPosition，成功提交后由失效快照统一确认。
+                    // 窗口尺寸动画接管本次场景宽度变化，不再标记 Layout；render() 在动画
+                    // 期间不执行一次性的 adjustPosition，期间其他来源追加的 Layout 失效
+                    // 不进入提交快照，留到动画结束后的首帧重新定位。
                 } else {
                     requestInvalidation(RenderInvalidation::Layout);
                 }
@@ -8959,7 +8960,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         // 先调整窗口，再读取客户区并绑定位图，避免用旧尺寸的位图提交后
         // 把刚刚收缩/扩展的窗口尺寸恢复回去。
-        if (isInvalidated(RenderInvalidation::Layout) && !isSceneResizeActive() &&
+        // 窗口尺寸动画期间不做一次性定位，Layout 失效保留到动画结束后的首帧处理。
+        const bool layoutDeferredByResize = isSceneResizeActive();
+        if (isInvalidated(RenderInvalidation::Layout) && !layoutDeferredByResize &&
             !drag_.dragging()) {
             adjustPosition();
             if (!isWindowVisible())
@@ -9006,7 +9009,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         // 预处理和资源创建阶段可能追加失效项；从这里开始才捕获本次提交快照，
         // 避免把本帧刚处理的尺寸/字体失效错误地留到下一帧。
-        const InvalidationSnapshot invalidation = renderState_.beginInvalidation();
+        InvalidationSnapshot invalidation = renderState_.beginInvalidation();
+        if (layoutDeferredByResize)
+            invalidation.mask &= ~toMask(RenderInvalidation::Layout);
 
         // 悬浮模式拖动的是窗口本身，继续绘制正常内容，不使用任务栏锚点预览。
         if (drag_.dragging() && !isFloatingView()) {
