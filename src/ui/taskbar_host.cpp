@@ -346,6 +346,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 adjustPosition();
             if (std::exchange(floatingZOrderPending_, false))
                 ensureFloatingFallbackZOrder(true);
+            // 显窗（及其首帧预热）必须在本轮追加的资源、样式与定位全部处理完之后执行。
+            if (themePending_ || formatsPending_ || brushesPending_ ||
+                floatingWindowStylePending_ || floatingIslandTargetPending_.has_value() ||
+                positionPending_ || floatingZOrderPending_)
+                continue;
             if (std::exchange(visibilityPending_, false))
                 reconcileWindowVisibility(std::exchange(visibilityPrewarmPending_, false));
         }
@@ -1114,8 +1119,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             // 完全停止模式会释放 DComp 设备链。先在原生窗口仍隐藏时完成首帧，
             // 让设备/交换链/字体和位图资源的重建成本不落到用户可见的第一帧。
-            if (prewarmBeforeShow)
-                requestFrameAndFlush();
+            // 批量提交期间 flushRenderRequest 只会延后到显窗之后，这里直接绘制；
+            // 提交阶段的嵌套更新仍由 commitPendingUpdates 的循环接收。
+            if (prewarmBeforeShow) {
+                requestFrame();
+                if (!rendering_)
+                    render();
+            }
             ShowWindow(hwnd, SW_SHOWNA);
             ensureImmersiveZOrder();
             ensureFloatingFallbackZOrder(true);
@@ -4361,7 +4371,6 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             frame.idle.quickStartEnabled != idle.quickStartEnabled ||
             frame.idle.todayTasksEnabled != idle.todayTasksEnabled ||
             frame.idle.apps.size() != idle.apps.size();
-        const bool wasVisible = isWindowVisible();
         const bool shouldAnimateScene = isWindowVisible() && frame.visible && clientAnimations_ &&
                                         !isMinimalMode() && !isStoppedMode() &&
                                         !isFloatingPanel() &&
@@ -4537,13 +4546,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             startPlacementTimer();
         else if (!isSessionVisible())
             stopPlacementTimer();
-        reconcileWindowVisibility();
+        // 本帧处于批量更新作用域，显窗延后到提交阶段；由隐藏转为显示时在原生窗口
+        // 仍隐藏的阶段先绘制本帧，避免显窗瞬间露出交换链里的旧画面。
+        reconcileWindowVisibility(true);
         syncMediaPopupEnabled();
         syncProgressPopup();
 
         if (isWindowVisible() &&
-            (wasVisible != isWindowVisible() || trackChanged || mediaChanged || lyricsChanged ||
-             lineChanged || statusChanged || statusOneShotChanged || sceneChanged || idleChanged))
+            (trackChanged || mediaChanged || lyricsChanged || lineChanged || statusChanged ||
+             statusOneShotChanged || sceneChanged || idleChanged))
             requestFrameAndFlush();
     }
 
