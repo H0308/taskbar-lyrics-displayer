@@ -210,6 +210,7 @@ TEST_CASE("app_settings.json_roundtrip_and_legacy_migrations") {
         {L"", L"foobar2000.exe", L"", L"foobar2000"},
     };
     original.aiTrackMatchEnabled_ = true;
+    original.petVisible_ = false;
     original.aiTrackMatchFirstPlayers_ = {
         {L"", L"msedge.exe", L"", L"Microsoft Edge"},
     };
@@ -235,6 +236,7 @@ TEST_CASE("app_settings.json_roundtrip_and_legacy_migrations") {
     EXPECT_EQ(loaded.lyricEffects_, original.lyricEffects_);
     EXPECT_EQ(loaded.idleCustomWelcome_, std::wstring(L"欢迎回来"));
     EXPECT_EQ(loaded.logRetentionDays_, 14);
+    EXPECT_FALSE(loaded.petVisible_);
     EXPECT_TRUE(loaded.fullscreenRenderModeEnabled_);
     EXPECT_EQ(loaded.fullscreenRenderMode_, RenderMode::Low);
     EXPECT_EQ(loaded.fullscreenRenderModeMonitorId_, std::wstring(L"\\\\.\\DISPLAY2"));

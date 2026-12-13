@@ -69,6 +69,7 @@ struct TaskbarAppearance {
     SongTransitionStyle songTransitionStyle = SongTransitionStyle::Slide;
     bool platformIconVisible{};
     bool contextMenuEnabled{};
+    bool petVisible = true;
     struct FontColors {
         COLORREF played{};
         COLORREF unplayed{};

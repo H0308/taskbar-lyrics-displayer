@@ -291,6 +291,9 @@ struct MediaPopup::Impl {
     PendingIdleScrollSync pendingIdleScrollSync_;
     uint64_t deviceGeneration = 0;
     DockPet pet{DockPet::WalkMirror::Disabled};
+    bool petVisible = true;
+    // 宠物显隐改变标题/歌手区宽度，媒体文字渐隐画刷需按新宽度重建。
+    bool mediaTextEdgeFadeDirty = false;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushBackground;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushStroke;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushText;
@@ -1106,9 +1109,12 @@ struct MediaPopup::Impl {
                                                              out.GetAddressOf());
             return SUCCEEDED(hr) && out;
         };
-        const bool mediaFadeReady = createMedia && createTextEdgeFade(
-            kPopupTextLeftDip, kPopupWidthDip - kMediaTextRightReserveDip,
+        const bool createMediaFade = needsMedia && (createMedia || mediaTextEdgeFadeDirty);
+        const bool mediaFadeReady = createMediaFade && createTextEdgeFade(
+            kPopupTextLeftDip, kPopupWidthDip - mediaTextRightReserveDip(petVisible),
             brushMediaTextEdgeFade);
+        if (createMediaFade)
+            mediaTextEdgeFadeDirty = false;
         const bool idleFadeReady = createIdle && createTextEdgeFade(
             20.0f, kPopupWidthDip - 20.0f, brushIdleTextEdgeFade);
         if ((mediaFadeReady || idleFadeReady) && !textEdgeFadeLayer &&
@@ -1250,15 +1256,16 @@ struct MediaPopup::Impl {
 
 
     float textAreaWidth(float popupWidth) const {
-        return std::max(1.0f, popupWidth - kPopupTextLeftDip - kMediaTextRightReserveDip);
+        return std::max(1.0f,
+                        popupWidth - kPopupTextLeftDip - mediaTextRightReserveDip(petVisible));
     }
 
     // 宠物状态由媒体快照驱动，弹窗隐藏期间也保持同步，暂停计时与 Dock 一致。
     void syncPetMode(bool trackChanged) {
         const ULONGLONG now = GetTickCount64();
-        const DockPetMode mode = !available    ? DockPetMode::Hidden
-                                 : media.playing ? DockPetMode::Listening
-                                                 : DockPetMode::Paused;
+        const DockPetMode mode = !available || !petVisible ? DockPetMode::Hidden
+                                 : media.playing           ? DockPetMode::Listening
+                                                           : DockPetMode::Paused;
         pet.setMode(mode, now);
         if (trackChanged && mode == DockPetMode::Listening)
             pet.hop(now);
@@ -2975,7 +2982,7 @@ struct MediaPopup::Impl {
         const float infoW = textAreaWidth(w);
         updateScrollTimer(infoW);
         mediaLayout_ = media_popup_detail::mediaPageLayout(
-            w, cardOriginDip, media.durationMs > 0, !media.artist.empty());
+            w, cardOriginDip, media.durationMs > 0, !media.artist.empty(), petVisible);
 
         // 页面互切：把固定圆角底板、两页内容和横向位移动画一次性提交到
         // DComp。主表面保留上一张完整卡片，切换期间不再重绘。
@@ -5001,6 +5008,22 @@ void MediaPopup::setLyricPanelEnabled(bool enabled) {
         impl.lyricPanelEnabled = enabled;
         if (!enabled)
             impl.closeLyricPanelImmediate();
+        if (impl.visibility.visible() && !impl.idleMode)
+            impl.renderOrDefer();
+    });
+}
+
+void MediaPopup::setPetVisible(bool on) {
+    enqueue([=, this] {
+        auto& impl = *impl_;
+        if (impl.petVisible == on)
+            return;
+        impl.petVisible = on;
+        impl.syncPetMode(false);
+        impl.mediaTextEdgeFadeDirty = true;
+        impl.titleScrollOffset = 0.0f;
+        impl.artistScrollOffset = 0.0f;
+        impl.scrollTickMs = 0;
         if (impl.visibility.visible() && !impl.idleMode)
             impl.renderOrDefer();
     });

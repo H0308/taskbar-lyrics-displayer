@@ -514,6 +514,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             setPlatformIconVisible(value.platformIconVisible);
         if (!appearance_ || appearance_->contextMenuEnabled != value.contextMenuEnabled)
             contextMenuEnabled_ = value.contextMenuEnabled;
+        if (!appearance_ || appearance_->petVisible != value.petVisible)
+            setPetVisible(value.petVisible);
         if (!appearance_ || appearance_->fontColors != value.fontColors)
             setFontColors(value.fontColors.played, value.fontColors.unplayed,
                           value.fontColors.unplayedAlphaPct, value.fontColors.secondary,
@@ -854,6 +856,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushIdleCool_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushIdleAccent_;
     DockPet dockPet_;
+    // 用户是否显示伴听宠物；关闭时歌词区不再为宠物预留座位。
+    bool petVisible_ = true;
     // 伴听宠物已见到的曲目（title|artist），用于检测"播放中切歌"并触发雀跃。
     std::wstring dockPetTrack_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dragPreviewStroke_;
@@ -4869,11 +4873,26 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     DockPetMode dockPetMode() const {
-        if (!horizontalImmersiveMode() || !isSessionVisible() || isMinimalMode() || isStoppedMode())
+        if (!petVisible_ || !horizontalImmersiveMode() || !isSessionVisible() || isMinimalMode() ||
+            isStoppedMode())
             return DockPetMode::Hidden;
         if (scene_ == DisplayScene::Idle)
             return DockPetMode::Roaming;
         return media.playing ? DockPetMode::Listening : DockPetMode::Paused;
+    }
+
+    void setPetVisible(bool on) {
+        mediaPopup.setPetVisible(on);
+        if (petVisible_ == on)
+            return;
+        petVisible_ = on;
+        if (!on) {
+            dockPet_.setMode(DockPetMode::Hidden, monotonicNowMs());
+            dockPetTrack_.clear();
+        }
+        requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Text) |
+                            toMask(RenderInvalidation::Paint));
+        requestFrameAndFlush();
     }
 
     void drawDockPet(float w, float h, float leftW) {
@@ -6264,8 +6283,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 这里返回的是“可绘制安全区”，不再把它当作歌词的居中基准。
         // 右边界统一落在频谱之前，左边界统一落在封面/歌曲信息/沉浸控件之后。
         float left = layout.leftW + start + layout.immersiveControlsW;
-        if (horizontalImmersiveMode() && scene != DisplayScene::Idle && isSessionVisible() &&
-            !isMinimalMode() && !isStoppedMode())
+        if (petVisible_ && horizontalImmersiveMode() && scene != DisplayScene::Idle &&
+            isSessionVisible() && !isMinimalMode() && !isStoppedMode())
             left += kDockPetSeatW;
         const float right = layout.w - rightSideExtraForScene(scene, layout.w) - kTextPadding;
         return {left, std::max(1.0f, right - left)};

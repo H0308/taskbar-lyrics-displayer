@@ -518,6 +518,8 @@ void SettingsSections::syncDisplayRows(const SettingsState& s) {
         row->selected = minimal ? 0 : static_cast<int>(s.coverEffect);
     if (auto* row = findRow(kIdTaskbarContextMenu))
         row->checked = s.taskbarContextMenu;
+    if (auto* row = findRow(kIdPetVisible))
+        row->checked = s.petVisible;
 }
 
 void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {

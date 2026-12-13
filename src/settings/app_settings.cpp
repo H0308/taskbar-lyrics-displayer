@@ -602,6 +602,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         }
     }
     taskbarContextMenuEnabled_ = j.value("taskbarContextMenu", true);
+    petVisible_ = j.value("petVisible", true);
     // 性能模式只对本次运行有效；忽略旧版本可能留下的持久化值，启动始终回到正常模式。
     hoverPlaybackControls_ = j.value("hoverPlaybackControls", true);
     hoverControlStyle_ =
@@ -1025,6 +1026,7 @@ nlohmann::json AppSettings::toJson() const {
     j.erase("immersiveMaskCustomColor");
     j.erase("immersiveMaskColor");
     j["taskbarContextMenu"] = taskbarContextMenuEnabled_;
+    j["petVisible"] = petVisible_;
     j["fullscreenRenderModeEnabled"] = fullscreenRenderModeEnabled_;
     j["fullscreenRenderMode"] = fullscreenRenderModeConfigName(fullscreenRenderMode_);
     j["fullscreenRenderModeMonitor"] = toUtf8(

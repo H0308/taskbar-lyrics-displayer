@@ -59,5 +59,5 @@ struct MediaPageLayout {
     float petTop = kMediaPetLaneTopDip;
 };
 MediaPageLayout mediaPageLayout(float width, float origin, bool hasDuration = true,
-                                bool hasArtist = true);
+                                bool hasArtist = true, bool petVisible = true);
 } // namespace media_popup_detail

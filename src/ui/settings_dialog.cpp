@@ -376,6 +376,9 @@ struct SettingsDialog::Impl {
             commitSliderEditor();
         resetIdleAppDrag();
         sections_.update(s);
+        // 状态同步会把部分行高重置为最小值；先按真实内容量测再排版，
+        // 避免滚动位置被临时变矮的页面截断，量测完成后行高又恢复而形成上滑。
+        measureContentRows();
         layout();
         surface.invalidate();
     }
@@ -2941,19 +2944,24 @@ struct SettingsDialog::Impl {
         }
     }
 
+    // 量测当前页各行文字高度，行高变化时由 updateHintHeights 重新排版。
+    // 量测只使用 DirectWrite，不需要绑定或开始绘制目标表面。
+    bool measureContentRows() {
+        if (!contentWindow || !contentRenderer.initialize())
+            return false;
+        fluent::FluentDialogSurface::Painter measurer(nullptr, contentRenderer.dwrite(),
+                                                     &contentTextCache);
+        updateHintHeights(measurer);
+        hintHeightsDirty = false;
+        return true;
+    }
+
     void renderContentLayer() {
         if (!contentWindow)
             return;
-        if (hintHeightsDirty) {
-            if (!contentRenderer.initialize())
-                return;
-            // 局部重绘和滚动也可能首次提交内容；先完成量测，再计算缓存几何。
-            // 量测只使用 DirectWrite，不需要绑定或开始绘制目标表面。
-            fluent::FluentDialogSurface::Painter measurer(nullptr, contentRenderer.dwrite(),
-                                                         &contentTextCache);
-            updateHintHeights(measurer);
-            hintHeightsDirty = false;
-        }
+        // 局部重绘和滚动也可能首次提交内容；先完成量测，再计算缓存几何。
+        if (hintHeightsDirty && !measureContentRows())
+            return;
         const auto started = runtime_log::uiTimeMs();
         const float scale = surface.dipScale();
         const float left = std::floor(contentViewportRect.left * scale) / scale;

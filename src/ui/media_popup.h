@@ -50,6 +50,8 @@ public:
     void setSongTransitionStyle(SongTransitionStyle style);
     // 歌词面板开关（设置「媒体卡片歌词面板」）；关闭时收起已打开的面板。
     void setLyricPanelEnabled(bool enabled);
+    // 伴听宠物开关；关闭时隐藏宠物并让标题/歌手占用宠物座位。
+    void setPetVisible(bool on);
     void refreshTheme();
     // animateSongTransition 只由完整展示帧在确认切歌时传入；媒体字段异步补齐不触发转场。
     void setMedia(const OverlayMediaInfo& info, bool available,

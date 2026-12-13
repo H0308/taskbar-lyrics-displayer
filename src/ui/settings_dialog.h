@@ -120,6 +120,7 @@ struct SettingsState {
     bool cacheCleanupRunning = false;
     std::wstring cacheCleanupStatus; // 最近一次清除结果，非空时替代默认提示
     bool taskbarContextMenu = true;
+    bool petVisible = true;
     bool hoverControls = true;
     int hoverControlStyle = 0; // 0 内嵌控件 1 媒体卡片
     int inlineControlDisplayMode = 0; // 0 悬浮显示 1 常驻显示
@@ -272,6 +273,7 @@ struct SettingsActions {
     std::function<void()> onChooseFullscreenRenderModeMonitor;
     std::function<void()> onClearCache; // 弹出缓存选择菜单
     std::function<void(bool)> onTaskbarContextMenu;
+    std::function<void(bool)> onPetVisible;
     std::function<void(bool)> onHoverControls;
     std::function<void(int)> onHoverControlStyle;
     std::function<void(int)> onInlineControlDisplayMode;

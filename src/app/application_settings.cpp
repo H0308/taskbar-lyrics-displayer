@@ -1116,6 +1116,12 @@ void App::applyTaskbarContextMenu(bool on) {
     commitAppearanceSettings();
 }
 
+void App::applyPetVisible(bool on) {
+    settings_.petVisible_ = on;
+    logSettingBool(L"pet-visible", on);
+    commitAppearanceSettings();
+}
+
 void App::applyHoverControlStyle(int style) {
     if (!editingMonitorScope().hoverControlsEditable)
         return;
@@ -2676,6 +2682,7 @@ SettingsState App::currentSettingsState() const {
                                                                                        : 1;
     st.fullscreenRenderModeMonitorLabel = fullscreenRenderModeMonitorLabel();
     st.taskbarContextMenu = settings_.taskbarContextMenuEnabled_;
+    st.petVisible = settings_.petVisible_;
     st.hoverControls = settings_.hoverPlaybackControls_;
     st.hoverControlStyle = settings_.hoverControlStyle_ == HoverControlStyle::Popup ? 1 : 0;
     st.inlineControlDisplayMode =
@@ -2914,6 +2921,7 @@ SettingsActions App::buildSettingsActions() {
     act.onFullscreenRenderMode = [this](int index) { applyFullscreenRenderMode(index); };
     act.onChooseFullscreenRenderModeMonitor = [this] { showFullscreenRenderModeMonitorMenu(); };
     act.onTaskbarContextMenu = [this](bool on) { applyTaskbarContextMenu(on); };
+    act.onPetVisible = [this](bool on) { applyPetVisible(on); };
     act.onHoverControls = [this](bool on) { applyHoverControls(on); };
     act.onHoverControlStyle = [this](int style) { applyHoverControlStyle(style); };
     act.onInlineControlDisplayMode = [this](int mode) { applyInlineControlDisplayMode(mode); };

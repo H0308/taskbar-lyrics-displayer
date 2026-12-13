@@ -116,6 +116,7 @@ inline constexpr int kIdTickTickRefresh = 464;
 inline constexpr int kIdTickTickDisconnect = 465;
 inline constexpr int kIdTickTickEnabled = 466;
 inline constexpr int kIdTaskbarContextMenu = 467;
+inline constexpr int kIdPetVisible = 575;
 inline constexpr int kIdTaskbarViewMode = 468;
 inline constexpr int kIdSongTransitionEnabled = 522;
 inline constexpr int kIdSongTransitionStyle = 570;

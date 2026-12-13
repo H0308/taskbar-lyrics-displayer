@@ -718,6 +718,8 @@ private:
 
     void applyTaskbarContextMenu(bool on);
 
+    void applyPetVisible(bool on);
+
     void applyHoverControlStyle(int style);
 
     void applyInlineControlDisplayMode(int mode);

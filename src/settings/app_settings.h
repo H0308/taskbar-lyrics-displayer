@@ -107,6 +107,7 @@ struct AppSettings {
     bool dockResourceHideLabels_ = false; // 性能监测隐藏标签，仅翻页或悬停时短暂提示
     ResourcePlacement dockResourcePlacement_ = ResourcePlacement::End; // 仅内嵌模式生效
     bool taskbarContextMenuEnabled_ = true;
+    bool petVisible_ = true; // 沉浸、Dock 任务栏与媒体卡片中的伴听宠物
     bool hoverPlaybackControls_ = true;
     HoverControlStyle hoverControlStyle_ = HoverControlStyle::Inline;
     InlineControlDisplayMode inlineControlDisplayMode_ = InlineControlDisplayMode::Hover;

@@ -74,6 +74,12 @@ void SettingsSections::createDisplayRows() {
         0, kIdTaskbarContextMenu, ControlKind::Toggle, L"右键显示任务栏歌词菜单",
         L"关闭后仍可从托盘图标打开菜单。", 40.0f, kRowTallH);
     taskbarContextMenu.checked = state.taskbarContextMenu;
+    addHeader(0, L"伴听宠物");
+    Row& petVisible = addRow(
+        0, kIdPetVisible, ControlKind::Toggle, L"显示伴听宠物",
+        L"在沉浸、Dock 模式的任务栏和媒体卡片中显示；关闭后不再为宠物预留空间。", 40.0f,
+        kRowTallH);
+    petVisible.checked = state.petVisible;
 }
 
 void SettingsSections::createMonitorScopeRows() {

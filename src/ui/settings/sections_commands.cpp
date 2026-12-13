@@ -418,6 +418,12 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onTaskbarContextMenu)
             actions.onTaskbarContextMenu(row->checked);
         break;
+    case kIdPetVisible:
+        row->checked = !row->checked;
+        state.petVisible = row->checked;
+        if (actions.onPetVisible)
+            actions.onPetVisible(row->checked);
+        break;
     case kIdTaskbarViewMode:
         if ((row->selected == 0 && !state.editingMonitorHasTaskbar) ||
             (row->selected == 1 && (!state.editingMonitorHasTaskbar || state.editingMonitorVertical))) {
