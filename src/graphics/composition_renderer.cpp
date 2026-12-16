@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <iterator>
 #include <memory>
 #include <utility>
@@ -19,10 +20,33 @@
 namespace {
 std::atomic<uint64_t> nextSharedDeviceId{0};
 std::atomic<unsigned> liveSharedDeviceWrappers{0};
+// 进程级后端偏好与代次；各绘制线程在 bind 时比对决定是否换代。
+std::atomic<int> preferredBackend{static_cast<int>(RenderBackend::Hardware)};
+std::atomic<uint64_t> backendGeneration{0};
+} // namespace
+
+namespace render_backend {
+void setPreferred(RenderBackend backend) {
+    if (preferredBackend.exchange(static_cast<int>(backend), std::memory_order_relaxed) ==
+        static_cast<int>(backend))
+        return;
+    backendGeneration.fetch_add(1, std::memory_order_relaxed);
 }
+
+RenderBackend preferred() {
+    return static_cast<RenderBackend>(preferredBackend.load(std::memory_order_relaxed));
+}
+
+uint64_t generation() {
+    return backendGeneration.load(std::memory_order_relaxed);
+}
+} // namespace render_backend
 
 struct CompositionSharedDevice {
     uint64_t id = 0;
+    // 建出该设备的后端与代次，窗口据此判断是否换代。
+    RenderBackend backend = RenderBackend::Hardware;
+    uint64_t backendGeneration = 0;
     ID3D11Device* d3d = nullptr;
     IDXGIDevice* dxgi = nullptr;
     std::atomic<bool> invalid{false};
@@ -80,13 +104,21 @@ std::shared_ptr<CompositionSharedDevice> acquireSharedDevice() {
     // 设备正常回收后再次打开窗口不属于故障重试，不能被两秒限频挡住。
     static thread_local auto releasedNormally = std::make_shared<std::atomic_bool>(false);
 
-    if (auto shared = weak.lock(); shared && !shared->invalid)
-        return shared;
+    const RenderBackend wanted = render_backend::preferred();
+    const uint64_t wantedGeneration = render_backend::generation();
+    bool backendSwitch = false;
+    if (auto shared = weak.lock(); shared && !shared->invalid) {
+        if (shared->backend == wanted && shared->backendGeneration == wantedGeneration)
+            return shared;
+        // 同线程其他渲染器可能仍持有旧设备，不等 weak 过期，直接建新设备替换。
+        backendSwitch = true;
+    }
 
     const auto now = std::chrono::steady_clock::now();
     if (releasedNormally->exchange(false, std::memory_order_relaxed))
         attempted = false;
-    if (attempted && now - lastAttempt < kDeviceRecreateInterval) {
+    // 后端切换不是故障重试，不受两秒节流限制。
+    if (!backendSwitch && attempted && now - lastAttempt < kDeviceRecreateInterval) {
         if (!throttleLogged) {
             throttleLogged = true;
             runtime_log::writef(L"[dcomp] device recreate throttled, retry after %ds",
@@ -94,21 +126,29 @@ std::shared_ptr<CompositionSharedDevice> acquireSharedDevice() {
         }
         return nullptr;
     }
-    attempted = true;
-    lastAttempt = now;
-    throttleLogged = false;
+    if (!backendSwitch) {
+        attempted = true;
+        lastAttempt = now;
+        throttleLogged = false;
+    }
 
     auto shared = std::make_shared<CompositionSharedDevice>();
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
                                         D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+    shared->backend = wanted;
+    shared->backendGeneration = wantedGeneration;
+    const D3D_DRIVER_TYPE driverType = shared->backend == RenderBackend::Software
+                                           ? D3D_DRIVER_TYPE_WARP
+                                           : D3D_DRIVER_TYPE_HARDWARE;
+    HRESULT hr = D3D11CreateDevice(nullptr, driverType, nullptr,
                                    D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
                                    static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION,
                                    &shared->d3d, nullptr, nullptr);
     if (SUCCEEDED(hr))
         hr = shared->d3d->QueryInterface(&shared->dxgi);
     if (FAILED(hr)) {
-        runtime_log::writef(L"[dcomp] shared device create failed: 0x%08X",
+        runtime_log::writef(L"[dcomp] shared device create failed backend=%s hr=0x%08X",
+                            driverType == D3D_DRIVER_TYPE_WARP ? L"software" : L"hardware",
                             static_cast<unsigned>(hr));
         return nullptr;
     }
@@ -117,8 +157,9 @@ std::shared_ptr<CompositionSharedDevice> acquireSharedDevice() {
     shared->releasedNormally = releasedNormally;
     shared->id = nextSharedDeviceId.fetch_add(1, std::memory_order_relaxed) + 1;
     const unsigned live = liveSharedDeviceWrappers.fetch_add(1, std::memory_order_relaxed) + 1;
-    runtime_log::writef(L"[dcomp] thread device created thread=%lu id=%llu wrappers=%u",
-                        GetCurrentThreadId(), static_cast<unsigned long long>(shared->id), live);
+    runtime_log::writef(L"[dcomp] thread device created thread=%lu id=%llu backend=%s wrappers=%u",
+                        GetCurrentThreadId(), static_cast<unsigned long long>(shared->id),
+                        shared->backend == RenderBackend::Software ? L"software" : L"hardware", live);
     return shared;
 }
 
@@ -237,7 +278,11 @@ bool CompositionRenderer::createFactories() {
 }
 
 bool CompositionRenderer::createDevice() {
-    if (dc_ && sharedDevice_ && !sharedDevice_->invalid &&
+    // 后端切换后设备链整体换代。旧设备在这里释放，下一帧按新后端重建。
+    const bool backendMatches = sharedDevice_ &&
+                                sharedDevice_->backend == render_backend::preferred() &&
+                                sharedDevice_->backendGeneration == render_backend::generation();
+    if (dc_ && sharedDevice_ && !sharedDevice_->invalid && backendMatches &&
         (!drawingDeviceSource_ || (d2dDevice_ == drawingDeviceSource_->d2dDevice_ &&
                                    dcomp_ == drawingDeviceSource_->dcomp_)))
         return true;
