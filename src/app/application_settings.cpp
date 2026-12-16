@@ -1,4 +1,5 @@
 #include "app/application_internal.h"
+#include "graphics/composition_renderer.h"
 #include "plugins/kugou/kugou_timeline_protocol.h"
 #include "idle/holiday_festival.h"
 #include "settings/display_rules.h"
@@ -1088,6 +1089,18 @@ void App::applyFullscreenRenderModeEnabled(bool on) {
     updateFullscreenCheckTimer();
     syncFullscreenRenderMode(true);
     logSettingBool(L"fullscreen-render-mode-enabled", on);
+    saveSettings();
+    refreshSettingsDialog(true);
+}
+
+void App::applySoftwareRender(bool on) {
+    settings_.softwareRenderEnabled_ = on;
+    render_backend::setPreferred(on ? RenderBackend::Software : RenderBackend::Hardware);
+    logSettingBool(L"software-render", on);
+    // 任务栏宿主（含其中的媒体卡片）与切歌弹窗主动换代；设置窗口在下一次绘制时重建。
+    forEachHost([](TaskbarHost* host) { host->resetRenderDevice(); });
+    if (songToast_)
+        songToast_->resetRenderDevice();
     saveSettings();
     refreshSettingsDialog(true);
 }
@@ -2247,6 +2260,9 @@ void App::loadSettings() {
                                                      L"设置文件路径：\n" +
                                                          settingsPath_);
     }
+    // 后端偏好须在创建任何窗口前就位。
+    render_backend::setPreferred(settings_.softwareRenderEnabled_ ? RenderBackend::Software
+                                                                 : RenderBackend::Hardware);
     idle_.finishSettingsLoad();
     if (migrateLegacyLogDirectory)
         saveSettings();
@@ -2676,6 +2692,7 @@ SettingsState App::currentSettingsState() const {
     st.coverBackgroundOpacity = settings_.coverBackgroundOpacity_;
     st.renderMode = renderMode_;
     st.frameRate = settings_.frameRate_;
+    st.softwareRenderEnabled = settings_.softwareRenderEnabled_;
     st.fullscreenRenderModeEnabled = settings_.fullscreenRenderModeEnabled_;
     st.fullscreenRenderMode = settings_.fullscreenRenderMode_ == RenderMode::Low       ? 0
                               : settings_.fullscreenRenderMode_ == RenderMode::Minimal ? 2
@@ -2918,6 +2935,7 @@ SettingsActions App::buildSettingsActions() {
         saveSettings();
     };
     act.onFullscreenRenderModeEnabled = [this](bool on) { applyFullscreenRenderModeEnabled(on); };
+    act.onSoftwareRender = [this](bool on) { applySoftwareRender(on); };
     act.onFullscreenRenderMode = [this](int index) { applyFullscreenRenderMode(index); };
     act.onChooseFullscreenRenderModeMonitor = [this] { showFullscreenRenderModeMonitorMenu(); };
     act.onTaskbarContextMenu = [this](bool on) { applyTaskbarContextMenu(on); };
