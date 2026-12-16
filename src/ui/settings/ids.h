@@ -40,6 +40,7 @@ inline constexpr int kIdCoverBackgroundOpacity = 445;
 inline constexpr int kIdHoverControls = 415;
 inline constexpr int kIdRenderMode = 416;
 inline constexpr int kIdFrameRate = 4920;
+inline constexpr int kIdSoftwareRender = 534;
 inline constexpr int kIdHoverControlStyle = 417;
 inline constexpr int kIdInlineControlDisplayMode = 517;
 inline constexpr int kIdShowOtherAppVolumes = 571;

@@ -698,6 +698,8 @@ void SettingsSections::syncThemeFontRows(const SettingsState& s) {
         row->enabled = s.renderMode != static_cast<int>(RenderMode::Low) &&
                        s.renderMode != static_cast<int>(RenderMode::Stopped);
     }
+    if (auto* row = findRow(kIdSoftwareRender))
+        row->checked = s.softwareRenderEnabled;
     if (auto* row = findRow(kIdFullscreenRenderModeEnabled))
         row->checked = s.fullscreenRenderModeEnabled;
     if (auto* row = findRow(kIdFullscreenRenderModeMonitor)) {

@@ -315,6 +315,7 @@ inline settings_icon::Kind iconForRow(int id) {
     // 性能与存储
     case kIdFrameRate:
         return Kind::Film;
+    case kIdSoftwareRender:
     case kIdRenderMode:
         return Kind::Bolt;
     case kIdFullscreenRenderMode:

@@ -48,6 +48,8 @@ struct MonitorTaskbarSettings {
 // 仅包含持久化的偏好与内容缓存；异步请求、窗口和播放状态不属于配置。
 struct AppSettings {
     int frameRate_ = 1;
+    // 软件光栅（WARP）后端：常驻内存更低，代价是光栅化落到 CPU。
+    bool softwareRenderEnabled_ = false;
     bool fullscreenRenderModeEnabled_ = false;
     RenderMode fullscreenRenderMode_ = RenderMode::Stopped;
     std::wstring fullscreenRenderModeMonitorId_ = L"all";

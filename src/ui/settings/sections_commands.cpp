@@ -755,6 +755,12 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onFrameRate)
             actions.onFrameRate(row->selected);
         break;
+    case kIdSoftwareRender:
+        row->checked = !row->checked;
+        state.softwareRenderEnabled = row->checked;
+        if (actions.onSoftwareRender)
+            actions.onSoftwareRender(row->checked);
+        break;
     case kIdFullscreenRenderModeEnabled:
         row->checked = !row->checked;
         state.fullscreenRenderModeEnabled = row->checked;

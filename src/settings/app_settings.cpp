@@ -361,6 +361,7 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         logDirectory_ = configuredLogDirectory;
     logRetentionDays_ = std::clamp(j.value("logRetentionDays", 30), 0, 3650);
     frameRate_ = std::clamp(j.value("frameRate", 1), 0, 2);
+    softwareRenderEnabled_ = j.value("softwareRender", false);
     fullscreenRenderModeEnabled_ = j.value("fullscreenRenderModeEnabled", false);
     fullscreenRenderMode_ =
         fullscreenRenderModeFromConfig(j.value("fullscreenRenderMode", std::string("stopped")));
@@ -1027,6 +1028,7 @@ nlohmann::json AppSettings::toJson() const {
     j.erase("immersiveMaskColor");
     j["taskbarContextMenu"] = taskbarContextMenuEnabled_;
     j["petVisible"] = petVisible_;
+    j["softwareRender"] = softwareRenderEnabled_;
     j["fullscreenRenderModeEnabled"] = fullscreenRenderModeEnabled_;
     j["fullscreenRenderMode"] = fullscreenRenderModeConfigName(fullscreenRenderMode_);
     j["fullscreenRenderModeMonitor"] = toUtf8(
