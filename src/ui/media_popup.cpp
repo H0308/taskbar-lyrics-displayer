@@ -897,6 +897,17 @@ struct MediaPopup::Impl {
         renderer.releaseAll();
     }
 
+    // 后端切换后重建设备链：可见时换代并重绘，隐藏时直接释放旧设备。
+    void resetRenderDevice() {
+        const bool shown = visibility.visible() || visibility.opening();
+        releaseDrawingResources();
+        if (!shown)
+            return;
+        renderer.commit();
+        if (!layerTransitionActive())
+            renderOrDefer();
+    }
+
     bool createTextFormat(float size, DWRITE_FONT_WEIGHT weight,
                           Microsoft::WRL::ComPtr<IDWriteTextFormat>& out,
                           DWRITE_PARAGRAPH_ALIGNMENT paragraph = DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -5041,6 +5052,12 @@ void MediaPopup::setAlbumGlowStatic(bool on) {
 void MediaPopup::refreshTheme() {
     enqueue([=, this]() mutable {
         impl_->refreshThemeColors();
+    });
+}
+
+void MediaPopup::resetRenderDevice() {
+    enqueue([=, this]() mutable {
+        impl_->resetRenderDevice();
     });
 }
 
