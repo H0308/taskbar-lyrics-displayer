@@ -3811,6 +3811,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return spectrum_.backgroundWaveAnimating();
     }
 
+    void advanceSpectrumWavePhase(ULONGLONG now) {
+        spectrum_.setContext(spectrumContext());
+        spectrum_.advanceWavePhase(now);
+    }
+
     void setSpectrumStyle(SpectrumStyle style) {
         if (spectrumStyle_ == style)
             return;
@@ -9946,6 +9951,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         frameNowMs_ = monotonicNowMs();
         updateSpectrumVisuals(frameNowMs_);
+        advanceSpectrumWavePhase(frameNowMs_);
         updateSpectrumEffects(frameNowMs_);
         const bool lyricAnimating = lyricEffectsAnimating();
         if (lyricAnimating || lyricFxWasAnimating_)
