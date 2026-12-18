@@ -20,9 +20,13 @@ enum class RenderBackend { Hardware, Software };
 
 namespace render_backend {
 // 进程级偏好。切换递增代次，各窗口在下次 bind() 时丢弃旧设备链并按新后端重建。
+// 后端与代次打包在同一个原子量中，current() 返回一致的快照。
+struct Selection {
+    RenderBackend backend = RenderBackend::Hardware;
+    uint64_t generation = 0;
+};
 void setPreferred(RenderBackend backend);
-RenderBackend preferred();
-uint64_t generation();
+Selection current();
 } // namespace render_backend
 
 // 窗口的 GPU 渲染与合成基础设施：D2D 画到 DXGI 组合交换链或合成表面，

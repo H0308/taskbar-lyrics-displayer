@@ -897,15 +897,33 @@ struct MediaPopup::Impl {
         renderer.releaseAll();
     }
 
-    // 后端切换后重建设备链：可见时换代并重绘，隐藏时直接释放旧设备。
+    // 后端切换后重建设备链：隐藏时释放仍持有的设备，退场中直接隐藏；
+    // 入场中先结束入场再重绘，避免剩余入场时间内卡片空白。
     void resetRenderDevice() {
-        const bool shown = visibility.visible() || visibility.opening();
-        releaseDrawingResources();
-        if (!shown)
+        if (!visibility.visible()) {
+            if (deviceGeneration != 0)
+                releaseDrawingResources();
             return;
-        renderer.commit();
-        if (!layerTransitionActive())
-            renderOrDefer();
+        }
+        if (visibility.closing()) {
+            hideImmediate();
+            return;
+        }
+        const bool wasOpening = visibility.opening();
+        if (wasOpening) {
+            KillTimer(hwnd, kEnterTimer);
+            visibility.finishOpen();
+        }
+        releaseDrawingResources();
+        deferredRender = false;
+        if (!render()) {
+            hideImmediate();
+            return;
+        }
+        if (wasOpening) {
+            updateScrollTimer(textAreaWidth(kPopupWidthDip));
+            updateAlbumGlowTimer();
+        }
     }
 
     bool createTextFormat(float size, DWRITE_FONT_WEIGHT weight,
