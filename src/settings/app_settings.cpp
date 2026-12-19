@@ -1,4 +1,5 @@
 #include "settings/app_settings.h"
+#include "media/player_source.h"
 #include "ui/fluent_theme.h"
 #include "ui/spectrum_effects.h"
 #include "ui/lyric_effects.h"
@@ -811,6 +812,20 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             ? CustomLocalLyricsScope::SelectedPlayers
             : CustomLocalLyricsScope::All;
     genericSmtcEnabled_ = j.value("genericSmtcEnabled", false);
+    playbackLatestFirstOverride_ = j.value("playbackLatestFirstOverride", false);
+    highPriorityPlaybackSources_.clear();
+    if (const auto list = j.find("highPriorityPlaybackSources"); list != j.end() && list->is_array()) {
+        for (const auto& entry : *list) {
+            if (!entry.is_string())
+                continue;
+            const auto id = toWide(entry.get_ref<const std::string&>());
+            if (id.empty() || id.find(L'\0') != std::wstring::npos)
+                continue;
+            auto key = player_source::playbackPriorityKey(id);
+            if (!player_source::playbackPriorityIndex(highPriorityPlaybackSources_, key))
+                highPriorityPlaybackSources_.push_back(std::move(key));
+        }
+    }
     kugouTimelinePluginEnabled_ = j.value("kugouTimelinePluginEnabled", false);
     kugouPluginInstallPrompted_ = j.value("kugouPluginInstallPrompted", false);
     kugouPluginEnablePrompted_ = j.value("kugouPluginEnablePrompted", false);
@@ -1127,6 +1142,11 @@ nlohmann::json AppSettings::toJson() const {
     j["customLocalLyricsPath"] = toUtf8(customLocalLyricsPath_);
     j.erase("customLocalLyricsPersistOrder");
     j["genericSmtcEnabled"] = genericSmtcEnabled_;
+    auto highPrioritySources = nlohmann::json::array();
+    for (const auto& source : highPriorityPlaybackSources_)
+        highPrioritySources.push_back(toUtf8(source));
+    j["highPriorityPlaybackSources"] = std::move(highPrioritySources);
+    j["playbackLatestFirstOverride"] = playbackLatestFirstOverride_;
     j["kugouTimelinePluginEnabled"] = kugouTimelinePluginEnabled_;
     j["kugouPluginInstallPrompted"] = kugouPluginInstallPrompted_;
     j["kugouPluginEnablePrompted"] = kugouPluginEnablePrompted_;

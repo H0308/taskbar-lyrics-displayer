@@ -204,6 +204,7 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdCustomLocalLyricsPlayers:
     case kIdAiTrackMatchFirstPlayers:
     case kIdPlayerOpenRules:
+    case kIdPlaybackPriority:
         return Kind::Apps;
     // 频谱
     case kIdSpectrum:

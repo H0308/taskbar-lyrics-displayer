@@ -1901,7 +1901,8 @@ struct SettingsDialog::Impl {
                 continue;
             }
             if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
-                row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules) {
+                row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules ||
+                row.id == kIdPlaybackPriority) {
                 const float titleTop = y + kTitleTopPadding;
                 placeIcon(titleTop);
                 row.labelRect = D2D1::RectF(labelX, titleTop, innerRight,
@@ -1914,6 +1915,8 @@ struct SettingsDialog::Impl {
                         ? sections_.state.aiTrackMatchFirstPlayers.size()
                     : row.id == kIdPlayerOpenRules
                         ? sections_.state.playerOpenRules.size()
+                    : row.id == kIdPlaybackPriority
+                        ? sections_.state.playbackPriorities.size()
                     : row.id == kIdCustomLocalLyricsPlayers
                         ? (sections_.state.customLocalLyricsScope == 1
                                ? sections_.state.customLocalLyricsPlayers.size()
@@ -2562,6 +2565,7 @@ struct SettingsDialog::Impl {
         ctx.hoverAmount = hoverAmount();
         ctx.plugins = sections_.state.plugins;
         ctx.playerOpenRules = sections_.state.playerOpenRules;
+        ctx.playbackPriorities = sections_.state.playbackPriorities;
         ctx.leaveId = leaveId;
         ctx.leaveOption = leaveOption;
         ctx.leaveAmount = leaveAmount();
@@ -3157,6 +3161,22 @@ struct SettingsDialog::Impl {
                 continue;
             }
             if (row.kind == ControlKind::AppList) {
+                if (row.id == kIdPlaybackPriority) {
+                    const size_t count = sections_.state.playbackPriorities.size();
+                    for (size_t i = 0; i < row.appDeleteRects.size(); ++i) {
+                        for (const auto action : kPlaybackPriorityActions) {
+                            const auto rect = row_painters::playbackPriorityActionRect(row.appDeleteRects[i], action);
+                            if (playbackPriorityActionEnabled(i, count, action) && contains(rect, x, y)) {
+                                if (option)
+                                    *option = playbackPriorityOption(i, action);
+                                return row.id;
+                            }
+                        }
+                    }
+                    if (contains(row.addAppRect, x, y))
+                        return row.id;
+                    continue;
+                }
                 if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
                     row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules) {
                     const size_t listSize =

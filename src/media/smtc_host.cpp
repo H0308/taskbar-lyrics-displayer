@@ -27,6 +27,7 @@
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -206,10 +207,10 @@ struct Host {
         std::mutex mtx;
         std::condition_variable cv;
         bool stopping = false;
-        bool configured = false; // 收到首份通用 SMTC 过滤配置前不选择会话
         bool requested = false;
         bool rebuildWatchers = false;
         bool mediaPropertiesChanged = false;
+        std::optional<SmtcSelectionConfig> pendingSelectionConfig;
         std::optional<std::wstring> pendingSourceSelection;
         std::deque<smtc_ipc::ControlCommand> pendingControls;
         std::optional<smtc_ipc::ThumbnailRequest> pendingThumbnail;
@@ -346,8 +347,7 @@ struct Host {
     bool observedSessions = false;
     std::vector<std::unique_ptr<smtc::SmtcPlayerAdapter>> adapters;
 
-    mutable std::mutex filterMtx;
-    GenericSmtcFilterConfig genericFilter;
+    SmtcSelectionConfig selectionConfig;
     const smtc_host::SourceTargetResolver sourceTargetResolver;
 
     std::shared_ptr<RefreshSignal> refreshSignal = std::make_shared<RefreshSignal>();
@@ -399,20 +399,16 @@ struct Host {
             thumbnailThread.join();
     }
 
-    // 命令由主线程读取管道后转交；WinRT 调用全部留在轮询线程与封面线程。
+    // 命令由主线程读取管道后转交，播放命令由轮询线程执行。
     bool handleCommand(smtc_ipc::MessageType type, const std::vector<uint8_t>& payload) {
         switch (type) {
-        case smtc_ipc::MessageType::FilterConfig: {
-            GenericSmtcFilterConfig config;
-            if (!smtc_ipc::decodeFilterConfig(payload, config))
+        case smtc_ipc::MessageType::SelectionConfig: {
+            SmtcSelectionConfig config;
+            if (!smtc_ipc::decodeSelectionConfig(payload, config))
                 return false;
             {
-                std::lock_guard<std::mutex> lk(filterMtx);
-                genericFilter = std::move(config);
-            }
-            {
                 std::lock_guard<std::mutex> lk(refreshSignal->mtx);
-                refreshSignal->configured = true;
+                refreshSignal->pendingSelectionConfig = std::move(config);
                 refreshSignal->requested = true;
             }
             refreshSignal->cv.notify_one();
@@ -697,11 +693,7 @@ struct Host {
     bool isGenericSourceAllowed(const std::wstring& sourceId) const {
         if (sourceId.empty())
             return false;
-        GenericSmtcFilterConfig config;
-        {
-            std::lock_guard<std::mutex> lk(filterMtx);
-            config = genericFilter;
-        }
+        const auto& config = selectionConfig.genericFilter;
         if (!config.enabled)
             return false;
         if (config.mode == GenericSmtcFilterMode::All)
@@ -719,6 +711,15 @@ struct Host {
             return matchesGenericRule(sourceId, resolvedTarget, rule);
         });
         return config.mode == GenericSmtcFilterMode::AllowList ? matched : !matched;
+    }
+
+    size_t playbackPriority(const Session& candidate) const {
+        const auto& sources = selectionConfig.highPrioritySources;
+        if (sources.empty())
+            return 0;
+        const auto key = player_source::playbackPriorityKey(sessionSourceAppUserModelId(candidate));
+        const auto index = player_source::playbackPriorityIndex(sources, key);
+        return index ? sources.size() - *index : 0;
     }
 
     smtc::SmtcSessionIdentity identifySession(const Session& candidate) const {
@@ -1104,8 +1105,7 @@ struct Host {
                     std::vector<SmtcPlaybackSource> available;
                     bool preferredPlaying = false;
                     bool preferredIsSelected = false;
-                    PlaybackClock::time_point latestStart;
-                    int bestTiePriority = 0;
+                    std::tuple<size_t, PlaybackClock::time_point, int> bestPriority;
                     for (const auto& [candidate, playback] : candidates) {
                         recordObservedGenericSession(candidate, playback.status);
                         if (!isResponsivePlaybackStatus(playback.status))
@@ -1120,9 +1120,10 @@ struct Host {
                         int tiePriority = isCurrent ? 1 : 0;
                         if (isSelected && !sourceRequest && !selectedMatchesPreference)
                             tiePriority = 2;
-                        const bool takesPriority = (playing || keepDuringTrackChange) &&
-                            (!found || playback.startedAt > latestStart ||
-                             (playback.startedAt == latestStart && tiePriority > bestTiePriority));
+                        const bool eligibleForAuto = playing || keepDuringTrackChange;
+                        const auto rank = eligibleForAuto ? playbackPriority(candidate) : size_t{0};
+                        const auto priority = std::tuple{rank, playback.startedAt, tiePriority};
+                        const bool takesPriority = eligibleForAuto && (!found || priority > bestPriority);
                         const bool needsFallback = !found && (isCurrent || !firstIdentified);
                         const bool couldBePreferred = !preferredSourceId.empty() && !preferredIsSelected &&
                             (isSelectedPreference ||
@@ -1154,8 +1155,7 @@ struct Host {
                             continue;
                         if (takesPriority) {
                             found = candidate;
-                            latestStart = playback.startedAt;
-                            bestTiePriority = tiePriority;
+                            bestPriority = priority;
                         }
                         if (candidateIdentity.sourceAppUserModelId.empty())
                             continue;
@@ -1458,10 +1458,10 @@ struct Host {
             }
             initializeManagerOnPollThread();
             {
-                // 通用 SMTC 过滤规则到达前不选择会话，避免短暂绑定应被排除的应用。
+                // 先取得识别规则和播放优先级，再选择首个会话。
                 std::unique_lock<std::mutex> lk(refreshSignal->mtx);
                 refreshSignal->cv.wait(lk, [this] {
-                    return refreshSignal->stopping || refreshSignal->configured;
+                    return refreshSignal->stopping || refreshSignal->pendingSelectionConfig.has_value();
                 });
             }
             requestRefresh(refreshSignal, true);
@@ -1471,6 +1471,7 @@ struct Host {
                 bool rebuildWatchers = false;
                 bool mediaPropertiesChanged = false;
                 std::deque<smtc_ipc::ControlCommand> controls;
+                std::optional<SmtcSelectionConfig> config;
                 std::optional<std::wstring> sourceRequest;
                 std::optional<smtc_ipc::ThumbnailRequest> thumbnailRequest;
                 {
@@ -1489,9 +1490,12 @@ struct Host {
                     refreshSignal->rebuildWatchers = false;
                     refreshSignal->mediaPropertiesChanged = false;
                     controls.swap(refreshSignal->pendingControls);
+                    config.swap(refreshSignal->pendingSelectionConfig);
                     sourceRequest.swap(refreshSignal->pendingSourceSelection);
                     thumbnailRequest.swap(refreshSignal->pendingThumbnail);
                 }
+                if (config)
+                    selectionConfig = std::move(*config);
                 const auto dispatchControls = [&] {
                     for (const auto& action : controls)
                         executeControl(action);
@@ -1500,7 +1504,7 @@ struct Host {
                     dispatchControls();
                 if (refresh || sourceRequest) {
                     try {
-                        updateSession(rebuildWatchers, sourceRequest);
+                        updateSession(rebuildWatchers || config.has_value(), sourceRequest);
                         publishObservedSources();
                         publishSourceSelection();
                         refreshAll(mediaPropertiesChanged);

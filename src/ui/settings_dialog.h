@@ -15,6 +15,11 @@
 #include <string>
 #include <vector>
 
+struct SettingsPlaybackPriorityItem {
+    std::wstring sourceId;
+    std::wstring displayName;
+};
+
 // 设置窗口的初始状态快照（打开时由 App 填充）
 struct SettingsState {
     bool idleTextEnabled = true;
@@ -178,6 +183,7 @@ struct SettingsState {
     bool genericSmtcEnabled = false;
     int genericSmtcFilterMode = 0; // 0 全部应用 1 仅白名单 2 排除黑名单
     std::vector<GenericSmtcAppRule> genericSmtcRules;
+    std::vector<SettingsPlaybackPriorityItem> playbackPriorities;
     std::vector<PlayerOpenRule> playerOpenRules;
     std::vector<SettingsPluginInfo> plugins;
     std::wstring fontDesc;         // 字体设置提示文字（如 "Microsoft YaHei UI, 16px, 常规"）
@@ -332,6 +338,9 @@ struct SettingsActions {
     std::function<void(int)> onGenericSmtcFilterMode;
     std::function<void()> onAddGenericSmtcApp;
     std::function<void(int)> onRemoveGenericSmtcApp;
+    std::function<void()> onAddPlaybackPriority;
+    std::function<void(const std::wstring&)> onRemovePlaybackPriority;
+    std::function<void(const std::wstring&, int)> onMovePlaybackPriority;
     std::function<void()> onAddPlayerOpenRule;
     std::function<void(int)> onRemovePlayerOpenRule;
     std::function<void(const std::wstring&, bool)> onPluginEnabled;

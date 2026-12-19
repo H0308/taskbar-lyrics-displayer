@@ -186,6 +186,8 @@ struct AppSettings {
     GenericSmtcFilterMode genericSmtcFilterMode_ = GenericSmtcFilterMode::All;
     std::vector<GenericSmtcAppRule> genericSmtcAllowList_;
     std::vector<GenericSmtcAppRule> genericSmtcBlockList_;
+    std::vector<std::wstring> highPriorityPlaybackSources_; // 按播放优先级由高到低保存。
+    bool playbackLatestFirstOverride_ = false; // 用户主动选择最新优先时保存。
     // 点击专辑封面时改为运行指定程序的播放器，未命中时按默认方式打开播放器。
     std::vector<PlayerOpenRule> playerOpenRules_;
     // 酷狗进度插件的启用偏好；是否已安装以插件文件为准，不保存。
@@ -197,6 +199,10 @@ struct AppSettings {
     int logRetentionDays_ = 30;
     // 按显示器设备名保存的展示模式与模式专属效果；空时沿用上方全局字段向后兼容。
     std::vector<MonitorTaskbarSettings> monitorTaskbarSettings_;
+
+    bool usesCustomPlaybackOrder() const noexcept {
+        return !playbackLatestFirstOverride_ && !highPriorityPlaybackSources_.empty();
+    }
 
     // 保留既有字段读取规则及主题初始化顺序；迁移标志在部分字段异常时仍保留。
     TaskbarAnchorSpec taskbarAnchor() const;

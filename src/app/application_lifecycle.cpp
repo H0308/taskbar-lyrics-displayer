@@ -426,7 +426,7 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     playback_.setAiTrackMatchSource([this](const SmtcSnapshot& snap, bool identifyFirst) {
         return aiTrackMatchOptions(snap, identifyFirst);
     });
-    syncGenericSmtcFilterToMonitor();
+    syncSmtcSelectionConfigToMonitor();
     refreshKugouTimelinePluginInstall();
     applyInstallerKugouTimelinePluginRequest();
     syncKugouTimelinePluginToMonitor();

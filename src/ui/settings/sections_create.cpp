@@ -423,6 +423,12 @@ void SettingsSections::createMediaControlRows() {
 }
 
 void SettingsSections::createPlayerRows() {
+    addHeader(kPlayerPage, L"播放来源");
+    addRow(kPlayerPage, kIdPlaybackPriority, ControlKind::AppList, L"播放器优先顺序",
+           L"使用「自定义顺序」时，优先选择排名靠前且正在播放的播放器。",
+           0.0f, kIdleAppsBaseH +
+                     static_cast<float>(std::max<size_t>(1, state.playbackPriorities.size())) * kIdleAppItemH);
+
     addHeader(kPlayerPage, L"通用识别");
     Row& genericSmtc = addRow(
         kPlayerPage, kIdGenericSmtcEnabled, ControlKind::Toggle, L"通用 SMTC 识别",
