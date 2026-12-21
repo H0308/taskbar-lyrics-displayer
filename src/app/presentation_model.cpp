@@ -30,12 +30,16 @@ const wchar_t* notRunningStatus(const PlaybackState& playback) {
 }
 
 // 歌名、歌手或专辑含假名时视为日文歌曲，曲目信息保留原文。
-void simplifyTrackText(const std::wstring& album, std::wstring& title, std::wstring& artist) {
+// 传入 albumOut 时同时输出转换后的专辑名。
+void simplifyTrackText(const std::wstring& album, std::wstring& title, std::wstring& artist,
+                       std::wstring* albumOut = nullptr) {
     if (chinese_simplify::containsKana(title) || chinese_simplify::containsKana(artist) ||
         chinese_simplify::containsKana(album))
         return;
     title = chinese_simplify::convert(title);
     artist = chinese_simplify::convert(artist);
+    if (albumOut)
+        *albumOut = chinese_simplify::convert(album);
 }
 
 OverlayMediaInfo makeMediaInfo(const SmtcSnapshot& snap, const PlaybackState& playback,
@@ -53,12 +57,9 @@ OverlayMediaInfo makeMediaInfo(const SmtcSnapshot& snap, const PlaybackState& pl
     } else {
         mi.title = snap.title.empty() ? playback.currentTitle : snap.title;
         mi.artist = snap.artist.empty() ? playback.currentArtist : snap.artist;
-        if (!snap.album.empty()) {
-            mi.artist += L" · ";
-            mi.artist += snap.album;
-        }
+        mi.album = snap.album;
         if (simplifyText)
-            simplifyTrackText(snap.album, mi.title, mi.artist);
+            simplifyTrackText(snap.album, mi.title, mi.artist, &mi.album);
         mi.sourceAppUserModelId = snap.sourceAppUserModelId;
     }
     mi.sessionGeneration = snap.sessionGeneration;

@@ -35,6 +35,7 @@ struct LyricEffectsContext {
     bool outgoingDoubleLine{};
     float compactHeight{};
     bool doubleLineEnabled{};
+    bool songInfoAbove{}; // 歌曲信息叠放在歌词上方或旁边，没有星尘需要的空间
     COLORREF color{};
     bool glow{};
     bool outline{};

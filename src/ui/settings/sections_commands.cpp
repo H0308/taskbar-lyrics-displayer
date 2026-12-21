@@ -340,8 +340,24 @@ void SettingsSections::handleCommand(int id, int option) {
     switch (id) {
     case kIdSongInfo:
         row->checked = !row->checked;
+        updateCoverBackgroundRowsEnabled();
         if (actions.onSongInfoVisible)
             actions.onSongInfoVisible(row->checked);
+        break;
+    case kIdSongInfoContent:
+        state.songInfoContent = row->selected;
+        if (actions.onSongInfoContent)
+            actions.onSongInfoContent(row->selected);
+        break;
+    case kIdSongInfoPosition:
+        state.songInfoPosition = row->selected;
+        if (actions.onSongInfoPosition)
+            actions.onSongInfoPosition(row->selected);
+        break;
+    case kIdSongInfoAlignment:
+        state.songInfoAlignment = row->selected;
+        if (actions.onSongInfoAlignment)
+            actions.onSongInfoAlignment(row->selected);
         break;
     case kIdAlbumCover:
         row->checked = !row->checked;

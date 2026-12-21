@@ -35,6 +35,33 @@ void App::applySongInfoVisible(bool on) {
     commitAppearanceSettings();
 }
 
+void App::applySongInfoContent(int content) {
+    if (!editingMonitorScope().songInfoEditable)
+        return;
+    const int normalized = std::clamp(content, 0, 2);
+    settings_.songInfoContent_ = static_cast<SongInfoContent>(normalized);
+    logSettingInt(L"song-info-content", normalized);
+    commitAppearanceSettings();
+}
+
+void App::applySongInfoPosition(int position) {
+    if (!editingMonitorScope().songInfoPositionEditable)
+        return;
+    const int normalized = std::clamp(position, 0, 1);
+    settings_.songInfoPosition_ = static_cast<SongInfoPosition>(normalized);
+    logSettingInt(L"song-info-position", normalized);
+    commitAppearanceSettings();
+}
+
+void App::applySongInfoAlignment(int alignment) {
+    if (!editingMonitorScope().songInfoAlignmentEditable)
+        return;
+    const int normalized = std::clamp(alignment, 0, 3);
+    settings_.songInfoAlignment_ = static_cast<SongInfoAlignment>(normalized);
+    logSettingInt(L"song-info-alignment", normalized);
+    commitAppearanceSettings();
+}
+
 void App::applyAlbumCoverVisible(bool on) {
     if (!editingMonitorScope().songInfoEditable)
         return;
@@ -121,8 +148,16 @@ App::EditingMonitorScope App::editingMonitorScope() const {
                                                                floating.capsuleVertical,
                                                                verticalOrNoTaskbar);
     scope.songInfoEditable = scope.enabled && !floatingBar;
+    // 悬浮窗口固定按分栏显示；竖排布局（竖向任务栏、竖向胶囊）的歌曲信息不使用对齐设置。
+    scope.songInfoPositionEditable = scope.songInfoEditable && !floatingMode;
+    scope.songInfoAlignmentEditable = scope.songInfoEditable && !scope.layoutVertical;
+    // 与宿主一致：小任务栏退回分栏，不算歌词上方。竖向任务栏宽度不足的退回由宿主运行期判定。
+    scope.songInfoAbove = scope.songInfoPositionEditable && settings_.songInfoVisible_ &&
+                          settings_.songInfoPosition_ == SongInfoPosition::AboveLyrics &&
+                          !scope.compact;
     scope.doubleLineEditable =
-        scope.enabled && !scope.layoutVertical && !floatingPanel && !scope.compact;
+        scope.enabled && !scope.layoutVertical && !floatingPanel && !scope.compact &&
+        !scope.songInfoAbove;
     scope.idleQuoteAlignmentEditable =
         scope.enabled && !scope.layoutVertical && !floatingBar && !floatingPanel;
     scope.easterEggsAvailable = scope.enabled && !scope.layoutVertical && !scope.compact &&
@@ -210,7 +245,7 @@ void App::applyLyricEffect(int effect, bool on) {
     // 星尘跟唱需要歌词下方的空间：当前配置的显示器为胶囊或小任务栏时不调整。
     if (effect == static_cast<int>(LyricEffect::Stardust)) {
         const EditingMonitorScope scope = editingMonitorScope();
-        if (scope.floatingCapsule || scope.compact)
+        if (scope.floatingCapsule || scope.compact || scope.songInfoAbove)
             return;
     }
     settings_.lyricEffects_ = withLyricEffect(settings_.lyricEffects_,
@@ -2675,6 +2710,9 @@ SettingsState App::currentSettingsState() const {
     st.editingMonitorAlignmentEditable = scope.alignmentEditable;
     st.editingMonitorLayoutVertical = scope.layoutVertical;
     st.editingMonitorSongInfoEditable = scope.songInfoEditable;
+    st.editingMonitorSongInfoPositionEditable = scope.songInfoPositionEditable;
+    st.editingMonitorSongInfoAlignmentEditable = scope.songInfoAlignmentEditable;
+    st.editingMonitorSongInfoAbove = scope.songInfoAbove;
     st.editingMonitorDoubleLineEditable = scope.doubleLineEditable;
     st.editingMonitorIdleQuoteAlignmentEditable = scope.idleQuoteAlignmentEditable;
     st.editingMonitorEasterEggsAvailable = scope.easterEggsAvailable;
@@ -2730,6 +2768,9 @@ SettingsState App::currentSettingsState() const {
     st.dockResourcePlacement =
         editingProfile.dockResourcePlacement == ResourcePlacement::Start ? 0 : 1;
     st.songInfoVisible = view.songInfoVisible;
+    st.songInfoContent = static_cast<int>(settings_.songInfoContent_);
+    st.songInfoPosition = static_cast<int>(settings_.songInfoPosition_);
+    st.songInfoAlignment = static_cast<int>(settings_.songInfoAlignment_);
     st.albumCoverVisible = settings_.albumCoverVisible_;
     st.platformIconVisible = settings_.platformIconVisible_;
     st.coverEffect = settings_.albumCoverEffect_;
@@ -2898,6 +2939,9 @@ SettingsActions App::buildSettingsActions() {
             reorderIdleApps(fromIndex, toIndex);
     };
     act.onSongInfoVisible = [this](bool on) { applySongInfoVisible(on); };
+    act.onSongInfoContent = [this](int content) { applySongInfoContent(content); };
+    act.onSongInfoPosition = [this](int position) { applySongInfoPosition(position); };
+    act.onSongInfoAlignment = [this](int alignment) { applySongInfoAlignment(alignment); };
     act.onAlbumCoverVisible = [this](bool on) { applyAlbumCoverVisible(on); };
     act.onPlatformIconVisible = [this](bool on) { applyPlatformIconVisible(on); };
     act.onCoverEffect = [this](AlbumCoverEffect effect) { applyCoverEffect(effect); };
@@ -3037,8 +3081,15 @@ SettingsActions App::buildSettingsActions() {
     act.onLyricEffect = [this](int effect, bool on) { applyLyricEffect(effect, on); };
     act.onLyricAlignment = [this](int a) { applyLyricAlignment(a); };
     act.onIdleQuoteAlignment = [this](int a) { applyIdleQuoteAlignment(a); };
-    act.onSecondaryEnabled = [this](bool on) { applySecondaryEnabled(on); };
-    act.onPreferRomanization = [this](bool on) { applyPreferRomanization(on); };
+    // 设置页的翻译与罗马音行在歌词上方模式下置灰，保存入口按同一条件拒绝。
+    act.onSecondaryEnabled = [this](bool on) {
+        if (!editingMonitorScope().songInfoAbove)
+            applySecondaryEnabled(on);
+    };
+    act.onPreferRomanization = [this](bool on) {
+        if (!editingMonitorScope().songInfoAbove)
+            applyPreferRomanization(on);
+    };
     act.onAiServiceEnabled = [this](bool on) { applyAiServiceEnabled(on); };
     act.onAiSecondaryEnabled = [this](bool on) { applyAiSecondaryEnabled(on); };
     act.onPickAiTranslationStyle = [this] { showAiTranslationStyleMenu(); };

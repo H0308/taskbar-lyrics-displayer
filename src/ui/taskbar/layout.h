@@ -78,6 +78,19 @@ struct VerticalLayout {
     D2D1_POINT_2F controlCenters[6]{};
 };
 
+// 竖向任务栏「歌词上方」：歌曲信息占用翻译列的位置（左侧），主歌词在右侧。
+// 宽度不足以并排两列时返回空结果，由宿主退回分段显示。
+struct VerticalSongInfoColumns {
+    float infoX = 0.0f;
+    float infoWidth = 0.0f;
+    float lyricX = 0.0f;
+    float lyricWidth = 0.0f;
+    bool active() const { return infoWidth > 0.0f; }
+};
+
+VerticalSongInfoColumns verticalSongInfoColumns(float width, float lyricFontSize,
+                                                float lyricEffectPadding, float infoFontSize);
+
 struct HorizontalLayoutInput {
     float width;
     float height;

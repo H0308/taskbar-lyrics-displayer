@@ -20,6 +20,10 @@ struct TaskbarAppearance {
     LyricAlignment lyricAlignment{};
     LyricAlignment idleQuoteAlignment{};
     bool songInfoVisible{};
+    SongInfoContent songInfoContent{};
+    // 悬浮窗口固定为分栏；小任务栏与竖向宽度不足由宿主在运行期退回分栏。
+    SongInfoPosition songInfoPosition{};
+    SongInfoAlignment songInfoAlignment{};
     bool controlsOnHover{};
     HoverControlStyle hoverControlStyle{};
     InlineControlDisplayMode inlineControlDisplayMode{};

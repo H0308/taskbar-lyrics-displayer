@@ -39,6 +39,9 @@ struct SettingsState {
     bool tickTickSyncing = false;
     std::wstring tickTickStatus;
     bool songInfoVisible = true;
+    int songInfoContent = 2;   // 0 仅歌名 1 歌名与歌手 2 歌名、歌手与专辑
+    int songInfoPosition = 0;  // 0 独立区域显示 1 歌词区域显示
+    int songInfoAlignment = 2; // 0 跟随歌词 1 左对齐 2 居中 3 右对齐
     bool albumCoverVisible = true;
     bool platformIconVisible = false;
     AlbumCoverEffect coverEffect = AlbumCoverEffect::Default;
@@ -60,6 +63,9 @@ struct SettingsState {
     bool editingMonitorHorizontalInline = true;  // 处于横向内嵌或横向悬浮模式
     bool editingMonitorAlignmentEditable = true; // 所用模式支持调整歌词对齐
     bool editingMonitorSongInfoEditable = true;  // 不是透明歌词条，显示封面与歌曲信息
+    bool editingMonitorSongInfoPositionEditable = true;  // 非悬浮模式，可选择歌曲信息位置
+    bool editingMonitorSongInfoAlignmentEditable = true; // 横排布局，可调整歌曲信息对齐
+    bool editingMonitorSongInfoAbove = false; // 歌曲信息位于歌词上方，双行、翻译与星尘暂停
     bool editingMonitorDoubleLineEditable = true; // 横排、非歌词面板且不是小任务栏
     bool editingMonitorIdleQuoteAlignmentEditable = true; // 横排、非透明歌词条与歌词面板
     bool editingMonitorEasterEggsAvailable = true;   // 可显示 AI 歌词彩蛋
@@ -217,6 +223,9 @@ struct SettingsActions {
     std::function<void(int)> onRemoveIdleApp;
     std::function<void(int, int)> onReorderIdleApps;
     std::function<void(bool)> onSongInfoVisible;
+    std::function<void(int)> onSongInfoContent;
+    std::function<void(int)> onSongInfoPosition;
+    std::function<void(int)> onSongInfoAlignment;
     std::function<void(bool)> onAlbumCoverVisible;
     std::function<void(bool)> onPlatformIconVisible;
     std::function<void(AlbumCoverEffect)> onCoverEffect;

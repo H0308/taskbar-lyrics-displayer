@@ -605,7 +605,7 @@ struct SongToast::Impl {
             }
         };
         build(media.title, fmtTitle, &titleLayout, titleWidth, titleHeight);
-        build(media.artist, fmtArtist, &artistLayout, artistWidth, artistHeight);
+        build(mediaArtistAlbumText(media), fmtArtist, &artistLayout, artistWidth, artistHeight);
     }
 
     HMONITOR selectedMonitor() const {
@@ -1182,7 +1182,8 @@ struct SongToast::Impl {
             hideImmediate();
             return;
         }
-        const bool textChanged = info.title != media.title || info.artist != media.artist;
+        const bool textChanged = info.title != media.title || info.artist != media.artist ||
+                                 info.album != media.album;
         const bool coverChanged = info.thumbnail != media.thumbnail;
         const bool sourceChanged = info.sourceAppUserModelId != media.sourceAppUserModelId;
         media = info;

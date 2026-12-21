@@ -51,7 +51,7 @@ namespace {
 // 当前配置的显示器强制单行：竖排布局、歌词面板或小任务栏，开关显示为关闭并保留偏好。
 bool doubleLineForcedOff(const SettingsState& state) {
     return state.editingMonitorLayoutVertical || panelDoubleLineRestricted(state) ||
-           state.compactTaskbar;
+           state.compactTaskbar || state.editingMonitorSongInfoAbove;
 }
 
 // 歌词特效为全局配置：除极简模式与互斥规则外，只有星尘跟唱按当前配置显示器限制
@@ -61,7 +61,8 @@ bool lyricEffectRowEnabled(const SettingsState& state, int effect) {
         return false;
     if (static_cast<LyricEffect>(effect) != LyricEffect::Stardust)
         return true;
-    return !state.compactTaskbar && (doubleLineForcedOff(state) || !state.doubleLineLyrics);
+    return !state.compactTaskbar && !state.editingMonitorSongInfoAbove &&
+           (doubleLineForcedOff(state) || !state.doubleLineLyrics);
 }
 
 std::wstring lyricEffectCapsuleHint(const SettingsState& state) {
@@ -264,11 +265,12 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         effect.enabled = lyricEffectRowEnabled(state, i);
     }
     builder.addHeader(L"翻译与罗马音");
-    builder.addToggle(kIdSecondaryOn, L"开启翻译/罗马音", state.secondaryEnabled);
+    builder.addToggle(kIdSecondaryOn, L"开启翻译/罗马音", state.secondaryEnabled).enabled =
+        !state.editingMonitorSongInfoAbove;
     const std::wstring secondaryHint = secondaryTypeHint(state);
     builder.addRadio(kIdSecondaryType, L"辅助歌词类型", secondaryHint.c_str(), {L"翻译", L"罗马音"},
                      state.preferRomanization ? 1 : 0,
-                     state.secondaryEnabled &&
+                     state.secondaryEnabled && !state.editingMonitorSongInfoAbove &&
                          state.secondaryAvailability == SecondaryLyricAvailability::Available,
                      secondaryHint.empty() ? kRowH : kRowTallH);
     builder.addHeader(L"本地歌词");
@@ -349,15 +351,17 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
         // 按当前配置显示器的模式判断，竖排、沉浸与 Dock 等固定对齐的模式禁用，由应用层统一计算。
         row->enabled = s.editingMonitorAlignmentEditable;
     }
-    if (auto* row = findRow(kIdSecondaryOn))
+    if (auto* row = findRow(kIdSecondaryOn)) {
         row->checked = s.secondaryEnabled;
+        row->enabled = !s.editingMonitorSongInfoAbove;
+    }
     if (auto* row = findRow(kIdSecondaryType)) {
         row->hint = secondaryTypeHint(s);
         row->showHint = !row->hint.empty();
         row->minHeight = row->showHint ? kRowTallH : kRowH;
         row->height = row->minHeight;
         row->selected = s.preferRomanization ? 1 : 0;
-        row->enabled = s.secondaryEnabled &&
+        row->enabled = s.secondaryEnabled && !s.editingMonitorSongInfoAbove &&
                        s.secondaryAvailability == SecondaryLyricAvailability::Available;
     }
     if (auto* row = findRow(kIdCustomLocalLyricsEnabled))
@@ -492,7 +496,7 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
         if (actions.onSecondaryEnabled)
             actions.onSecondaryEnabled(row->checked);
         if (auto* type = findRow(kIdSecondaryType))
-            type->enabled = row->checked &&
+            type->enabled = row->checked && !state.editingMonitorSongInfoAbove &&
                             state.secondaryAvailability == SecondaryLyricAvailability::Available;
         break;
     case kIdSecondaryType:

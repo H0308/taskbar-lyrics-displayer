@@ -102,6 +102,14 @@ void SettingsSections::updateCoverBackgroundRowsEnabled() {
     const bool coverOn = albumCover && albumCover->checked;
     if (auto* row = findRow(kIdSongInfo))
         row->enabled = songInfo;
+    const auto* songInfoRow = findRow(kIdSongInfo);
+    const bool songInfoOn = songInfoRow && songInfoRow->checked;
+    if (auto* row = findRow(kIdSongInfoContent))
+        row->enabled = songInfo && songInfoOn;
+    if (auto* row = findRow(kIdSongInfoPosition))
+        row->enabled = songInfo && songInfoOn && state.editingMonitorSongInfoPositionEditable;
+    if (auto* row = findRow(kIdSongInfoAlignment))
+        row->enabled = songInfo && songInfoOn && state.editingMonitorSongInfoAlignmentEditable;
     if (auto* row = findRow(kIdAlbumCover))
         row->enabled = songInfo;
     if (auto* row = findRow(kIdPlatformIcon))
@@ -510,6 +518,12 @@ void SettingsSections::syncDisplayRows(const SettingsState& s) {
     const bool minimal = s.renderMode == kRenderModeMinimal;
     if (auto* row = findRow(kIdSongInfo))
         row->checked = s.songInfoVisible;
+    if (auto* row = findRow(kIdSongInfoContent))
+        row->selected = std::clamp(s.songInfoContent, 0, 2);
+    if (auto* row = findRow(kIdSongInfoPosition))
+        row->selected = std::clamp(s.songInfoPosition, 0, 1);
+    if (auto* row = findRow(kIdSongInfoAlignment))
+        row->selected = std::clamp(s.songInfoAlignment, 0, 3);
     if (auto* row = findRow(kIdAlbumCover))
         row->checked = s.albumCoverVisible;
     if (auto* row = findRow(kIdPlatformIcon))

@@ -731,6 +731,20 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     else
         idleQuoteAlignment_ = LyricAlignment::Left;
     songInfoVisible_ = j.value("songInfoVisible", true);
+    {
+        const std::string content = j.value("songInfoContent", std::string("titleArtistAlbum"));
+        songInfoContent_ = content == "title"         ? SongInfoContent::Title
+                           : content == "titleArtist" ? SongInfoContent::TitleArtist
+                                                      : SongInfoContent::TitleArtistAlbum;
+        const std::string position = j.value("songInfoPosition", std::string("column"));
+        songInfoPosition_ =
+            position == "above" ? SongInfoPosition::AboveLyrics : SongInfoPosition::Column;
+        const std::string alignment = j.value("songInfoAlignment", std::string("center"));
+        songInfoAlignment_ = alignment == "followLyric" ? SongInfoAlignment::FollowLyric
+                             : alignment == "left"      ? SongInfoAlignment::Left
+                             : alignment == "right"     ? SongInfoAlignment::Right
+                                                        : SongInfoAlignment::Center;
+    }
     albumCoverVisible_ = j.value("albumCoverVisible", true);
     platformIconVisible_ = j.value("platformIconVisible", false);
     {
@@ -1128,6 +1142,15 @@ nlohmann::json AppSettings::toJson() const {
                               : idleQuoteAlignment_ == LyricAlignment::Right ? "right"
                                                                              : "left";
     j["songInfoVisible"] = songInfoVisible_;
+    j["songInfoContent"] = songInfoContent_ == SongInfoContent::Title         ? "title"
+                           : songInfoContent_ == SongInfoContent::TitleArtist ? "titleArtist"
+                                                                              : "titleArtistAlbum";
+    j["songInfoPosition"] =
+        songInfoPosition_ == SongInfoPosition::AboveLyrics ? "above" : "column";
+    j["songInfoAlignment"] = songInfoAlignment_ == SongInfoAlignment::FollowLyric ? "followLyric"
+                             : songInfoAlignment_ == SongInfoAlignment::Left      ? "left"
+                             : songInfoAlignment_ == SongInfoAlignment::Right     ? "right"
+                                                                                  : "center";
     j["albumCoverVisible"] = albumCoverVisible_;
     j["platformIconVisible"] = platformIconVisible_;
     j["albumCoverEffect"] = albumCoverEffect_ == AlbumCoverEffect::Vinyl      ? "vinyl"

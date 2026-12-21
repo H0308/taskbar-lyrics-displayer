@@ -56,6 +56,10 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                                 : floatingPanel ? result.lyricAlignment
                                                 : settings.idleQuoteAlignment_;
     result.songInfoVisible = !floatingBar && settings.songInfoVisible_;
+    result.songInfoContent = settings.songInfoContent_;
+    // 悬浮窗口各自排布歌曲信息：歌词面板放在头部，胶囊高度不足以叠放，均按分栏显示。
+    result.songInfoPosition = floating ? SongInfoPosition::Column : settings.songInfoPosition_;
+    result.songInfoAlignment = settings.songInfoAlignment_;
     result.controlsOnHover = settings.hoverPlaybackControls_;
     result.hoverControlStyle = minimal ? HoverControlStyle::Inline : settings.hoverControlStyle_;
     result.inlineControlDisplayMode =

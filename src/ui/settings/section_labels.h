@@ -82,6 +82,8 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdPickUiFont:
         return Kind::UiFont;
     case kIdSongInfo:
+    case kIdSongInfoContent:
+    case kIdSongInfoPosition:
         return Kind::SongInfo;
     case kIdAlbumCover:
         return Kind::AlbumCover;
@@ -233,6 +235,7 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::DoubleLine;
     case kIdAlignment:
     case kIdIdleQuoteAlignment:
+    case kIdSongInfoAlignment:
         return Kind::Alignment;
     case kIdFontColor:
         return Kind::TextColor;

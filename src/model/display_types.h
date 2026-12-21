@@ -45,6 +45,27 @@ enum class LyricAlignment {
     Right,
 };
 
+// 歌曲信息显示的字段；默认显示歌名、歌手与专辑。
+enum class SongInfoContent {
+    Title,
+    TitleArtist,
+    TitleArtistAlbum,
+};
+
+// 歌曲信息位置：封面右侧的独立分栏，或叠放在歌词上方（竖向任务栏为歌词旁的一列）。
+enum class SongInfoPosition {
+    Column,
+    AboveLyrics,
+};
+
+// 歌曲信息对齐：跟随歌词对齐，或单独选择左、中、右。
+enum class SongInfoAlignment {
+    FollowLyric,
+    Left,
+    Center,
+    Right,
+};
+
 enum class HoverControlStyle {
     Inline,
     Popup,

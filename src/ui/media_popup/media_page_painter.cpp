@@ -116,8 +116,8 @@ void drawMediaSnapshot(const PagePaintContext& context, ID2D1DeviceContext* rt, 
     float snapshotArtistHeight = 0.0f;
     createMeasuredTextLayout(context.factory, snapshot.title, fmtTitle, 40.0f, &snapshotTitleLayout,
                              snapshotTitleWidth, snapshotTitleHeight);
-    createMeasuredTextLayout(context.factory, snapshot.artist, fmtArtist, 40.0f, &snapshotArtistLayout,
-                             snapshotArtistWidth, snapshotArtistHeight);
+    createMeasuredTextLayout(context.factory, mediaArtistAlbumText(snapshot), fmtArtist, 40.0f,
+                             &snapshotArtistLayout, snapshotArtistWidth, snapshotArtistHeight);
     drawMediaTitles(context, rt, w, snapshotTitleLayout, snapshotTitleWidth, snapshotTitleHeight,
                     categorySnapshot.titleScrollOffset, snapshotArtistLayout, snapshotArtistWidth,
                     snapshotArtistHeight, categorySnapshot.artistScrollOffset);

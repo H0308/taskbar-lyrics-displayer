@@ -503,6 +503,10 @@ private:
         bool horizontalInline = false;
         bool alignmentEditable = false;
         bool songInfoEditable = false;           // 透明歌词条以外显示封面与歌曲信息
+        bool songInfoPositionEditable = false;   // 非悬浮模式可选择歌曲信息位置
+        bool songInfoAlignmentEditable = false;  // 横排且显示歌曲信息时可调整对齐
+        // 歌曲信息位于歌词上方：双行歌词、翻译与罗马音、星尘跟唱暂停，偏好保留
+        bool songInfoAbove = false;
         bool doubleLineEditable = false;         // 横排、非歌词面板且不是小任务栏
         bool idleQuoteAlignmentEditable = false; // 横排、非透明歌词条与歌词面板
         bool easterEggsAvailable = false;        // 横排、非小任务栏、非胶囊与歌词面板
@@ -547,6 +551,12 @@ private:
 
     // 设置项统一直接生效入口：右键菜单与设置页共用同一套应用逻辑
     void applySongInfoVisible(bool on);
+
+    void applySongInfoContent(int content);
+
+    void applySongInfoPosition(int position);
+
+    void applySongInfoAlignment(int alignment);
 
     void applyAlbumCoverVisible(bool on);
 

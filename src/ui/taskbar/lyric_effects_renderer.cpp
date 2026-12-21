@@ -220,6 +220,7 @@ bool LyricEffectsRenderer::lyricStarEnabled(int lineIndex) const {
            static_cast<size_t>(lineIndex) < context_.lines->size() &&
            !(*context_.lines)[lineIndex].chars.empty() && singleLine &&
            context_.compactHeight <= 0.0f && (!context_.doubleLineEnabled || context_.vertical) &&
+           !context_.songInfoAbove &&
            context_.animations && !context_.minimal && !context_.stopped &&
            context_.scene == DisplayScene::Lyrics && lyricEffectEnabled(LyricEffect::Stardust);
 }

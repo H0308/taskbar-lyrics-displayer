@@ -172,6 +172,9 @@ struct AppSettings {
     LyricAlignment lyricAlignment_ = LyricAlignment::Left;
     LyricAlignment idleQuoteAlignment_ = LyricAlignment::Left;
     bool songInfoVisible_ = true;
+    SongInfoContent songInfoContent_ = SongInfoContent::TitleArtistAlbum;
+    SongInfoPosition songInfoPosition_ = SongInfoPosition::Column;
+    SongInfoAlignment songInfoAlignment_ = SongInfoAlignment::Center;
     bool albumCoverVisible_ = true;
     bool platformIconVisible_ = false;
     AlbumCoverEffect albumCoverEffect_ = AlbumCoverEffect::Default;

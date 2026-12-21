@@ -1220,7 +1220,7 @@ struct MediaPopup::Impl {
             renderer.dwrite(), media.title, fmtTitle.Get(), 40.0f,
             titleLayout.ReleaseAndGetAddressOf(), titleWidth, titleHeight);
         media_popup_paint::createMeasuredTextLayout(
-            renderer.dwrite(), media.artist, fmtArtist.Get(), 40.0f,
+            renderer.dwrite(), mediaArtistAlbumText(media), fmtArtist.Get(), 40.0f,
             artistLayout.ReleaseAndGetAddressOf(), artistWidth, artistHeight);
     }
 
@@ -3011,7 +3011,8 @@ struct MediaPopup::Impl {
         const float infoW = textAreaWidth(w);
         updateScrollTimer(infoW);
         mediaLayout_ = media_popup_detail::mediaPageLayout(
-            w, cardOriginDip, media.durationMs > 0, !media.artist.empty(), petVisible);
+            w, cardOriginDip, media.durationMs > 0, !mediaArtistAlbumText(media).empty(),
+            petVisible);
 
         // 页面互切：把固定圆角底板、两页内容和横向位移动画一次性提交到
         // DComp。主表面保留上一张完整卡片，切换期间不再重绘。
@@ -5084,7 +5085,9 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
     enqueue([=, this]() mutable {
         const bool coverChanged = info.thumbnail != impl_->media.thumbnail;
         const bool sourceChanged = info.sourceAppUserModelId != impl_->media.sourceAppUserModelId;
-        const bool textChanged = info.title != impl_->media.title || info.artist != impl_->media.artist;
+        const bool textChanged = info.title != impl_->media.title ||
+                                 info.artist != impl_->media.artist ||
+                                 info.album != impl_->media.album;
         const bool dominantColorChanged =
             info.hasDominantColor != impl_->media.hasDominantColor ||
             (info.hasDominantColor && (info.dominantColor != impl_->media.dominantColor ||
@@ -5096,6 +5099,7 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
                                        impl_->albumGlowActiveForPage(impl_->currentPage()));
         const bool changed = coverChanged || info.title != impl_->media.title ||
                              info.artist != impl_->media.artist ||
+                             info.album != impl_->media.album ||
                              sourceChanged ||
                              dominantColorChanged ||
                              info.durationMs != impl_->media.durationMs ||

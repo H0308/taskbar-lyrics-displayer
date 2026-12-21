@@ -474,8 +474,8 @@ void LyricTextRenderer::drawVerticalScrollingText(
             clipMode = ClipMode::kClip;
         }
     }
-    // 两侧统一从上向下滚动。第二份副本放在前一份上方，确保内容离开底部
-    // 后从顶部无缝接回，而不会因为右侧任务栏的文字顺序而反向上跑。
+    // 单段路径只承载逐字回收（offset ≤ 0）与不循环的单份文字；整行跑马灯改走分段
+    // 绘制器向上滚动。第二份副本仍放在前一份上方，保持原有循环语义。
     const float base = y + offset;
     float bases[2]{};
     int count = 0;
@@ -492,13 +492,16 @@ void LyricTextRenderer::drawVerticalScrollingText(
         return D2D1::Matrix3x2F(0.0f, 1.0f, -1.0f, 0.0f, drawX + textW, top);
     };
 
+    // 竖排文字沿 Y 轴移动，默认的纵向像素对齐会让慢速滚动按整像素跳动。
+    constexpr auto kTextOptions = D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
+
     auto drawRotatedLayout = [&](float drawX, float top, ID2D1Brush* drawBrush) {
         if (!drawBrush)
             return;
         D2D1_MATRIX_3X2_F previous{};
         rt->GetTransform(&previous);
         rt->SetTransform(rotatedTransform(drawX, top) * previous);
-        rt->DrawTextLayout(D2D1::Point2F(0.0f, 0.0f), layout, drawBrush);
+        rt->DrawTextLayout(D2D1::Point2F(0.0f, 0.0f), layout, drawBrush, kTextOptions);
         rt->SetTransform(previous);
     };
 
@@ -553,7 +556,7 @@ void LyricTextRenderer::drawVerticalScrollingText(
                         else
                             rt->DrawTextLayout(
                                 D2D1::Point2F(x + d[0] * 2.4f, bases[i] + d[1] * 2.4f), layout,
-                                glow);
+                                glow, kTextOptions);
                 }
                 if (outline) {
                     for (auto& d : kDirs)
@@ -562,7 +565,7 @@ void LyricTextRenderer::drawVerticalScrollingText(
                         else
                             rt->DrawTextLayout(
                                 D2D1::Point2F(x + d[0] * 1.2f, bases[i] + d[1] * 1.2f), layout,
-                                outline);
+                                outline, kTextOptions);
                 }
             }
         }
@@ -570,7 +573,7 @@ void LyricTextRenderer::drawVerticalScrollingText(
             if (rotated)
                 drawRotatedLayout(x, bases[i], brush);
             else
-                rt->DrawTextLayout(D2D1::Point2F(x, bases[i]), layout, brush);
+                rt->DrawTextLayout(D2D1::Point2F(x, bases[i]), layout, brush, kTextOptions);
         }
     }
 
@@ -585,7 +588,7 @@ void LyricTextRenderer::drawVerticalScrollingText(
         if (rotated)
             drawRotatedLayout(x, top, gradient);
         else
-            rt->DrawTextLayout(D2D1::Point2F(x, top), layout, gradient);
+            rt->DrawTextLayout(D2D1::Point2F(x, top), layout, gradient, kTextOptions);
         gradient->SetOpacity(previous);
     };
     if (fullGradient)

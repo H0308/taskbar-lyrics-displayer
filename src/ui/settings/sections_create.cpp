@@ -350,6 +350,17 @@ void SettingsSections::createCoverBackgroundRows() {
     const bool minimal = minimalModeActive();
     addHeader(kCoverBackgroundPage, L"歌曲信息与封面");
     addToggle(kCoverBackgroundPage, kIdSongInfo, L"显示歌曲信息", state.songInfoVisible);
+    addRadio(kCoverBackgroundPage, kIdSongInfoContent, L"歌曲信息内容", nullptr,
+             {L"仅歌名", L"歌名与歌手", L"歌名、歌手与专辑"},
+             std::clamp(state.songInfoContent, 0, 2), true, kRowTallH);
+    addRadio(kCoverBackgroundPage, kIdSongInfoPosition, L"歌曲信息位置",
+             L"「歌词区域显示」在横向任务栏中位于歌词上方，竖向任务栏中为歌词旁的一列；此时暂不"
+             L"显示双行歌词、翻译、罗马音与星尘跟唱，小任务栏或宽度不足时按独立区域显示。",
+             {L"独立区域显示", L"歌词区域显示"}, std::clamp(state.songInfoPosition, 0, 1), true,
+             kRowTallH);
+    addRadio(kCoverBackgroundPage, kIdSongInfoAlignment, L"歌曲信息对齐", nullptr,
+             {L"跟随歌词", L"左对齐", L"居中", L"右对齐"},
+             std::clamp(state.songInfoAlignment, 0, 3), true, kRowTallH);
     Row& albumCover = addRow(kCoverBackgroundPage, kIdAlbumCover, ControlKind::Toggle,
                              L"显示专辑封面",
                              L"点击专辑封面可以打开当前音乐播放器；播放器最小化到托盘后无法唤醒时，"
@@ -601,7 +612,8 @@ void SettingsSections::create() {
     rows[kLyricsPage] = settings_ui::createLyricRows(state);
     rows[kAiPage] = settings_ui::createAiRows(state);
     // 子设置须紧跟其父项或同组的其他子设置，绘制时据此省略父子之间的分隔线。
-    for (const int id : {kIdPickUiFont, kIdPlatformIcon, kIdCoverEffect,
+    for (const int id : {kIdPickUiFont, kIdSongInfoContent, kIdSongInfoPosition,
+                         kIdSongInfoAlignment, kIdPlatformIcon, kIdCoverEffect,
                          kIdProgressBackgroundOpacity, kIdCoverBackgroundOpacity,
                          kIdIdleQuoteBackgroundScope, kIdAppBarEdge, kIdFloatingBarScale,
                          kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects,

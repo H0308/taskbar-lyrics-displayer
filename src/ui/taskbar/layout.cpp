@@ -301,6 +301,25 @@ VerticalLayout verticalLayout(float width, float height, DisplayScene scene, boo
     return layout;
 }
 
+VerticalSongInfoColumns verticalSongInfoColumns(float width, float lyricFontSize,
+                                                float lyricEffectPadding, float infoFontSize) {
+    // 列内边距、列间距与翻译列一致，主歌词保持在原来的右侧位置。
+    constexpr float inset = 1.0f;
+    constexpr float columnGap = 3.0f;
+    VerticalSongInfoColumns result;
+    const float available = width - 2.0f * inset - columnGap;
+    const float minimumLyric = lyricFontSize + lyricEffectPadding;
+    const float minimumInfo = infoFontSize + 1.0f;
+    if (lyricFontSize <= 0.0f || infoFontSize <= 0.0f ||
+        available < minimumLyric + minimumInfo)
+        return result;
+    result.infoWidth = std::clamp(available * 0.46f, minimumInfo, available - minimumLyric);
+    result.infoX = inset;
+    result.lyricX = inset + result.infoWidth + columnGap;
+    result.lyricWidth = available - result.infoWidth;
+    return result;
+}
+
 float expandedSpectrumWidth(float hostWidth) {
     return hostWidth <= 0.0f ? 0.0f : std::clamp(hostWidth * 0.22f, 220.0f, 440.0f);
 }

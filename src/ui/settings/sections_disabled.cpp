@@ -43,6 +43,11 @@ NoticeParts albumGlowBackdrop() {
             {L"改为其他选项"}};
 }
 
+NoticeParts songInfoAboveLyrics() {
+    return {{L"歌曲信息在歌词区域显示时暂停，将"}, {{}, kIdSongInfoPosition},
+            {L"改为「独立区域显示」后恢复"}};
+}
+
 } // namespace
 
 bool SettingsSections::rowOnPage(int page, int id) const {
@@ -162,6 +167,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
         if (stardust && state.compactTaskbar)
             return say(kCompactTaskbar);
+        if (stardust && state.editingMonitorSongInfoAbove)
+            return songInfoAboveLyrics();
         if (stardust && state.doubleLineLyrics && !settings_ui::panelDoubleLineRestricted(state))
             return requireOff(kIdDoubleLine);
         return {};
@@ -210,6 +217,21 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdSongInfo:
     case kIdAlbumCover:
         return !monitorActive ? requireOn(kIdMonitorEnabled) : floatingBarCover();
+    case kIdSongInfoContent:
+    case kIdSongInfoPosition:
+    case kIdSongInfoAlignment:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorSongInfoEditable)
+            return floatingBarCover();
+        if (!checked(kIdSongInfo))
+            return requireOn(kIdSongInfo);
+        if (id == kIdSongInfoPosition)
+            return say(multi ? L"当前配置的显示器为悬浮模式，歌曲信息固定按分栏显示；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                             : L"悬浮模式的歌曲信息固定按分栏显示，切换到内嵌、沉浸或 Dock 模式后可调整");
+        if (id == kIdSongInfoAlignment)
+            return verticalLayout();
+        return {};
     case kIdPlatformIcon:
         if (!monitorActive)
             return requireOn(kIdMonitorEnabled);
@@ -539,6 +561,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return say(state.multiMonitorConnected
                            ? L"当前配置的显示器为悬浮歌词面板，面板已显示多行歌词，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                            : L"悬浮歌词面板已显示多行歌词，暂时停用，切换到其他展示模式后恢复");
+        if (state.editingMonitorSongInfoAbove)
+            return songInfoAboveLyrics();
         return say(kCompactTaskbar);
     case kIdAlignment:
         if (!monitorActive)
@@ -548,7 +572,11 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return say(state.multiMonitorConnected
                        ? L"当前配置的显示器所用模式固定居中，仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
                        : L"仅横向内嵌模式、悬浮胶囊和歌词面板可调整对齐，其他模式固定居中");
+    case kIdSecondaryOn:
+        return state.editingMonitorSongInfoAbove ? songInfoAboveLyrics() : NoticeParts{};
     case kIdSecondaryType:
+        if (state.editingMonitorSongInfoAbove)
+            return songInfoAboveLyrics();
         return state.secondaryEnabled ? NoticeParts{} : requireOn(kIdSecondaryOn);
     case kIdCustomLocalLyricsPath:
     case kIdCustomLocalLyricsScope:

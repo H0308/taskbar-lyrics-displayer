@@ -297,6 +297,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         context.outgoingDoubleLine = transition_.outgoingDoubleLine();
         context.compactHeight = compactTaskbarHeight_;
         context.doubleLineEnabled = doubleLineLyricsEnabled_;
+        context.songInfoAbove = songInfoAboveActive();
         context.color = lyricColor_;
         context.glow = lyricGlow_;
         context.outline = lyricOutline_;
@@ -422,6 +423,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             setIdleQuoteAlignment(value.idleQuoteAlignment);
         if (!appearance_ || appearance_->songInfoVisible != value.songInfoVisible)
             setSongInfoVisible(value.songInfoVisible);
+        if (!appearance_ || appearance_->songInfoContent != value.songInfoContent ||
+            appearance_->songInfoPosition != value.songInfoPosition ||
+            appearance_->songInfoAlignment != value.songInfoAlignment)
+            setSongInfoLayout(value.songInfoContent, value.songInfoPosition,
+                              value.songInfoAlignment);
     }
 
     void applyPopupAppearance(const TaskbarAppearance& value) {
@@ -797,6 +803,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     IdleQuoteBackground idleQuoteBackground_ = IdleQuoteBackground::None;
     IdleQuoteBackgroundScope idleQuoteBackgroundScope_ = IdleQuoteBackgroundScope::DailyQuote;
     bool songInfoVisible_ = true;
+    SongInfoContent songInfoContent_ = SongInfoContent::TitleArtistAlbum;
+    SongInfoPosition songInfoPosition_ = SongInfoPosition::Column;
+    SongInfoAlignment songInfoAlignment_ = SongInfoAlignment::Center;
+    // 主歌词字号的标准行高：歌词上方模式据此固定歌曲信息行与歌词的位置，不随每行内容跳动。
+    float lyricReferenceHeight_ = 0.0f;
     bool albumCoverVisible_ = true;
     bool platformIconVisible_ = false;
     AlbumCoverEffect albumCoverEffect_ = AlbumCoverEffect::Default;
@@ -1224,7 +1235,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     bool updateMediaInfo(const OverlayMediaInfo& info, bool resetDisc) {
         bool thumbChanged = info.thumbnail != media.thumbnail;
-        bool textChanged = info.title != media.title || info.artist != media.artist;
+        bool textChanged = info.title != media.title || info.artist != media.artist ||
+                           info.album != media.album;
         const bool canRepeatChanged = info.canRepeat != media.canRepeat;
         const bool canSwitchSourceChanged = info.canSwitchSource != media.canSwitchSource;
         bool controlsChanged = info.canPrev != media.canPrev ||
@@ -1746,10 +1758,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     compressedMinWidthDip = resourceOnlyHeight;
                     maxWidthDip = resourceOnlyHeight;
                 }
-            } else if (songInfoVisible_ && isTaskbarMediaScene(scene_)) {
+            } else if (songInfoVisible_ && !songInfoAboveActive(dip(crossPx)) &&
+                       isTaskbarMediaScene(scene_)) {
+                // 歌曲信息改为歌词旁的一列时与歌词共用长度，不再额外预留分段。
                 maxWidthDip += taskbar_detail::kVerticalSongInfoLengthDip;
             }
-        } else if (!songInfoVisible_ && scene_ != DisplayScene::Idle) {
+        } else if (!songInfoColumnShown() && scene_ != DisplayScene::Idle) {
             // 保留原歌词区宽度，只扣除歌曲信息区；左侧压缩为可见的封面区域。
             const float compactLeftDip = albumCoverVisible_ ? coverSlotWidth(dip(crossPx)) : 0.0f;
             const float flexibleMinDip = minWidthDip * (1.0f - kLeftRatio);
@@ -1839,7 +1853,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     taskbar_detail::FloatingSizeMetrics floatingSizeMetrics() const {
         taskbar_detail::FloatingSizeMetrics m;
-        m.songInfoVisible = songInfoVisible_;
+        m.songInfoVisible = songInfoColumnShown();
         m.albumCoverVisible = albumCoverVisible_;
         m.idleScene = scene_ == DisplayScene::Idle;
         m.mediaScene = isTaskbarMediaScene(scene_);
@@ -2437,14 +2451,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         if (!songInfoVisible_)
             return;
-        const float infoGap = taskbar_detail::kSongInfoLineGap;
-        const float infoY =
-            layout.headerTop + (layout.headerHeight - titleHeight_ - infoGap - artistHeight_) * 0.5f;
-        drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_, titleHeight_,
-                          layout.infoWidth, layout.infoX, infoY, scroll_.title(), brushText_.Get(),
-                          nullptr, nullptr, nullptr, 0.0f, 1.0f, LyricAlignment::Center, false,
-                          kTextPadding, true, kTextPadding);
-        drawSongInfoSubtitle(layout.infoX, layout.infoWidth, infoY + titleHeight_ + infoGap);
+        drawSongInfoColumn(layout.infoX, layout.infoWidth, layout.headerTop, layout.headerHeight);
     }
 
     // 焦点行居中显示并保留逐字高亮、光晕描边与星尘、逐字浮波；其余行只按距离缩小、淡出。
@@ -4199,9 +4206,116 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         scroll_.resetTitle();
         scroll_.resetArtist();
         requestInvalidation(RenderInvalidation::SongInfo);
+        // 歌词上方模式随歌曲信息开关生效或解除，翻译与双行歌词需要按新状态重新排版。
+        if (songInfoPosition_ == SongInfoPosition::AboveLyrics) {
+            resetLyricTransition();
+            requestInvalidation(toMask(RenderInvalidation::Text) |
+                                toMask(RenderInvalidation::Layout));
+        }
         syncFloatingPanelHeader();
         adjustPosition();
         requestFrameAndFlush();
+    }
+
+    void setSongInfoLayout(SongInfoContent content, SongInfoPosition position,
+                           SongInfoAlignment alignment) {
+        if (songInfoContent_ == content && songInfoPosition_ == position &&
+            songInfoAlignment_ == alignment)
+            return;
+        const bool positionChanged = songInfoPosition_ != position;
+        songInfoContent_ = content;
+        songInfoPosition_ = position;
+        songInfoAlignment_ = alignment;
+        scroll_.resetTitle();
+        scroll_.resetArtist();
+        requestInvalidation(RenderInvalidation::SongInfo);
+        if (positionChanged) {
+            resetLyricTransition();
+            requestInvalidation(toMask(RenderInvalidation::Text) |
+                                toMask(RenderInvalidation::Layout));
+        }
+        adjustPosition();
+        requestFrameAndFlush();
+    }
+
+    // 副标题按内容设置拼接：仅歌名时为空，显示专辑时附在歌手之后。
+    std::wstring songInfoSubtitle() const {
+        if (songInfoContent_ == SongInfoContent::Title)
+            return {};
+        if (songInfoContent_ == SongInfoContent::TitleArtist || media.album.empty())
+            return media.artist;
+        return mediaArtistAlbumText(media);
+    }
+
+    taskbar_detail::VerticalSongInfoColumns verticalSongInfoColumns(float widthDip) const {
+        const auto& text = typesetter_.resources();
+        const float lyricSize = text.fmtLyric_ ? text.fmtLyric_->GetFontSize() : 0.0f;
+        const float infoSize = text.fmtArtist_ ? text.fmtArtist_->GetFontSize() : 0.0f;
+        const float effectPad = lyricGlow_ ? 4.8f : lyricOutline_ ? 2.4f : 0.0f;
+        return taskbar_detail::verticalSongInfoColumns(widthDip, lyricSize, effectPad, infoSize);
+    }
+
+    // 「歌词上方」是否实际生效：小任务栏没有叠放空间，竖向任务栏宽度放不下两列时
+    // 均退回分栏；生效期间暂不显示翻译、罗马音、双行歌词与星尘，用户偏好保持不变。
+    bool songInfoAboveActive(float verticalWidthDip) const {
+        if (!songInfoVisible_ || songInfoPosition_ != SongInfoPosition::AboveLyrics ||
+            compactTaskbarHeight_ > 0.0f)
+            return false;
+        return !isVerticalTaskbar() || verticalSongInfoColumns(verticalWidthDip).active();
+    }
+
+    bool songInfoAboveActive() const {
+        if (!isVerticalTaskbar())
+            return songInfoAboveActive(0.0f);
+        int width = 0;
+        int height = 0;
+        clientPixelSize(width, height);
+        return songInfoAboveActive(dip(width));
+    }
+
+    // 歌曲信息占用封面右侧的独立分栏（横向）或封面下方的分段（竖向）。
+    bool songInfoColumnShown() const { return songInfoVisible_ && !songInfoAboveActive(); }
+
+    // 横向歌词上方的歌曲信息行在当前场景是否绘制；每日一言不显示歌曲信息。
+    bool songInfoAboveLineShown(DisplayScene scene) const {
+        return scene != DisplayScene::Idle && !isVerticalTaskbar() && titleHeight_ > 0.0f &&
+               songInfoAboveActive();
+    }
+
+    // 竖向歌词旁的歌曲信息列只在播放场景占用左侧；每日一言与无播放状态文案仍用整列宽度。
+    bool verticalSongInfoColumnShown(DisplayScene scene) const {
+        return isVerticalTaskbar() && scene != DisplayScene::Idle &&
+               scene != DisplayScene::NoPlayback && songInfoAboveActive();
+    }
+
+    // 歌曲信息行与主歌词作为整体垂直居中；行高取主歌词字号的标准行高，换行时位置不变。
+    float songInfoAboveY(float h) const {
+        const float lyricH = lyricReferenceHeight_ > 0.0f ? lyricReferenceHeight_ : lyricHeight_;
+        return std::max(0.0f,
+                        (h - titleHeight_ - taskbar_detail::kSongInfoLineGap - lyricH) * 0.5f);
+    }
+
+    // 横向歌词块的垂直中心：歌词上方模式下移到歌曲信息行下方的歌词带中。
+    float lyricCenterY(DisplayScene scene, float h) const {
+        if (!songInfoAboveLineShown(scene))
+            return h * 0.5f;
+        const float lyricH = lyricReferenceHeight_ > 0.0f ? lyricReferenceHeight_ : lyricHeight_;
+        return songInfoAboveY(h) + titleHeight_ + taskbar_detail::kSongInfoLineGap +
+               lyricH * 0.5f;
+    }
+
+    LyricAlignment songInfoTextAlignment() const {
+        switch (songInfoAlignment_) {
+        case SongInfoAlignment::FollowLyric:
+            return isExpandedView() ? LyricAlignment::Center : lyricAlignment_;
+        case SongInfoAlignment::Left:
+            return LyricAlignment::Left;
+        case SongInfoAlignment::Right:
+            return LyricAlignment::Right;
+        case SongInfoAlignment::Center:
+        default:
+            return LyricAlignment::Center;
+        }
     }
 
     // 歌词面板顶部按封面与歌曲信息开关留出头部区域，任一显示即保留；高度变化需要重建面板几何。
@@ -4436,6 +4550,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             isTaskbarMediaScene(frame.scene);
         const bool mediaIdentityChanged =
             frame.media.title != media.title || frame.media.artist != media.artist ||
+            frame.media.album != media.album ||
             frame.media.sourceAppUserModelId != media.sourceAppUserModelId ||
             frame.media.thumbnail != media.thumbnail;
         // 播放控制器已区分时长补齐和 Soda 的同曲时长修正；即使同批补齐了
@@ -4750,12 +4865,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     bool sceneUsesCompactWidth(DisplayScene scene) const {
-        return !songInfoVisible_ && scene != DisplayScene::Idle;
+        return !songInfoColumnShown() && scene != DisplayScene::Idle;
     }
 
     bool sceneWidthPolicyDiffers(DisplayScene from, DisplayScene to) const {
         if (isVerticalTaskbar())
-            return songInfoVisible_ && isTaskbarMediaScene(from) != isTaskbarMediaScene(to);
+            return songInfoColumnShown() && isTaskbarMediaScene(from) != isTaskbarMediaScene(to);
         if (isExpandedView())
             return false;
         return sceneUsesCompactWidth(from) != sceneUsesCompactWidth(to) ||
@@ -4911,7 +5026,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // Dock 右侧为“频谱 + 资源区”，沉浸模式为“频谱 + 时钟”，统一按右侧固定区起点收束。
         const float spectrumX = w - spectrumExtraForScene(scene_, w);
         const float start =
-            songInfoVisible_ && scene_ != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
+            songInfoColumnShown() && scene_ != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
         const float laneLeft = leftW + start + immersiveControlsWidth(h);
         const float laneRight = mode == DockPetMode::Roaming
                                     ? spectrumX - kTextPadding
@@ -4928,7 +5043,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 播放中切歌（曲目变化但始终处于 Listening）时补一次雀跃；
         // 暂停/恢复与开始播放的雀跃由 DockPet::setMode 内部处理。
         if (mode == DockPetMode::Listening) {
-            const std::wstring track = media.title + L"|" + media.artist;
+            const std::wstring track = media.title + L"|" + mediaArtistAlbumText(media);
             if (track != dockPetTrack_) {
                 if (!dockPetTrack_.empty())
                     dockPet_.hop(now);
@@ -5038,7 +5153,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                                                  scene_));
             if (!idleScene && albumCoverVisible_)
                 playback[0] = D2D1::RectF(embeddedResourceLeftOffset(), 0.0f, infoStartX(), h);
-            if (!idleScene && songInfoVisible_)
+            if (!idleScene && songInfoColumnShown())
                 playback[1] = D2D1::RectF(infoStartX(), 0.0f, layout.leftW, h);
             if (!idleScene && pinned.active())
                 playback[4] = D2D1::RectF(layout.leftW, 0.0f, lyric.x, h);
@@ -5462,6 +5577,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         sizes.secondary = fontSize_ * kSecondaryLyricScale * lyricScale * secondaryScale;
         typesetter_.setFactory(dwrite);
         typesetter_.recreateLyricFormats(fontFamily_, fontStyle_, sizes);
+        lyricReferenceHeight_ = lyricLineHeight(sizes.lyric);
         panelRows_.invalidate();
         requestInvalidation(RenderInvalidation::Text);
         requestInvalidation(RenderInvalidation::SongInfo);
@@ -5554,7 +5670,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (compactTaskbarHeight_ > 0.0f && typesetter_.resources().fmtLyric_.Get() &&
             fontSize_ > 0.0f)
             context.mainScale = typesetter_.resources().fmtLyric_->GetFontSize() / fontSize_;
-        if (!vertical && compactTaskbarHeight_ <= 0.0f && doubleLineLyricsEnabled_) {
+        if (!vertical && songInfoAboveActive()) {
+            // 歌曲信息行使用固定字号，只按其实际行高占用歌词上方的空间。
+            context.gapDip = titleHeight_ + taskbar_detail::kSongInfoLineGap;
+        } else if (!vertical && compactTaskbarHeight_ <= 0.0f && doubleLineLyricsEnabled_) {
             context.extraScale = fluent::font_sizes::taskbar::previewScale;
             context.gapDip = kLyricPreviewGap;
         } else if (!vertical && compactTaskbarHeight_ <= 0.0f &&
@@ -5817,7 +5936,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     bool useDoubleLineLyricsForLine(int lineIndex) const {
-        return compactTaskbarHeight_ <= 0.0f && doubleLineLyricsEnabled_ && lineIndex >= 0 &&
+        return compactTaskbarHeight_ <= 0.0f && doubleLineLyricsEnabled_ &&
+               !songInfoAboveActive() && lineIndex >= 0 &&
                static_cast<size_t>(lineIndex) < lines.size() &&
                selectedSecondary(lines[static_cast<size_t>(lineIndex)]).empty();
     }
@@ -5955,24 +6075,35 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 歌曲信息变化也不触碰歌词布局与行过渡状态
         if (isInvalidated(RenderInvalidation::SongInfo)) {
             typesetter_.setFactory(dwrite);
-            const float columnWidth = isVerticalTaskbar()
-                ? std::max(1.0f, (dip(lastPxW_) - taskbar_detail::kSongInfoLineGap) * 0.5f)
-                : 0.0f;
-            const auto metrics =
-                typesetter_.buildSongInfo(media.title, media.artist, songInfoVisible_, columnWidth);
+            const bool singleLine = songInfoAboveActive();
+            float columnWidth = 0.0f;
+            if (isVerticalTaskbar() && singleLine) {
+                int width = 0, height = 0;
+                clientPixelSize(width, height);
+                columnWidth = verticalSongInfoColumns(dip(width)).infoWidth;
+            } else if (isVerticalTaskbar()) {
+                columnWidth =
+                    std::max(1.0f, (dip(lastPxW_) - taskbar_detail::kSongInfoLineGap) * 0.5f);
+            }
+            const std::wstring subtitle = songInfoSubtitle();
+            const auto metrics = typesetter_.buildSongInfo(media.title, subtitle, songInfoVisible_,
+                                                           columnWidth, singleLine);
             titleWidth_ = metrics.titleWidth;
             titleHeight_ = metrics.titleHeight;
             artistWidth_ = metrics.artistWidth;
             artistHeight_ = metrics.artistHeight;
             const bool titleChanged = media.title != lastTitle_;
-            const bool artistChanged = media.artist != lastArtist_;
+            const bool artistChanged = subtitle != lastArtist_;
             if (titleChanged) {
                 scroll_.resetTitle();
                 lastTitle_ = media.title;
             }
             if (artistChanged) {
+                // 歌词上方模式的合成行沿用歌名的滚动偏移，副标题变化时一并从头开始。
+                if (singleLine)
+                    scroll_.resetTitle();
                 scroll_.resetArtist();
-                lastArtist_ = media.artist;
+                lastArtist_ = subtitle;
             }
             if (titleChanged || artistChanged)
                 scroll_.resetClock();
@@ -6032,13 +6163,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const int previousDisplayLine = lyricEffectLayoutLine_;
         const float previousVerticalSecondaryHeight = verticalLyricColumns_.secondaryHeight;
         lyricEffectLayoutLine_ = displayLine;
+        // 歌词上方模式由歌曲信息占用第二行（竖向为旁边一列），暂不显示翻译与罗马音。
+        const bool songInfoAbove = songInfoAboveActive();
         std::wstring lyric;
         std::wstring secondary;
         bool secondaryAiMarker = false;
         if (displayLine >= 0) {
             lyric = lines[(size_t)displayLine].text;
-            secondary = selectedSecondary(lines[(size_t)displayLine]);
-            secondaryAiMarker = selectedSecondaryFromAi(lines[(size_t)displayLine]);
+            if (!songInfoAbove) {
+                secondary = selectedSecondary(lines[(size_t)displayLine]);
+                secondaryAiMarker = selectedSecondaryFromAi(lines[(size_t)displayLine]);
+            }
         } else {
             lyric = statusText;
         }
@@ -6048,11 +6183,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         input.secondaryAiMarker = secondaryAiMarker;
         input.doubleLine = doubleLineLyrics;
         input.vertical = isVerticalTaskbar();
+        taskbar_detail::VerticalSongInfoColumns verticalInfo;
         if (input.vertical) {
-            input.verticalPrimaryScrollUp = displayLine < 0 && statusTextIsTrackInfo;
+            // 竖排整行跑马灯向上滚动，与阅读方向一致；逐字行改为跟随演唱进度向上回收，
+            // 偏移含义不同，仍走原有路径。
+            const bool karaokeDisplayLine =
+                displayLine >= 0 && !isMinimalMode() &&
+                !lines[static_cast<size_t>(displayLine)].chars.empty();
+            input.verticalPrimaryScrollUp = !karaokeDisplayLine;
             int width = 0, height = 0;
             clientPixelSize(width, height);
             input.verticalWidth = dip(width);
+            if (verticalSongInfoColumnShown(scene_)) {
+                verticalInfo = verticalSongInfoColumns(input.verticalWidth);
+                if (verticalInfo.active())
+                    input.verticalWidth = verticalInfo.lyricWidth;
+            }
             if (verticalLyricColumns_.hasSecondary() &&
                 std::abs(verticalLyricColumns_.primaryX + verticalLyricColumns_.primaryWidth +
                              verticalLyricColumns_.secondaryX - input.verticalWidth) < 0.5f)
@@ -6070,6 +6216,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         verticalLyricHeight_ = metrics.verticalHeight;
         verticalLyricRotated_ = metrics.verticalRotated;
         verticalLyricColumns_ = metrics.verticalColumns;
+        if (verticalInfo.active())
+            verticalLyricColumns_.primaryX += verticalInfo.lyricX;
         secondaryWidth_ = metrics.secondaryWidth;
         secondaryHeight_ = metrics.secondaryHeight;
         nextLyricWidth_ = metrics.nextWidth;
@@ -6183,7 +6331,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     float lyricStartPadding() const {
-        return songInfoVisible_ && scene_ != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
+        return songInfoColumnShown() && scene_ != DisplayScene::Idle ? kSongInfoLyricGap
+                                                                     : kTextPadding;
     }
 
     float immersiveControlRadius(float heightDip) const {
@@ -6215,7 +6364,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return taskbar_detail::verticalLayout(
             widthDip, heightDip, scene_, albumCoverVisible_,
             hovered && controlsOnHover_ && hoverControlStyle_ == HoverControlStyle::Inline,
-            media.canSwitchSource, resourceHeight, songInfoVisible_,
+            media.canSwitchSource, resourceHeight, songInfoColumnShown(),
             resourcePanel_.visibility().placement, verticalResourceOnly(),
             inlineProgressAvailable(),
             isFloatingView() ? taskbar_detail::kVerticalBaseLengthDip
@@ -6247,7 +6396,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float width = dip(pxW);
         const float height = dip(pxH);
         return taskbar_detail::planPinnedInlineControls(
-            {width, height, scene, songInfoVisible_, albumCoverVisible_, media.canRepeat,
+            {width, height, scene, songInfoColumnShown(), albumCoverVisible_, media.canRepeat,
              spectrumExtraForScene(scene, width), coverSlotWidth(height),
              pinnedInlineLyricFontSize(), media.canSwitchSource, embeddedResourceLeftOffset(),
              inlineProgressAvailable()});
@@ -6273,10 +6422,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 hasSlotControls = true;
             }
         }
+        const bool songInfoColumn = songInfoColumnShown();
         return taskbar_detail::horizontalLayout(
-            {width, height, scene, isExpandedView(), hasSlotControls, songInfoVisible_,
+            {width, height, scene, isExpandedView(), hasSlotControls, songInfoColumn,
              albumCoverVisible_, controlsW, spectrumExtraForScene(scene, width),
-             isExpandedView() && songInfoVisible_ && albumCoverVisible_ ? coverSize() : 0.0f,
+             isExpandedView() && songInfoColumn && albumCoverVisible_ ? coverSize() : 0.0f,
              coverSlotWidth(height), embeddedResourceLeftOffset()});
     }
 
@@ -6292,7 +6442,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     LyricArea lyricAreaForScene(DisplayScene scene, int pxW, int pxH) const {
         const LayoutMetrics layout = layoutMetricsForScene(scene, pxW, pxH);
         const float start =
-            songInfoVisible_ && scene != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
+            songInfoColumnShown() && scene != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
         // 这里返回的是“可绘制安全区”，不再把它当作歌词的居中基准。
         // 右边界统一落在频谱之前，左边界统一落在封面/歌曲信息/沉浸控件之后。
         float left = layout.leftW + start + layout.immersiveControlsW;
@@ -6466,7 +6616,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return false;
 
         const float start =
-            songInfoVisible_ && scene_ != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
+            songInfoColumnShown() && scene_ != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
         r = immersiveControlRadius(layout.h);
         const float pitch = r * kImmersiveControlPitchFactor;
         const float groupW = pitch * static_cast<float>(expandedControlCount() - 1) + r * 2.0f;
@@ -6576,7 +6726,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!rt)
             return;
 
-        if (songInfoVisible_)
+        if (songInfoColumnShown())
             drawSongInfoDivider(leftW, h);
 
         D2D1_POINT_2F centers[kExpandedControlCount]{};
@@ -6725,8 +6875,42 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawScrollingText(typesetter_.resources().artistLayout_.Get(), artistWidth_,
                               artistHeight_, infoW, infoX, subtitleY, scroll_.artist(),
                               brushDim_.Get(), nullptr, nullptr, nullptr, 0.0f, 1.0f,
-                              LyricAlignment::Center, false, kTextPadding, true, kTextPadding);
+                              songInfoTextAlignment(), false, kTextPadding, true, kTextPadding);
         }
+    }
+
+    // 分栏的歌曲信息：歌名在上、副标题在下，整体在 [top, top + height] 内垂直居中；
+    // 没有副标题时只画歌名一行，播放模式提示改占歌名所在行。
+    void drawSongInfoColumn(float infoX, float infoW, float top, float height) {
+        const bool subtitle = artistHeight_ > 0.0f;
+        const float infoGap = subtitle ? taskbar_detail::kSongInfoLineGap : 0.0f;
+        const float infoY = top + (height - titleHeight_ - infoGap - artistHeight_) * 0.5f;
+        if (!subtitle && repeatHintActive()) {
+            drawRepeatHint(drawTarget(),
+                           D2D1::RectF(infoX, infoY, infoX + infoW, infoY + titleHeight_),
+                           brushText_.Get());
+            return;
+        }
+        drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_, titleHeight_,
+                          infoW, infoX, infoY, scroll_.title(), brushText_.Get(), nullptr, nullptr,
+                          nullptr, 0.0f, 1.0f, songInfoTextAlignment(), false, kTextPadding, true,
+                          kTextPadding);
+        if (subtitle)
+            drawSongInfoSubtitle(infoX, infoW, infoY + titleHeight_ + infoGap);
+    }
+
+    // 歌词上方的歌曲信息行，横向范围与歌词区一致；播放模式提示临时占用这一行。
+    void drawSongInfoAboveLine(float areaX, float areaW, float h) {
+        const float y = songInfoAboveY(h);
+        if (repeatHintActive()) {
+            drawRepeatHint(drawTarget(), D2D1::RectF(areaX, y, areaX + areaW, y + titleHeight_),
+                           brushText_.Get());
+            return;
+        }
+        drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_, titleHeight_,
+                          areaW, areaX, y, scroll_.title(), brushText_.Get(), nullptr, nullptr,
+                          nullptr, 0.0f, 1.0f, songInfoTextAlignment(), false, kTextPadding, true,
+                          kTextPadding, immersiveLyricCenterX());
     }
 
     void drawVolumeButton(const D2D1_POINT_2F& c, float r) {
@@ -7869,7 +8053,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             // 滚入侧借位宽度：与竖排各区间距一致（封面与歌词间、歌词与底部/控件间
             // 均为 6 dip 或窗口边缘内边距），渐隐带不外溢到封面/控件上。
             // slotY 始终传歌词槽顶：转场期间 y 随动画移动，但裁剪/渐隐锚定歌词槽
-            const float railW = columns.hasSecondary() ? columns.primaryWidth : layout.w;
+            // 翻译列或歌曲信息列占用左侧时，主歌词只使用右侧的列宽。
+            const float railW = columns.hasSecondary() || columns.primaryX > 0.0f
+                                    ? columns.primaryWidth
+                                    : layout.w;
             if (parts && !parts->empty()) {
                 drawVerticalLyricParts(*parts, textH, areaH, railW, y, offset, brush, outline,
                                        glow, karaokeBrush, karaokeProgress, opacity, singleCopy,
@@ -7970,7 +8157,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 左缘渐隐宽度分场景：歌曲信息可见时用与分隔间距一致的 8 dip，且渐隐始终
         // 在歌词区域内，文字不会画进信息区；信息区隐藏时用默认宽度
         const float leftFadeDip =
-            (songInfoVisible_ || pinnedInlineControlsForScene(scene_)) &&
+            (songInfoColumnShown() || pinnedInlineControlsForScene(scene_)) &&
                     scene_ != DisplayScene::Idle
                 ? kTextPadding
                 : 0.0f;
@@ -8175,8 +8362,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float outgoingBlockH = outgoingLyricBlockHeight_ > 0.0f
                                          ? outgoingLyricBlockHeight_
                                          : outgoingLyricHeight_ + outgoingPreviewH;
-        const float outgoingY = h * 0.5f - outgoingBlockH * 0.5f;
-        const float incomingY = h * 0.5f - incomingBlockH * 0.5f;
+        const float outgoingY =
+            lyricCenterY(sceneTransition_.outgoingScene(), h) - outgoingBlockH * 0.5f;
+        const float incomingY = lyricCenterY(scene_, h) - incomingBlockH * 0.5f;
         const float travel = std::max(incomingBlockH, outgoingBlockH);
         const float oldShift = -direction * travel * movementT;
         const float newShift = direction * travel * (1.0f - movementT);
@@ -8375,7 +8563,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     bool prepareLyricTransitionDComp(float lyricAreaX, float lyricAreaW, float h,
                                      float lyricBlockH) {
+        // 歌词上方模式需要把换行动画裁剪在歌曲信息行之下，合成层快照无法裁剪，改走 D2D 路径。
         if (isVerticalTaskbar() || useDoubleLineLyrics() || transition_.outgoingDoubleLine() ||
+            songInfoAboveLineShown(scene_) ||
             !isLyricTransitionActive() || !typesetter_.resources().outgoingLyricLayout_.Get() ||
             !typesetter_.resources().lyricLayout_.Get() || lastPxW_ <= 0 || lastPxH_ <= 0)
             return false;
@@ -8475,26 +8665,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float songInfoX = infoStartX();
         const float songInfoW = leftW - songInfoX - kTextPadding;
         // 压缩宽度下封面右侧可能已没有歌曲信息区，此时不绘制，避免文字越过分隔线进入歌词区。
-        if (songInfoVisible_ && !idleScene && songInfoW > 0.0f) {
+        const bool songInfoColumn = songInfoColumnShown();
+        if (songInfoColumn && !idleScene && songInfoW > 0.0f) {
             // 左侧歌曲信息（封面显示时位于封面右侧，整体垂直居中，超长自动滚动）
             // 左右边缘都保留渐隐，右缘在分隔线前收束，避免标题/歌手撞到歌词区
-            const float infoX = songInfoX;
-            const float infoW = songInfoW;
-            const float infoGap = taskbar_detail::kSongInfoLineGap;
-            const float totalInfoH = titleHeight_ + infoGap + artistHeight_;
-            const float infoY = (h - totalInfoH) * 0.5f;
-            drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_, titleHeight_,
-                              infoW, infoX, infoY, scroll_.title(), brushText_.Get(), nullptr,
-                              nullptr, nullptr, 0.0f, 1.0f, LyricAlignment::Center, false,
-                              kTextPadding, true, kTextPadding);
-            drawSongInfoSubtitle(infoX, infoW, infoY + titleHeight_ + infoGap);
+            drawSongInfoColumn(songInfoX, songInfoW, 0.0f, h);
         }
         if (!idleScene) {
             drawPinnedInlineControls(pinnedControls);
-            if (!isExpandedView() && (songInfoVisible_ || pinnedControls.active())) {
+            if (!isExpandedView() && (songInfoColumn || pinnedControls.active())) {
                 const float dividerStartX =
                     pinnedControls.active() ? pinnedControls.boundsRight : leftW;
-                const float dividerGap = songInfoVisible_ ? kSongInfoLyricGap : kTextPadding;
+                const float dividerGap = songInfoColumn ? kSongInfoLyricGap : kTextPadding;
                 drawSongInfoDivider(dividerStartX, h, dividerGap);
             }
         }
@@ -8510,6 +8692,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
             lyricEffectsRenderer_.drawEasterEggs(
                 D2D1::RectF(lyricAreaX, 0.0f, lyricAreaX + lyricAreaW, h));
+            // 歌词上方模式：先画歌曲信息行，再把歌词与换行动画裁剪在这一行之下。
+            const bool songInfoAbove = songInfoAboveLineShown(scene_);
+            const float lyricCenter = lyricCenterY(scene_, h);
+            if (songInfoAbove) {
+                drawSongInfoAboveLine(lyricAreaX, lyricAreaW, h);
+                contentRt->PushAxisAlignedClip(
+                    D2D1::RectF(0.0f, songInfoAboveY(h) + titleHeight_, w, h),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            }
             if (transition_.kind() == LyricTransitionKind::Scene && isLyricTransitionActive() &&
                 typesetter_.resources().outgoingLyricLayout_.Get()) {
                 drawSceneTransition(w, lyricAreaX, lyricAreaW, h, lyricBlockH);
@@ -8546,7 +8737,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     const float outgoingBlockH = outgoingLyricBlockHeight_ > 0.0f
                                                      ? outgoingLyricBlockHeight_
                                                      : outgoingLyricHeight_ + outgoingPreviewH;
-                    const float outgoingY = h * 0.5f - outgoingBlockH * 0.5f;
+                    const float outgoingY = lyricCenter - outgoingBlockH * 0.5f;
                     const float travel = std::max(lyricBlockH, outgoingBlockH);
                     const float oldShift =
                         -static_cast<float>(transition_.direction()) * travel * movementT;
@@ -8582,7 +8773,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     // 入场行同步显示真实播放位置的逐字填充，避免转场结束时突然跳色。
                     drawLyricScrollingText(
                         typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_,
-                        lyricAreaW, lyricAreaX, h * 0.5f - lyricBlockH * 0.5f + newShift,
+                        lyricAreaW, lyricAreaX, lyricCenter - lyricBlockH * 0.5f + newShift,
                         scroll_.lyric(), incomingBrush,
                         lyricEffectsEnabled && lyricOutline_ ? brushLyricOutline_.Get() : nullptr,
                         lyricEffectsEnabled && lyricGlow_ ? brushLyricGlow_.Get() : nullptr,
@@ -8592,7 +8783,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                         drawLyricScrollingText(
                             typesetter_.resources().secondaryLayout_.Get(), secondaryWidth_,
                             secondaryHeight_, lyricAreaW, lyricAreaX,
-                            h * 0.5f - lyricBlockH * 0.5f + lyricHeight_ +
+                            lyricCenter - lyricBlockH * 0.5f + lyricHeight_ +
                                 (typesetter_.resources().secondaryLayout_.Get() ? 1.0f : 0.0f) +
                                 newShift,
                             scroll_.secondary(), secondaryTextBrush(), secondOutline, secondGlow,
@@ -8604,7 +8795,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     const float progX = karaoke ? karaokeFillX() : 0.0f;
                     drawLyricScrollingText(
                         typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_,
-                        lyricAreaW, lyricAreaX, h * 0.5f - lyricBlockH * 0.5f, scroll_.lyric(),
+                        lyricAreaW, lyricAreaX, lyricCenter - lyricBlockH * 0.5f, scroll_.lyric(),
                         karaoke ? static_cast<ID2D1Brush*>(brushLyricDim_.Get()) : primaryBrush,
                         lyricEffectsEnabled && lyricOutline_ ? brushLyricOutline_.Get() : nullptr,
                         lyricEffectsEnabled && lyricGlow_ ? brushLyricGlow_.Get() : nullptr,
@@ -8614,11 +8805,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                         drawLyricScrollingText(
                             typesetter_.resources().secondaryLayout_.Get(), secondaryWidth_,
                             secondaryHeight_, lyricAreaW, lyricAreaX,
-                            h * 0.5f - lyricBlockH * 0.5f + lyricHeight_ +
+                            lyricCenter - lyricBlockH * 0.5f + lyricHeight_ +
                                 (typesetter_.resources().secondaryLayout_.Get() ? 1.0f : 0.0f),
                             scroll_.secondary(), secondaryTextBrush(), secondOutline, secondGlow);
                 }
             }
+            if (songInfoAbove)
+                contentRt->PopAxisAlignedClip();
         }
 
         drawTargetOverride_ = previousTarget;
@@ -8907,7 +9100,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         const float infoHeight = layout.songInfo.bottom - layout.songInfo.top;
         if (infoHeight > 0.0f) {
-            const float gap = taskbar_detail::kSongInfoLineGap;
+            const float gap = artistWidth_ > 0.0f ? taskbar_detail::kSongInfoLineGap : 0.0f;
             const float left = (layout.w - titleWidth_ - gap - artistWidth_) * 0.5f;
             const auto drawColumn = [&](const auto& parts, float width, float height, float x, float offset,
                                         ID2D1Brush* brush) {
@@ -8922,6 +9115,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawColumn(text.verticalArtistParts_, artistWidth_, artistHeight_, left, scroll_.artist(),
                        brushDim_.Get());
             drawSongInfoDivider(layout.lyricY - kSongInfoLyricGap, layout.w, kSongInfoLyricGap, true);
+        }
+
+        // 歌词上方模式：歌曲信息作为歌词左侧的一列，与翻译列同样沿歌词区滚动。
+        if (!layout.showControls && verticalSongInfoColumnShown(scene_) &&
+            layout.lyricBottom > layout.lyricY) {
+            const auto info = verticalSongInfoColumns(layout.w);
+            drawVerticalLyricParts(typesetter_.resources().verticalTitleParts_, titleHeight_,
+                                   layout.lyricBottom - layout.lyricY, info.infoWidth,
+                                   layout.lyricY, scroll_.title(), brushText_.Get(), nullptr,
+                                   nullptr, nullptr, 0.0f, 1.0f, false, kVerticalLyricGap,
+                                   kVerticalLyricGap, true, layout.lyricY, info.infoX, true);
         }
 
         if (layout.showControls) {
@@ -9069,6 +9273,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             clearSongOverlayTransition();
             if (vertical && pxW != lastPxW_) {
                 requestInvalidation(RenderInvalidation::SongInfo);
+                // 歌词旁的歌曲信息列按宽度决定是否成立，主歌词列宽随之重新排版。
+                if (songInfoPosition_ == SongInfoPosition::AboveLyrics)
+                    requestInvalidation(RenderInvalidation::Text);
                 recreateResourceFormat();
             }
             lastPxW_ = pxW;
@@ -9177,7 +9384,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float lyricAreaW = lyricArea.w;
         float secondaryGap = typesetter_.resources().secondaryLayout_.Get() ? 1.0f : 0.0f;
         float lyricBlockH = lyricHeight_ + secondaryGap + secondaryHeight_;
-        float lyricY = h * 0.5f - lyricBlockH * 0.5f;
+        const float lyricCenter = lyricCenterY(scene_, h);
+        float lyricY = lyricCenter - lyricBlockH * 0.5f;
         const bool idleScene = scene_ == DisplayScene::Idle;
         // 每日一言属于任务栏主题正文，不继承上一次播放歌词的用户自定义颜色。
         const bool lyricEffectsEnabled = !idleScene;
@@ -9284,26 +9492,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             const float songInfoX = infoStartX();
             const float songInfoW = leftW - songInfoX - kTextPadding;
             // 压缩宽度下封面右侧可能已没有歌曲信息区，此时不绘制，避免文字越过分隔线进入歌词区。
-            if (songInfoVisible_ && !idleScene && songInfoW > 0.0f) {
+            const bool songInfoColumn = songInfoColumnShown();
+            if (songInfoColumn && !idleScene && songInfoW > 0.0f) {
                 // 左侧歌曲信息（封面显示时位于封面右侧，整体垂直居中，超长自动滚动）
                 // 左右边缘都保留渐隐，右缘在分隔线前收束，避免标题/歌手撞到歌词区
-                float infoX = songInfoX;
-                float infoW = songInfoW;
-                const float infoGap = taskbar_detail::kSongInfoLineGap;
-                float totalInfoH = titleHeight_ + infoGap + artistHeight_;
-                float infoY = (h - totalInfoH) * 0.5f;
-                drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_,
-                                  titleHeight_, infoW, infoX, infoY, scroll_.title(),
-                                  brushText_.Get(), nullptr, nullptr, nullptr, 0.0f, 1.0f,
-                                  LyricAlignment::Center, false, kTextPadding, true, kTextPadding);
-                drawSongInfoSubtitle(infoX, infoW, infoY + titleHeight_ + infoGap);
+                drawSongInfoColumn(songInfoX, songInfoW, 0.0f, h);
             }
             if (!idleScene) {
                 drawPinnedInlineControls(pinnedControls);
-                if (!isExpandedView() && (songInfoVisible_ || pinnedControls.active())) {
+                if (!isExpandedView() && (songInfoColumn || pinnedControls.active())) {
                     const float dividerStartX =
                         pinnedControls.active() ? pinnedControls.boundsRight : leftW;
-                    const float dividerGap = songInfoVisible_ ? kSongInfoLyricGap : kTextPadding;
+                    const float dividerGap = songInfoColumn ? kSongInfoLyricGap : kTextPadding;
                     drawSongInfoDivider(dividerStartX, h, dividerGap);
                 }
             }
@@ -9319,6 +9519,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
                 lyricEffectsRenderer_.drawEasterEggs(
                     D2D1::RectF(lyricAreaX, 0.0f, lyricAreaX + lyricAreaW, h));
+                // 歌词上方模式：先画歌曲信息行，再把歌词与换行动画裁剪在这一行之下。
+                const bool songInfoAbove = songInfoAboveLineShown(scene_);
+                if (songInfoAbove) {
+                    drawSongInfoAboveLine(lyricAreaX, lyricAreaW, h);
+                    rt->PushAxisAlignedClip(
+                        D2D1::RectF(0.0f, songInfoAboveY(h) + titleHeight_, w, h),
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                }
                 if (transition_.kind() == LyricTransitionKind::Scene && isLyricTransitionActive() &&
                     typesetter_.resources().outgoingLyricLayout_.Get()) {
                     drawSceneTransition(w, lyricAreaX, lyricAreaW, h, lyricBlockH);
@@ -9355,7 +9563,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                         float outgoingBlockH = outgoingLyricBlockHeight_ > 0.0f
                                                    ? outgoingLyricBlockHeight_
                                                    : outgoingLyricHeight_ + outgoingPreviewH;
-                        float outgoingY = h * 0.5f - outgoingBlockH * 0.5f;
+                        float outgoingY = lyricCenter - outgoingBlockH * 0.5f;
                         float travel = std::max(lyricBlockH, outgoingBlockH);
                         float oldShift =
                             -static_cast<float>(transition_.direction()) * travel * movementT;
@@ -9430,6 +9638,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                                    secondOutline, secondGlow);
                     }
                 }
+                if (songInfoAbove)
+                    rt->PopAxisAlignedClip();
             }
         }
 
@@ -9579,6 +9789,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         } else if (input.vertical) {
             const auto layout = verticalLayout();
             input.infoWidth = layout.songInfo.bottom - layout.songInfo.top;
+            if (songInfoAboveActive())
+                input.infoWidth = layout.lyricBottom - layout.lyricY;
             input.titleWidth = titleHeight_;
             input.artistWidth = artistHeight_;
             input.area = layout.lyricBottom - layout.lyricY;
@@ -9595,6 +9807,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             input.areaValid = layout.w > 0.0f && layout.h > 0.0f;
             input.infoWidth = std::max(1.0f, layout.leftW - infoStartX() - kTextPadding);
             input.area = lyricAreaForScene(scene_, width, height).w;
+            if (songInfoAboveActive())
+                input.infoWidth = input.area;
             if (floating_.islandCollapsedHalf(isFloatingView())) {
                 input.area = floating_.islandLyricWidth(isFloatingView(), dip(width), dip(height));
                 input.showInlineControls = false;
