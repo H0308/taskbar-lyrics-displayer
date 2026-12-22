@@ -247,7 +247,7 @@ void App::publishPresentationFrame(const SmtcSnapshot& snap, PresentationUpdate 
     if (update.refreshSettings)
         refreshSettingsDialog(true);
     const auto& media = presentation_.frame().media;
-    if (media.title.empty()) {
+    if (displaySuspended_ || media.title.empty()) {
         cancelSongToastCoverWait();
         if (songToast_)
             songToast_->setMedia(media);

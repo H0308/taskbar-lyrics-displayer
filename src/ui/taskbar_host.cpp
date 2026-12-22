@@ -119,7 +119,8 @@ namespace {
 
 constexpr UINT kFrameMessage = WM_APP + 41;
 constexpr UINT_PTR kTaskbarAttachTimerId = 3;
-constexpr UINT kTimerPausedMs = 33; // 暂停时 ~30fps：超长文本继续滚动，任务栏合成开销减半
+constexpr double kTimerPausedMs = 1000.0 / 30.0; // 低渲染/节电/静态跑马灯：~30fps 对齐合成器时钟分频
+constexpr double kTimerIdleMs = 100.0;           // 完全无动画与滚动时 10Hz 低唤醒巡检（走等待定时器）
 constexpr float kProgressRingMinCoverDip = 20.0f; // 更小的封面留白不足以清晰显示进度环
 constexpr UINT kTaskbarAttachRetryMs = 250;
 constexpr UINT_PTR kPlacementTimerId = 4;
@@ -138,7 +139,7 @@ constexpr UINT kAppBarCallbackMessage = WM_APP + 40;
 constexpr UINT kPlacementTimerMs = 500; // 隐藏时只拾取避让结果，不运行完整渲染帧
 constexpr UINT kProbeIntervalMs = 3000;
 constexpr UINT kNoSpaceProbeIntervalMs = 1000;
-constexpr int kSlowTickInterval = 15; // 慢速分支（任务栏位置跟踪等）每 15 帧一次，约 250ms
+constexpr ULONGLONG kSlowTickIntervalMs = 250; // 慢速分支（任务栏位置跟踪与避让拾取）固定 250ms 间隔，与刷新率解耦
 constexpr wchar_t kWndClassName[] = L"QQMusicLyricTaskbar";
 
 constexpr float kMinWidthDip = 160.0f;
@@ -546,10 +547,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     HWND hwnd = nullptr;
     bool timerRunning_ = false;
     double timerMs_ = 0;
+    bool timerVSync_ = true;
     taskbar_detail::FrameScheduler frameScheduler_;
     bool placementTimerRunning_ = false;
-    UINT displayRefreshHz_ = 60;
+    double displayRefreshHz_ = 60.0;
     std::wstring frameDisplayName_;
+    bool displaySuspended_ = false;
+    bool powerSaving_ = false;
     bool allowOverlap_ = false;
     bool probeReady_ = false;
     TaskbarPlacementStatus placementStatus_ = TaskbarPlacementStatus::Unavailable;
@@ -732,7 +736,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     std::wstring clockDateText_;
     uint64_t clockMinuteKey_ = 0;
     ResourcePanel resourcePanel_;
-    int slowTick_ = 0; // 慢速分支计数器
+    ULONGLONG lastSlowTickMs_ = 0; // 上次慢速分支执行时刻
 
     // 渲染
 
@@ -1011,6 +1015,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestFrame();
             return;
         }
+        if (displaySuspended_)
+            return;
         if (isWindowVisible() && hwnd)
             render();
     }
@@ -1604,7 +1610,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void startPlacementTimer() {
-        if (placementTimerRunning_ || !hwnd || isStoppedMode())
+        if (placementTimerRunning_ || !hwnd || isStoppedMode() || displaySuspended_)
             return;
         if (SetTimer(hwnd, kPlacementTimerId, kPlacementTimerMs, nullptr))
             placementTimerRunning_ = true;
@@ -1959,7 +1965,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void syncFloatingPollTimer() {
-        const bool wanted = hwnd && floating_.wantsPollTimer(isFloatingView());
+        const bool wanted = hwnd && !displaySuspended_ && floating_.wantsPollTimer(isFloatingView());
         if (wanted == floating_.pollTimerRunning())
             return;
         if (wanted) {
@@ -4121,10 +4127,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     bool albumGlowActive() const { return background_ == TaskbarBackground::AlbumGlow; }
 
-    // 播放时缓慢流动、暂停即停住；低渲染模式或系统关闭动画时保持静态渐变。
+    // 播放时缓慢流动、暂停即停住；低渲染模式、系统节电模式或系统关闭动画时保持静态渐变。
     bool albumGlowFlowing() const {
         return albumGlowActive() && media.playing && clientAnimations_ &&
-               !isRenderMode(RenderMode::Low);
+               !isRenderMode(RenderMode::Low) && !powerSaving_;
     }
 
     bool albumGlowAnimating() const {
@@ -5169,7 +5175,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return changed;
     }
 
-    void startResourceMonitoring() { resourcePanel_.start(); }
+    void startResourceMonitoring() {
+        if (displaySuspended_)
+            return;
+        resourcePanel_.start();
+    }
 
     void stopResourceMonitoring() { resourcePanel_.stop(); }
 
@@ -5435,7 +5445,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     bool taskbarDynamicBackgroundAnimating() const {
-        return taskbarDynamicBackgroundVisible() && clientAnimations_;
+        return !powerSaving_ && taskbarDynamicBackgroundVisible() && clientAnimations_;
     }
 
     void drawFallbackCover(ID2D1DeviceContext* rt, const D2D1_RECT_F& rect, float radius) const {
@@ -6061,7 +6071,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // 的 UI 线程执行，不能跟随歌词帧率高频调用。
     // 每次循环都重新发布结果（即使没变化），变化比较在 UI 线程拾取时做
 
-    void startProbe() { placementProbe_.start(); }
+    void startProbe() {
+        if (displaySuspended_)
+            return;
+        placementProbe_.start();
+    }
 
     void stopProbe() { placementProbe_.stop(); }
 
@@ -7464,7 +7478,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void startImmersivePresenceTimer() {
-        if (immersivePresenceTimerRunning_ || !hwnd)
+        if (immersivePresenceTimerRunning_ || !hwnd || displaySuspended_)
             return;
         if (SetTimer(hwnd, kImmersivePresenceTimerId, kImmersivePresencePollMs, nullptr))
             immersivePresenceTimerRunning_ = true;
@@ -9197,6 +9211,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void drawTaskbarDynamicBackground(float w, float h) {
+        if (powerSaving_)
+            return;
         const auto regions = taskbarDynamicBackgroundRegions(w, h);
         auto* rt = renderer.renderTarget();
         for (size_t i = 0; i < regions.count; ++i) {
@@ -9383,7 +9399,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 discardDeviceResources();
                 return false;
             }
-            runtime_log::recordTaskbarFrame(reinterpret_cast<uintptr_t>(hwnd), frameDisplayName_, displayRefreshHz_);
+            runtime_log::recordTaskbarFrame(
+                reinterpret_cast<uintptr_t>(hwnd), frameDisplayName_,
+                static_cast<UINT>(std::lround(displayRefreshHz_)));
             songOverlay_.onPresented();
             // 只有真正 Present 成功后才消费该阶段；设备丢失时保留 Pending，
             // 下一次资源重建仍会以同一首歌的完整帧启动转场。
@@ -9542,7 +9560,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestFrame();
             return;
         }
-        if (!isWindowVisible() || !hwnd)
+        if (!isWindowVisible() || !hwnd || displaySuspended_)
             return;
 
         struct RenderScope {
@@ -10212,21 +10230,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     // ---------- 事件 ----------
 
+    struct FrameSchedulePlan {
+        double intervalMs = kTimerIdleMs;
+        bool alignToVSync = false;
+    };
+
     void updateDisplayRefresh() {
         HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        MONITORINFOEXW info{};
-        info.cbSize = sizeof(info);
-        if (!GetMonitorInfoW(monitor, &info))
+        std::wstring deviceName;
+        const double nextHz = taskbar_detail::queryDisplayRefreshHz(monitor, &deviceName);
+        if (deviceName.empty())
             return;
-        frameDisplayName_ = info.szDevice;
-        DEVMODEW mode{};
-        mode.dmSize = sizeof(mode);
-        if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
-            (mode.dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency >= 24 &&
-            displayRefreshHz_ != mode.dmDisplayFrequency) {
-            displayRefreshHz_ = mode.dmDisplayFrequency;
-            runtime_log::writef(L"[ui][frame-scheduler] monitor=%s refresh=%uHz",
-                                info.szDevice, displayRefreshHz_);
+        frameDisplayName_ = std::move(deviceName);
+        if (std::fabs(displayRefreshHz_ - nextHz) > 0.05) {
+            displayRefreshHz_ = nextHz;
+            runtime_log::writef(L"[ui][frame-scheduler] monitor=%s refresh=%.2fHz",
+                                frameDisplayName_.c_str(), displayRefreshHz_);
             refreshFrameTimer();
         }
     }
@@ -10234,21 +10253,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void refreshFrameTimer() {
         if (!timerRunning_ || !hwnd)
             return;
-        const double wantMs = desiredFrameMs();
-        if (wantMs == timerMs_)
+        const FrameSchedulePlan want = desiredFrameSchedule();
+        if (want.intervalMs == timerMs_ && want.alignToVSync == timerVSync_)
             return;
-        frameScheduler_.setInterval(wantMs);
-        timerMs_ = wantMs;
+        frameScheduler_.setSchedule(want.intervalMs, want.alignToVSync);
+        timerMs_ = want.intervalMs;
+        timerVSync_ = want.alignToVSync;
     }
 
     double activeFrameMs() const {
-        // 只有低渲染模式固定 ~30fps；极简模式仍使用正常刷新率，歌词帧率不变。
-        if (isRenderMode(RenderMode::Low))
+        // 低渲染模式或系统节电模式固定 ~30fps；极简模式仍使用正常刷新率，歌词帧率不变。
+        if (isRenderMode(RenderMode::Low) || powerSaving_)
             return kTimerPausedMs;
-        const UINT hz = displayRefreshHz_ ? displayRefreshHz_ : 60;
+        const double hz = displayRefreshHz_ >= 24.0 ? displayRefreshHz_ : 60.0;
         const int preference = appearance_ ? appearance_->frameRate : 1;
-        const UINT targetHz = preference == 0 ? std::min(hz, 30u)
-                              : preference == 1 ? std::min(hz, 60u) : hz;
+        const double targetHz = preference == 0 ? std::min(hz, 30.0)
+                                : preference == 1 ? std::min(hz, 60.0) : hz;
         return 1000.0 / targetHz;
     }
 
@@ -10302,19 +10322,26 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return false;
     }
 
-    double desiredFrameMs() const {
-        return hasHighFrequencyAnimation() ? activeFrameMs() : kTimerPausedMs;
+    FrameSchedulePlan desiredFrameSchedule() const {
+        if (hasHighFrequencyAnimation())
+            return {activeFrameMs(), true};
+        // 暂停或空闲状态下的超长文本跑马灯仍按 ~30fps 对齐合成器时钟分频滚动。
+        if (clientAnimations_ && scroll_.animating() && !immersiveSongContentLayerActive())
+            return {kTimerPausedMs, true};
+        return {kTimerIdleMs, false};
     }
 
-    // 帧定时器只在窗口可见时运行：隐藏后的固定间隔 tick（进度插值、滚动、
-    // 快照读取）没有任何可见效果，可见性恢复由 SMTC 事件驱动（不依赖定时器）。
+    // 帧定时器只在窗口可见且未挂起时运行：隐藏或息屏后的固定间隔 tick（进度插值、滚动、
+    // 快照读取）没有任何可见效果，可见性恢复由 SMTC 与系统亮屏事件驱动（不依赖定时器）。
     void startFrameTimer() {
-        if (!timerRunning_ && hwnd) {
+        if (!timerRunning_ && hwnd && !displaySuspended_) {
             lastFrameTick_ = 0;
             updateDisplayRefresh();
-            const double initialMs = desiredFrameMs();
-            timerRunning_ = frameScheduler_.start(hwnd, kFrameMessage, initialMs);
-            timerMs_ = timerRunning_ ? initialMs : 0.0;
+            const FrameSchedulePlan initial = desiredFrameSchedule();
+            timerRunning_ =
+                frameScheduler_.start(hwnd, kFrameMessage, initial.intervalMs, initial.alignToVSync);
+            timerMs_ = timerRunning_ ? initial.intervalMs : 0.0;
+            timerVSync_ = timerRunning_ ? initial.alignToVSync : false;
             if (!timerRunning_)
                 runtime_log::writef(L"[ui][frame-scheduler] start failed error=%lu", GetLastError());
         }
@@ -10331,7 +10358,68 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             timerRunning_ = false;
             timerMs_ = 0;
+            timerVSync_ = false;
             lastFrameTick_ = 0;
+        }
+    }
+
+    void setPowerSaving(bool enabled) {
+        if (powerSaving_ == enabled)
+            return;
+        powerSaving_ = enabled;
+        mediaPopup.setAlbumGlowStatic(isRenderMode(RenderMode::Low) || powerSaving_);
+        if (enabled)
+            albumGlow_.advance(false);
+        refreshFrameTimer();
+        if (isWindowVisible() && !displaySuspended_)
+            requestFrameAndFlush();
+    }
+
+    void setDisplaySuspended(bool suspended) {
+        if (displaySuspended_ == suspended)
+            return;
+        displaySuspended_ = suspended;
+        if (displaySuspended_) {
+            // 息屏/锁屏挂起期间停掉全部周期性调度与轮询，保留窗口与内存数据以便亮屏零闪烁恢复。
+            stopFrameTimer();
+            stopPlacementTimer();
+            stopProbe();
+            stopResourceMonitoring();
+            syncFloatingPollTimer();
+            resetImmersivePresence();
+            hoverTip_.hide();
+            inlineControlHover_ = -1;
+            immersiveControlHover_ = -1;
+            volumeHover_ = false;
+            progressHover_ = false;
+            volumePopup_.hide();
+            hideProgressPopup();
+            mediaPopup.onAnchorLeave();
+            mediaPopup.hideImmediate();
+            return;
+        }
+        // 亮屏或解锁恢复：重置各动画时钟基线，避免跨越息屏时长造成跳变或误报帧间隔告警。
+        const ULONGLONG now = monotonicNowMs();
+        lastFrameTick_ = 0;
+        lastSlowTickMs_ = 0;
+        scroll_.resetClock();
+        vinyl_.resetClock(now);
+        albumGlow_.advance(false);
+        if (isStoppedMode() || !hwnd)
+            return;
+        if (!isDetachedView())
+            startProbe();
+        if (resourceMonitoringEnabled())
+            startResourceMonitoring();
+        syncFloatingPollTimer();
+        updateDisplayRefresh();
+        const bool visibilityChanged = reconcileWindowVisibility();
+        if (isWindowVisible()) {
+            startFrameTimer();
+            if (!visibilityChanged)
+                requestFrameAndFlush();
+        } else if (!isDetachedView() && renderState_.visibilitySuppressed()) {
+            startPlacementTimer();
         }
     }
 
@@ -10371,7 +10459,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         const bool popupAvailable = mediaPopupAvailable(isSessionVisible());
         mediaPopup.beginPresentationUpdate();
-        mediaPopup.setAlbumGlowStatic(isRenderMode(RenderMode::Low));
+        mediaPopup.setAlbumGlowStatic(isRenderMode(RenderMode::Low) || powerSaving_);
         mediaPopup.setIdleContent(idle, popupAvailable);
         mediaPopup.setMedia(media, popupAvailable);
         mediaPopup.setPresentationMode(scene_, popupAvailable,
@@ -10412,14 +10500,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             lyricColorTransition_.snapToTarget();
             applyAnimatedLyricColor(true);
         }
-        // 帧定时器运行中则立即按新档位调整间隔（正常/极简=跟随刷新率，低渲染=~30fps）
-        if (timerRunning_) {
-            const double wantMs = desiredFrameMs();
-            if (wantMs != timerMs_) {
-                frameScheduler_.setInterval(wantMs);
-                timerMs_ = wantMs;
-            }
-        }
+        // 帧定时器运行中则立即按新档位调整间隔与合成器对齐策略
+        refreshFrameTimer();
         if (!isDetachedView() && renderState_.visibilitySuppressed() && !timerRunning_)
             startPlacementTimer();
         // 从完全停止恢复：按最近会话可见性立即还原窗口；设备链由 render() 惰性重建
@@ -10521,6 +10603,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void onTimer() {
+        if (displaySuspended_)
+            return;
         const auto tickNow = monotonicNowMs();
         if (lastFrameTick_ != 0 && tickNow - lastFrameTick_ > std::max(64.0, timerMs_ * 3)) {
             // work 为上一帧 onTimer 耗时；render/present 为两次帧消息之间（含同步重绘）的累计耗时。
@@ -10548,14 +10632,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 即使当前画面静止，也要及时把沉浸宿主恢复到最上层。
         ensureImmersiveZOrder();
         ensureFloatingFallbackZOrder();
-        // 只有可见动画源跟随当前显示器刷新率；静态播放降到 ~30fps，
-        // 避免歌词没有动画时仍高频轮询和提交。状态事件（悬停、恢复播放、seek）走同步
-        // render 路径，不依赖定时器，低档位下也不会延迟显示。
-        const double wantMs = desiredFrameMs();
-        if (timerRunning_ && wantMs != timerMs_) {
-            frameScheduler_.setInterval(wantMs);
-            timerMs_ = wantMs;
-        }
+        // 只有可见动画源跟随当前显示器刷新率（VSync 对齐）；静态跑马灯降到 ~30fps，
+        // 完全静止降到 10Hz 低频巡检。状态事件（悬停、恢复播放、seek）走同步 render 路径。
+        refreshFrameTimer();
         frameNowMs_ = monotonicNowMs();
         if (lyricColorTransition_.active()) {
             if (!allowLyricColorAnimation()) {
@@ -10592,9 +10671,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             (resourceMonitoringEnabled() &&
              resourcePanel_.tickTransientLabels(frameNowMs_, clientAnimations_)))
             requestFrame();
-        // 任务栏位置/DPI/主题跟踪与避让探测结果拾取，放到慢速分支，不跟 60fps 走
-        if (++slowTick_ >= kSlowTickInterval) {
-            slowTick_ = 0;
+        // 任务栏位置/DPI/主题跟踪与避让探测结果拾取，按固定 250ms 节流，不随高刷屏倍增。
+        if (lastSlowTickMs_ == 0 || frameNowMs_ - lastSlowTickMs_ >= kSlowTickIntervalMs) {
+            lastSlowTickMs_ = frameNowMs_;
             processPlacementProbe();
         }
         updateScroll();
@@ -11747,6 +11826,20 @@ void TaskbarHost::refreshTheme() {
 void TaskbarHost::setRenderMode(RenderMode mode) {
     thread_->invoke([=, this]() mutable {
         impl_->setRenderMode(mode);
+    });
+}
+
+void TaskbarHost::setDisplaySuspended(bool suspended) {
+    thread_->post([suspended, weak = std::weak_ptr<Impl>(impl_)] {
+        if (const auto impl = weak.lock())
+            impl->setDisplaySuspended(suspended);
+    });
+}
+
+void TaskbarHost::setPowerSaving(bool enabled) {
+    thread_->post([enabled, weak = std::weak_ptr<Impl>(impl_)] {
+        if (const auto impl = weak.lock())
+            impl->setPowerSaving(enabled);
     });
 }
 

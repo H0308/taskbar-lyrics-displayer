@@ -30,6 +30,7 @@ public:
     UiHangWatchdog& operator=(const UiHangWatchdog&) = delete;
 
     bool start(std::function<void(const UiHangInfo&)> onHang);
+    void setPaused(bool paused);
     void stop();
 
 private:
@@ -38,6 +39,7 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     bool stopping_ = false;
+    bool paused_ = false;
     std::thread worker_;
     std::function<void(const UiHangInfo&)> onHang_;
 };

@@ -1105,7 +1105,7 @@ void App::applyRenderMode(int mode) {
 void App::updateFullscreenCheckTimer() {
     if (!trayHwnd)
         return;
-    if (settings_.fullscreenRenderModeEnabled_ && !shutdownRequested_)
+    if (settings_.fullscreenRenderModeEnabled_ && !shutdownRequested_ && !displaySuspended_)
         SetTimer(trayHwnd, kTimerFullscreenCheck, kFullscreenCheckMs, nullptr);
     else
         KillTimer(trayHwnd, kTimerFullscreenCheck);
@@ -1411,7 +1411,7 @@ void App::cancelSongToastCoverWait() {
 }
 
 void App::notifySongToast() {
-    if (isMinimalRenderMode() || !settings_.songToastEnabled_ ||
+    if (displaySuspended_ || isMinimalRenderMode() || !settings_.songToastEnabled_ ||
         presentation_.frame().media.title.empty())
         return;
     if (settings_.songToastSkipFullscreen_ && foregroundFullscreen())

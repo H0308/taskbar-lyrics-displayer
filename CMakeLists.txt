@@ -305,6 +305,7 @@ target_link_libraries(WindowsTaskbarLyrics PRIVATE
     iphlpapi
     powrprof
     winmm
+    wtsapi32
     version
 )
 

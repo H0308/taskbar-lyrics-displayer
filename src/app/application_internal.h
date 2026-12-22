@@ -50,7 +50,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
-#include <timeapi.h>
+#include <wtsapi32.h>
 
 #include <nlohmann/json.hpp>
 
@@ -402,6 +402,17 @@ private:
     // 当天所在法定节假日，由 syncLyricEggFestival 唯一写入，用于歌词彩蛋外观；不保存。
     LyricEggFestival lyricEggFestival_ = LyricEggFestival::None;
     bool fullscreenRenderModeActive_ = false;
+    // 运行期系统电源与会话状态（不持久化）：锁屏、断开、息屏或系统睡眠时挂起调度与频谱捕获，
+    // 开启 Windows 节电模式时仅在运行期降帧并暂停动态背景，解除后自动还原偏好。
+    HPOWERNOTIFY displayStatePowerNotify_ = nullptr;
+    HPOWERNOTIFY powerSavingNotify_ = nullptr;
+    bool sessionNotificationRegistered_ = false;
+    bool sessionLocked_ = false;
+    bool sessionDisconnected_ = false;
+    bool monitorOff_ = false;
+    bool systemSuspended_ = false;
+    bool displaySuspended_ = false;
+    bool powerSavingActive_ = false;
     std::pair<HWND, HMONITOR> lastFullscreenDiagnosticCandidate_{};
     bool taskbarVertical_ = false; // 当前任务栏是否为左右侧的竖向布局
     bool taskbarCompact_ = false;
@@ -1119,6 +1130,12 @@ private:
     void loadSettings();
     void saveSettings();
     void showSettingsError(const wchar_t* operation, const std::wstring& message);
+    void registerPowerAndSessionNotifications(HWND hwnd);
+    void unregisterPowerAndSessionNotifications(HWND hwnd);
+    void handlePowerBroadcast(WPARAM wp, LPARAM lp);
+    void handleSessionChange(WPARAM wp);
+    void syncDisplaySuspensionState(const wchar_t* reason);
+    void applyPowerSavingState(bool active, const wchar_t* reason);
     static LRESULT CALLBACK trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK appMessageWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK updatePromptWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);

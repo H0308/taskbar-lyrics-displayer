@@ -136,6 +136,7 @@ bool UiHangWatchdog::start(std::function<void(const UiHangInfo&)> onHang) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = false;
+        paused_ = false;
     }
     onHang_ = std::move(onHang);
     try {
@@ -147,10 +148,21 @@ bool UiHangWatchdog::start(std::function<void(const UiHangInfo&)> onHang) {
     return true;
 }
 
+void UiHangWatchdog::setPaused(bool paused) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (paused_ == paused)
+            return;
+        paused_ = paused;
+    }
+    wake_.notify_all();
+}
+
 void UiHangWatchdog::stop() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
+        paused_ = false;
     }
     wake_.notify_all();
     if (worker_.joinable())
@@ -160,13 +172,30 @@ void UiHangWatchdog::stop() {
 void UiHangWatchdog::run() {
     ULONGLONG checkpoint = GetTickCount64();
     std::unique_lock<std::mutex> lock(mutex_);
-    while (!wake_.wait_for(lock, kProbeInterval, [this] { return stopping_; })) {
+    for (;;) {
+        if (stopping_)
+            return;
+        if (paused_) {
+            // 息屏/锁屏挂起期间完全休眠，避免每 2 秒向全部 UI 线程发 WM_NULL 造成待机唤醒。
+            wake_.wait(lock, [this] { return stopping_ || !paused_; });
+            if (stopping_)
+                return;
+            checkpoint = GetTickCount64();
+            {
+                Registry& reg = registry();
+                std::lock_guard<std::mutex> regLock(reg.mutex);
+                resetFailures(reg.entries);
+            }
+            continue;
+        }
+        if (wake_.wait_for(lock, kProbeInterval, [this] { return stopping_ || paused_; }))
+            continue;
         lock.unlock();
         const bool resumed = advanceCheckpoint(checkpoint);
         const std::optional<UiHangInfo> hung =
             probeRegisteredWindows(checkpoint, resumed, [this] {
                 std::lock_guard<std::mutex> stopLock(mutex_);
-                return stopping_;
+                return stopping_ || paused_;
             });
         if (hung) {
             // 回调负责结束进程；即使返回也不再继续探测，避免重复处理同一次卡死。

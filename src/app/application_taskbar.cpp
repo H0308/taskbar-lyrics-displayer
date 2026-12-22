@@ -536,6 +536,12 @@ void App::syncTaskbarView(const SmtcSnapshot& snap) {
 }
 
 void App::syncSpectrumWithMode() {
+    // 息屏、锁屏或休眠挂起期间停掉 WASAPI 捕获线程，保留用户频谱开关，亮屏后再按原偏好恢复。
+    if (displaySuspended_) {
+        spectrum_.stop();
+        forEachHost([](TaskbarHost* host) { host->setSpectrumVisible(false); });
+        return;
+    }
     // 每个宿主只判定一次：判定需要同步查询宿主方向，避免对同一宿主重复等待宿主线程。
     std::vector<std::pair<TaskbarHost*, bool>> requested;
     bool anyHostActive = false;
@@ -907,6 +913,8 @@ TaskbarCreateResult App::createTaskbar(HINSTANCE inst, bool allowOverlap) {
         configureTaskbarHostCallbacks(host.get(), primary);
         // 完全停止模式下新宿主从创建开始就保持隐藏，避免同步首帧后闪现。
         host->setRenderMode(effectiveRenderModeForHost(host.get()));
+        host->setPowerSaving(powerSavingActive_);
+        host->setDisplaySuspended(displaySuspended_);
         host->setAppBarEdge(profile.appBarEdge);
         // 悬浮窗口的位置来自外观中的位置偏好；先于首帧下发，避免在默认位置闪现。
         if (profile.viewMode == TaskbarViewMode::Floating)

@@ -657,11 +657,7 @@ int runApplication() {
     SetConsoleOutputCP(CP_UTF8);
     _setmode(_fileno(stdout), _O_U8TEXT); // 否则 wprintf 中文输出为 '?'
     // DPI 感知由 app.manifest 声明 PerMonitorV2（运行时 API 请求 V2 会被静默降级为 V1）
-    // 提高计时器粒度，否则 SetTimer 的实际触发间隔可能远大于设定值，滚动动画卡顿
-    struct TimerResolution {
-        TimerResolution() { timeBeginPeriod(1); }
-        ~TimerResolution() { timeEndPeriod(1); }
-    } timerResolution;
+    // 核心视觉动画已迁至 FrameScheduler（合成器时钟 / 高精度等待定时器），不再常驻请求 1ms 系统时钟粒度。
     winrt::init_apartment();
     // 必须在创建托盘图标和窗口前注册进程 AUMID，使 Windows 系统通知标题显示应用中文名。
     registerProcessNotificationIdentity();

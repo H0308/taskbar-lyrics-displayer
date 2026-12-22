@@ -51,20 +51,18 @@ constexpr wchar_t kWndClassName[] = L"QQMusicLyricMediaPopup";
 constexpr UINT_PTR kShowTimer = 1;
 constexpr UINT_PTR kHideTimer = 2;
 constexpr UINT_PTR kCloseTimer = 3;
-constexpr UINT_PTR kScrollTimer = 4;
 constexpr UINT_PTR kEnterTimer = 5;
-constexpr UINT_PTR kVolumeTimer = 6;
 constexpr UINT_PTR kIdleQuickExpandTimer = 7;
 constexpr UINT_PTR kCategoryTimer = 8;
 constexpr UINT_PTR kCopyFeedbackTimer = 9;
 constexpr UINT_PTR kIdleSmoothScrollTimer = 10;
-constexpr UINT_PTR kAlbumGlowTimer = 11;
 constexpr UINT_PTR kSongOverlayTimer = 12;
 constexpr UINT_PTR kVolumePanelTimer = 13;
 constexpr UINT_PTR kLyricPanelTimer = 14;
 constexpr UINT_PTR kLyricFollowTimer = 16;
 constexpr UINT_PTR kDeviceIdleTimer = 17;
-// 歌词面板与音量面板滚动的帧消息：由高精度定时器按显示器刷新率投递，只在滚动动画期间运行。
+// 媒体卡片统一帧消息：由 FrameScheduler（Win11 合成器时钟 / 高精度等待定时器）投递，
+// 承载面板滚动、音量滑块过渡、长文本跑马灯与动态凝光，只在至少一个动画活跃时运行。
 constexpr UINT kPanelScrollFrameMessage = WM_APP + 1;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
@@ -149,7 +147,7 @@ struct MediaPopup::Impl {
     bool sourceIconDirty = true;
     bool textDirty = true;
     bool scrollTimerRunning = false;
-    UINT scrollTimerInterval = 0; // kScrollTimer 当前实际间隔，用于按驱动目的切换帧率
+    bool scrollTimerHighFreq = false; // 内部内容过渡期按高刷推进，纯跑马灯按 32ms 分频
     bool clientAnimations = true;
     bool songTransitionEnabled = true;
     SongTransitionStyle songTransitionStyle = SongTransitionStyle::Slide;
@@ -205,6 +203,8 @@ struct MediaPopup::Impl {
     bool volumeSliderOn = false;       // 展开目标状态
     float volumeSliderT = 0.0f;        // 当前展开进度 0-1（过渡动画）
     bool volumeSliderOpening = false;  // 过渡方向
+    bool volumeSliderAnimating = false;
+    uint64_t volumeSliderTickMs = 0;
     bool volumeDragging = false;
     bool hoverVolume = false;
     bool pressedVolume = false;
@@ -537,12 +537,9 @@ struct MediaPopup::Impl {
         if (run == albumGlowTimerRunning)
             return;
         albumGlowTimerRunning = run;
-        if (run) {
+        if (run)
             albumGlow.advance(false);
-            SetTimer(hwnd, kAlbumGlowTimer, kScrollTimerMs, nullptr);
-        } else {
-            KillTimer(hwnd, kAlbumGlowTimer);
-        }
+        syncAnimationFrames();
     }
 
     void drawAlbumGlow(ID2D1DeviceContext* rt, const D2D1_ROUNDED_RECT& card) {
@@ -717,15 +714,11 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kShowTimer);
         KillTimer(hwnd, kHideTimer);
         KillTimer(hwnd, kCloseTimer);
-        KillTimer(hwnd, kScrollTimer);
         KillTimer(hwnd, kEnterTimer);
-        KillTimer(hwnd, kVolumeTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
         KillTimer(hwnd, kCategoryTimer);
         KillTimer(hwnd, kCopyFeedbackTimer);
-        KillTimer(hwnd, kAlbumGlowTimer);
         KillTimer(hwnd, kSongOverlayTimer);
-        stopPanelScrollFrames();
         KillTimer(hwnd, kLyricFollowTimer);
         if (lyricScrollStartMs != 0) {
             lyricScroll = lyricScrollTo;
@@ -735,6 +728,10 @@ struct MediaPopup::Impl {
         lyricManualScroll = false;
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
+        scrollTimerHighFreq = false;
+        volumeSliderAnimating = false;
+        volumeSliderTickMs = 0;
+        stopPanelScrollFrames();
         visibility.finishOpen();
         deferredRender = false;
     }
@@ -1305,23 +1302,16 @@ struct MediaPopup::Impl {
         const bool shouldRun = visibility.visible() && !visibility.animating() && enabled &&
                                clientAnimations && textDriving;
         if (shouldRun) {
-            // 短转场由这个定时器逐帧驱动，需要 60fps 级别才平滑；
-            // 纯文本跑马灯保持 32ms 即可。驱动目的变化时按新间隔重建定时器。
-            // （卡片 ⇄ 空闲面板的互切转场由 DComp 合成层执行，不走这里。）
-            const UINT interval = transitionDriving ? kTransitionFrameMs : kScrollTimerMs;
-            if (!scrollTimerRunning || scrollTimerInterval != interval) {
-                if (scrollTimerRunning)
-                    KillTimer(hwnd, kScrollTimer);
+            if (!scrollTimerRunning)
                 scrollTickMs = GetTickCount64();
-                SetTimer(hwnd, kScrollTimer, interval, nullptr);
-                scrollTimerRunning = true;
-                scrollTimerInterval = interval;
-            }
+            scrollTimerRunning = true;
+            scrollTimerHighFreq = transitionDriving;
+            syncAnimationFrames();
             return;
         } else if (scrollTimerRunning) {
-            KillTimer(hwnd, kScrollTimer);
             scrollTimerRunning = false;
-            scrollTimerInterval = 0;
+            scrollTimerHighFreq = false;
+            syncAnimationFrames();
         }
         if (!idleMode || !idleOverflow || !clientAnimations)
             idleQuoteScrollOffset = 0.0f;
@@ -2128,41 +2118,62 @@ struct MediaPopup::Impl {
         startPanelScrollFrames();
     }
 
-    // 滚动节拍跟随卡片所在显示器的刷新率；读取失败时按 60Hz。
+    // 帧节拍跟随卡片所在显示器的真实刷新率；读取失败时按 60Hz。
     double panelScrollFrameInterval() {
         if (panelScrollFrameMs > 0.0)
             return panelScrollFrameMs;
-        panelScrollFrameMs = 1000.0 / 60.0;
-        MONITORINFOEXW info{};
-        info.cbSize = sizeof(info);
-        DEVMODEW mode{};
-        mode.dmSize = sizeof(mode);
-        if (hwnd &&
-            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) &&
-            EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
-            (mode.dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency >= 24)
-            panelScrollFrameMs = 1000.0 / static_cast<double>(mode.dmDisplayFrequency);
+        double hz = 60.0;
+        if (hwnd)
+            hz = taskbar_detail::queryDisplayRefreshHz(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+        panelScrollFrameMs = 1000.0 / std::max(24.0, hz);
         return panelScrollFrameMs;
     }
 
-    void startPanelScrollFrames() {
-        if (!hwnd)
-            return;
-        if (panelScrollFramesRunning) {
-            panelScrollFrames.setInterval(panelScrollFrameInterval());
+    bool anyPanelScrollAnimating() const {
+        return lyricScrollStartMs != 0 || volumePanelScrollStartMs != 0;
+    }
+
+    void syncAnimationFrames() {
+        if (!hwnd || !visibility.visible() || visibility.animating()) {
+            stopPanelScrollFrames();
             return;
         }
-        panelScrollFramesRunning = panelScrollFrames.start(hwnd, kPanelScrollFrameMessage,
-                                                           panelScrollFrameInterval());
+        const bool panelScrolling = anyPanelScrollAnimating();
+        const bool highFreq =
+            panelScrolling || volumeSliderAnimating || (scrollTimerRunning && scrollTimerHighFreq);
+        const bool anyActive = highFreq || scrollTimerRunning || albumGlowTimerRunning;
+        if (!anyActive) {
+            stopPanelScrollFrames();
+            return;
+        }
+        const double targetMs =
+            highFreq ? panelScrollFrameInterval() : static_cast<double>(kScrollTimerMs);
+        if (panelScrollFramesRunning) {
+            panelScrollFrames.setSchedule(targetMs, true);
+            return;
+        }
+        panelScrollFramesRunning =
+            panelScrollFrames.start(hwnd, kPanelScrollFrameMessage, targetMs, true);
         if (!panelScrollFramesRunning) {
-            // 高精度定时器不可用时直接落到目标位置，不退回低精度动画。
+            // 帧调度器不可用时直接落到目标位置，不退回低精度动画。
             if (lyricScrollStartMs != 0) {
                 lyricScroll = lyricScrollTo;
                 lyricScrollStartMs = 0;
             }
             finishVolumePanelScroll();
+            if (volumeSliderAnimating) {
+                volumeSliderT = volumeSliderOpening ? 1.0f : 0.0f;
+                volumeSliderAnimating = false;
+                volumeSliderTickMs = 0;
+            }
+            scrollTimerRunning = false;
+            scrollTimerHighFreq = false;
+            albumGlowTimerRunning = false;
         }
     }
+
+    void startPanelScrollFrames() { syncAnimationFrames(); }
 
     void stopPanelScrollFrames() {
         if (!panelScrollFramesRunning)
@@ -2175,11 +2186,8 @@ struct MediaPopup::Impl {
         }
     }
 
-    // 两个面板的滚动动画都结束后才停止帧调度。
-    void stopPanelScrollFramesIfIdle() {
-        if (lyricScrollStartMs == 0 && volumePanelScrollStartMs == 0)
-            stopPanelScrollFrames();
-    }
+    // 全部动画结束后停止统一帧调度。
+    void stopPanelScrollFramesIfIdle() { syncAnimationFrames(); }
 
     // 返回本帧滚动位置是否推进。
     bool advanceLyricScroll() {
@@ -3682,11 +3690,16 @@ struct MediaPopup::Impl {
         volumeSliderOn = !volumeSliderOn;
         if (!clientAnimations) {
             volumeSliderT = volumeSliderOn ? 1.0f : 0.0f;
+            volumeSliderAnimating = false;
+            volumeSliderTickMs = 0;
+            syncAnimationFrames();
             renderOrDefer();
             return;
         }
         volumeSliderOpening = volumeSliderOn;
-        SetTimer(hwnd, kVolumeTimer, 16, nullptr);
+        volumeSliderAnimating = true;
+        volumeSliderTickMs = runtime_log::uiTimeMs();
+        syncAnimationFrames();
     }
 
     void toggleIdleQuickExpand() {
@@ -3713,17 +3726,27 @@ struct MediaPopup::Impl {
         render();
     }
 
-    void advanceVolumeSlider() {
-        const float step = 16.0f / kVolumeSliderMs;
+    bool advanceVolumeSlider() {
+        if (!volumeSliderAnimating)
+            return false;
+        const uint64_t now = runtime_log::uiTimeMs();
+        const float dtMs =
+            volumeSliderTickMs != 0 && now > volumeSliderTickMs
+                ? std::min(64.0f, static_cast<float>(now - volumeSliderTickMs))
+                : static_cast<float>(kTransitionFrameMs);
+        volumeSliderTickMs = now;
+        const float step = dtMs / kVolumeSliderMs;
         volumeSliderT += volumeSliderOpening ? step : -step;
         if (volumeSliderT >= 1.0f) {
             volumeSliderT = 1.0f;
-            KillTimer(hwnd, kVolumeTimer);
+            volumeSliderAnimating = false;
+            volumeSliderTickMs = 0;
         } else if (volumeSliderT <= 0.0f) {
             volumeSliderT = 0.0f;
-            KillTimer(hwnd, kVolumeTimer);
+            volumeSliderAnimating = false;
+            volumeSliderTickMs = 0;
         }
-        renderOrDefer();
+        return true;
     }
 
     bool hitSource(float x, float y) const {
@@ -3856,14 +3879,15 @@ struct MediaPopup::Impl {
         KillTimer(hwnd, kShowTimer);
         KillTimer(hwnd, kHideTimer);
         KillTimer(hwnd, kCloseTimer);
-        KillTimer(hwnd, kScrollTimer);
         KillTimer(hwnd, kEnterTimer);
-        KillTimer(hwnd, kVolumeTimer);
         KillTimer(hwnd, kVolumePanelTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
-        KillTimer(hwnd, kAlbumGlowTimer);
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
+        scrollTimerHighFreq = false;
+        volumeSliderAnimating = false;
+        volumeSliderTickMs = 0;
+        stopPanelScrollFrames();
         deferredRender = false;
         visibility.beginOpen();
         reposition();
@@ -3922,13 +3946,14 @@ struct MediaPopup::Impl {
         idleScrollView.setVisible(false);
         KillTimer(hwnd, kHideTimer);
         KillTimer(hwnd, kEnterTimer);
-        KillTimer(hwnd, kScrollTimer);
-        KillTimer(hwnd, kVolumeTimer);
         KillTimer(hwnd, kVolumePanelTimer);
         KillTimer(hwnd, kIdleQuickExpandTimer);
-        KillTimer(hwnd, kAlbumGlowTimer);
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
+        scrollTimerHighFreq = false;
+        volumeSliderAnimating = false;
+        volumeSliderTickMs = 0;
+        stopPanelScrollFrames();
         deferredRender = false;
         visibility.beginClose();
         if (!render()) {
@@ -4074,21 +4099,52 @@ struct MediaPopup::Impl {
             panelScrollFrames.acknowledge();
             if (!panelScrollFramesRunning)
                 return 0;
-            // 开合动画或隐藏时直接落到目标位置；层转场期间等待撤层后继续推进。
+            // 开合动画或隐藏时直接落到目标位置并停止调度；层转场期间冻结视觉进度并同步基准。
             if (visibility.animating() || !visibility.visible()) {
                 if (lyricScrollStartMs != 0) {
                     lyricScroll = lyricScrollTo;
                     lyricScrollStartMs = 0;
                 }
                 finishVolumePanelScroll();
+                if (volumeSliderAnimating) {
+                    volumeSliderT = volumeSliderOpening ? 1.0f : 0.0f;
+                    volumeSliderAnimating = false;
+                    volumeSliderTickMs = 0;
+                }
+                scrollTimerRunning = false;
+                scrollTimerHighFreq = false;
+                albumGlowTimerRunning = false;
                 stopPanelScrollFrames();
                 return 0;
             }
-            if (!layerTransitionActive()) {
-                const bool lyricAdvanced = advanceLyricScroll();
-                const bool volumeAdvanced = advanceVolumePanelScroll();
-                stopPanelScrollFramesIfIdle();
-                if (lyricAdvanced || volumeAdvanced)
+            if (layerTransitionActive()) {
+                if (scrollTimerRunning)
+                    scrollTickMs = GetTickCount64();
+                if (volumeSliderAnimating)
+                    volumeSliderTickMs = runtime_log::uiTimeMs();
+                if (albumGlowTimerRunning)
+                    albumGlow.advance(false);
+                return 0;
+            }
+            {
+                bool needsRender = false;
+                if (advanceLyricScroll())
+                    needsRender = true;
+                if (advanceVolumePanelScroll())
+                    needsRender = true;
+                if (advanceVolumeSlider())
+                    needsRender = true;
+                if (scrollTimerRunning) {
+                    advanceTextScroll();
+                    needsRender = true;
+                }
+                if (albumGlowTimerRunning) {
+                    albumGlow.advance(albumGlowFlowing());
+                    needsRender = true;
+                    updateAlbumGlowTimer();
+                }
+                syncAnimationFrames();
+                if (needsRender)
                     renderOrDefer();
             }
             return 0;
@@ -4648,28 +4704,6 @@ struct MediaPopup::Impl {
                     updateScrollTimer(textAreaWidth(kPopupWidthDip));
                     updateAlbumGlowTimer();
                 }
-            } else if (wp == kScrollTimer) {
-                if (visibility.animating() || !visibility.visible())
-                    return 0;
-                // 层转场期间内容承载在静态合成层快照上，滚动偏移必须保持冻结；
-                // 否则收尾帧用推进后的偏移重绘，交接瞬间文字横向跳变。
-                // 冻结只停偏移、计时基准照常推进，避免收尾后第一帧把转场
-                // 时长一次性补进偏移造成二次跳动。
-                if (layerTransitionActive()) {
-                    scrollTickMs = GetTickCount64();
-                    return 0;
-                }
-                advanceTextScroll();
-                renderOrDefer();
-            } else if (wp == kVolumeTimer) {
-                if (visibility.animating() || !visibility.visible()) {
-                    KillTimer(hwnd, kVolumeTimer);
-                    return 0;
-                }
-                // 与文本滚动同理：层转场期间冻结滑块展开进度，保持与层内快照一致。
-                if (layerTransitionActive())
-                    return 0;
-                advanceVolumeSlider();
             } else if (wp == kCopyFeedbackTimer) {
                 KillTimer(hwnd, kCopyFeedbackTimer);
                 copySucceeded = false;
@@ -4679,20 +4713,6 @@ struct MediaPopup::Impl {
                 finishSongOverlay();
             } else if (wp == kLyricFollowTimer) {
                 resumeLyricFollow();
-            } else if (wp == kAlbumGlowTimer) {
-                if (visibility.animating() || !visibility.visible()) {
-                    KillTimer(hwnd, kAlbumGlowTimer);
-                    albumGlowTimerRunning = false;
-                    return 0;
-                }
-                // 层转场期间冻结流动，保持与合成层快照一致；只同步时间基准避免收尾后跳变。
-                if (layerTransitionActive()) {
-                    albumGlow.advance(false);
-                    return 0;
-                }
-                albumGlow.advance(albumGlowFlowing());
-                renderOrDefer();
-                updateAlbumGlowTimer();
             } else if (wp == kIdleQuickExpandTimer || wp == kCategoryTimer ||
                        wp == kVolumePanelTimer || wp == kLyricPanelTimer) {
                 // 合成器动画已到终点并静止：先隐藏着预绘制最终页面，再撤层完成交接。
@@ -4713,11 +4733,14 @@ struct MediaPopup::Impl {
             dpi = GetDpiForWindow(hwnd);
             releaseDrawingResources();
             reposition();
+            syncAnimationFrames();
             if (visibility.visible())
                 render();
             return 0;
         case WM_DISPLAYCHANGE:
+            panelScrollFrameMs = 0.0;
             reposition();
+            syncAnimationFrames();
             if (visibility.visible())
                 renderOrDefer();
             return 0;
@@ -4848,13 +4871,14 @@ void MediaPopup::setAppVolume(const AppVolumeState& state) {
         impl_->volume = state;
         if (!state.available && impl_->volumePanelDrag == kVolumeRowCurrent)
             impl_->cancelVolumeDrag();
-        if (!state.available && impl_->volumeSliderOn) {
+        if (!state.available && (impl_->volumeSliderOn || impl_->volumeSliderAnimating)) {
             // 会话消失：直接收起滑块，不走过渡动画
             impl_->volumeSliderOn = false;
             impl_->volumeSliderT = 0.0f;
+            impl_->volumeSliderAnimating = false;
+            impl_->volumeSliderTickMs = 0;
             impl_->cancelVolumeDrag();
-            if (impl_->hwnd)
-                KillTimer(impl_->hwnd, kVolumeTimer);
+            impl_->syncAnimationFrames();
         }
         if (changed && impl_->visibility.visible())
             impl_->renderOrDefer();
@@ -4876,7 +4900,7 @@ void MediaPopup::setAudioMixer(const AudioMixerState& state) {
                 impl.closeVolumePanelImmediate();
                 changed = true;
             }
-        } else if (impl.volumeSliderOn) {
+        } else if (impl.volumeSliderOn || impl.volumeSliderAnimating) {
             // 开启其他应用后音量图标改为打开面板，直接收起已展开的卡内滑块。
             if (impl.volumeDragging && impl.volumePanelDrag == kVolumeRowNone) {
                 impl.volumeDragging = false;
@@ -4885,8 +4909,9 @@ void MediaPopup::setAudioMixer(const AudioMixerState& state) {
             }
             impl.volumeSliderOn = false;
             impl.volumeSliderT = 0.0f;
-            if (impl.hwnd)
-                KillTimer(impl.hwnd, kVolumeTimer);
+            impl.volumeSliderAnimating = false;
+            impl.volumeSliderTickMs = 0;
+            impl.syncAnimationFrames();
             changed = true;
         }
         if (impl.volumePanelDrag >= 0 && !impl.volumePanelRowEnabled(impl.volumePanelDrag))
