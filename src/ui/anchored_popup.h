@@ -93,6 +93,7 @@ public:
                     bool enabled, bool filled, bool hovered, bool active) const;
 
     // 释放画刷与设备链，下次 beginDraw 时重建；releaseAll 同时释放工厂。
+    bool hasResources() const { return brushes_.background != nullptr; }
     void releaseResources();
     void releaseAll();
 

@@ -7,8 +7,8 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <deque>
 #include <span>
-#include <vector>
 
 namespace taskbar_detail {
 
@@ -47,7 +47,7 @@ struct LyricPanelEdgeFadeScope {
 };
 
 // 歌词面板非焦点行的排版缓存与绘制。焦点行仍由 LyricTypesetter 排版，走逐字高亮与歌词特效；
-// 这里的布局按行号缓存，歌词、字号或辅助歌词类型变化时由宿主调用 invalidate()。
+// 这里的布局按当前焦点行前后的滑动窗口缓存，窗口外自动淘汰，歌词、字号或辅助歌词类型变化时由宿主调用 invalidate()。
 class LyricPanelRenderer {
 public:
     static constexpr float kSecondaryGapDip = 1.0f;
@@ -88,6 +88,8 @@ private:
         float bitmapOriginY = 0.0f;
     };
 
+    Row* rowAt(int line);
+    const Row* rowAt(int line) const;
     void buildRow(const LyricPanelTextFormats& formats, const LyricLine& line, Row& row) const;
     bool ensureBlurPipeline(ID2D1DeviceContext* rt);
     bool drawRowBlurred(const LyricPanelRowDrawInput& input, Row& row, float anchorX, float top,
@@ -96,7 +98,9 @@ private:
                                               Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush>& brush,
                                               float& cachedRatio, float ratio);
 
-    std::vector<Row> rows_;
+    std::deque<Row> rows_;
+    int windowBegin_ = 0;
+    size_t totalLines_ = 0;
     float lineHeight_ = 0.0f;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> horizontalFade_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> verticalFade_;

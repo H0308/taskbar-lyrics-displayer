@@ -16,6 +16,7 @@ namespace {
 constexpr float kMinFitScale = 0.72f;
 constexpr float kMinBlurSigma = 0.08f;
 constexpr float kRowBitmapPadDip = 3.0f;
+constexpr int kLayoutKeepMarginRows = 4;
 constexpr int kBitmapKeepMarginRows = 2;
 
 bool sameColor(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) {
@@ -76,7 +77,23 @@ float lyricPanelAnchorX(float areaX, float areaWidth, LyricAlignment alignment) 
 
 void LyricPanelRenderer::invalidate() {
     rows_.clear();
+    windowBegin_ = 0;
+    totalLines_ = 0;
     lineHeight_ = 0.0f;
+}
+
+LyricPanelRenderer::Row* LyricPanelRenderer::rowAt(int line) {
+    if (line < windowBegin_)
+        return nullptr;
+    const size_t index = static_cast<size_t>(line - windowBegin_);
+    return index < rows_.size() ? &rows_[index] : nullptr;
+}
+
+const LyricPanelRenderer::Row* LyricPanelRenderer::rowAt(int line) const {
+    if (line < windowBegin_)
+        return nullptr;
+    const size_t index = static_cast<size_t>(line - windowBegin_);
+    return index < rows_.size() ? &rows_[index] : nullptr;
 }
 
 void LyricPanelRenderer::buildRow(const LyricPanelTextFormats& formats, const LyricLine& line,
@@ -104,9 +121,10 @@ void LyricPanelRenderer::buildRow(const LyricPanelTextFormats& formats, const Ly
 
 void LyricPanelRenderer::ensureRows(const LyricPanelTextFormats& formats,
                                     std::span<const LyricLine> lines, int first, int last) {
-    if (rows_.size() != lines.size()) {
+    if (totalLines_ != lines.size()) {
         rows_.clear();
-        rows_.resize(lines.size());
+        windowBegin_ = 0;
+        totalLines_ = lines.size();
     }
     // 格式尚未就绪时不标记为已排版，下次格式可用后再构建。
     if (!formats.factory || !formats.lyric)
@@ -119,29 +137,66 @@ void LyricPanelRenderer::ensureRows(const LyricPanelTextFormats& formats,
     }
     if (lines.empty())
         return;
+    const int maxIndex = static_cast<int>(lines.size()) - 1;
     const int begin = std::max(0, first);
-    const int end = std::min(last, static_cast<int>(lines.size()) - 1);
+    const int end = std::min(last, maxIndex);
+    if (begin > end) {
+        rows_.clear();
+        windowBegin_ = 0;
+        return;
+    }
+    // 仅保留当前可视区前后固定边距内的文本布局，防止长篇曲目无界累积 IDWriteTextLayout。
+    const int keepBegin = std::max(0, begin - kLayoutKeepMarginRows);
+    const int keepEnd = std::min(maxIndex, end + kLayoutKeepMarginRows);
+    if (!rows_.empty()) {
+        const int oldEnd = windowBegin_ + static_cast<int>(rows_.size()) - 1;
+        if (oldEnd < keepBegin || windowBegin_ > keepEnd) {
+            rows_.clear();
+            windowBegin_ = 0;
+        } else {
+            while (!rows_.empty() && windowBegin_ < keepBegin) {
+                rows_.pop_front();
+                ++windowBegin_;
+            }
+            while (!rows_.empty() &&
+                   windowBegin_ + static_cast<int>(rows_.size()) - 1 > keepEnd) {
+                rows_.pop_back();
+            }
+        }
+    }
+    if (rows_.empty()) {
+        windowBegin_ = begin;
+        rows_.resize(static_cast<size_t>(end - begin + 1));
+    } else {
+        while (windowBegin_ > begin) {
+            rows_.emplace_front();
+            --windowBegin_;
+        }
+        while (windowBegin_ + static_cast<int>(rows_.size()) - 1 < end) {
+            rows_.emplace_back();
+        }
+    }
     for (int i = begin; i <= end; ++i) {
-        Row& row = rows_[static_cast<size_t>(i)];
+        Row& row = rows_[static_cast<size_t>(i - windowBegin_)];
         if (!row.built)
             buildRow(formats, lines[static_cast<size_t>(i)], row);
     }
     // 离开可视范围较远的行释放离屏模糊位图，限制常驻显存占用。
-    const int keepBegin = std::max(0, begin - kBitmapKeepMarginRows);
-    const int keepEnd = std::min(static_cast<int>(rows_.size()) - 1, end + kBitmapKeepMarginRows);
-    for (int i = 0; i < keepBegin; ++i)
-        rows_[static_cast<size_t>(i)].bitmap.Reset();
-    for (int i = keepEnd + 1; i < static_cast<int>(rows_.size()); ++i)
-        rows_[static_cast<size_t>(i)].bitmap.Reset();
+    const int bitmapKeepBegin = std::max(0, begin - kBitmapKeepMarginRows);
+    const int bitmapKeepEnd = std::min(maxIndex, end + kBitmapKeepMarginRows);
+    for (size_t idx = 0; idx < rows_.size(); ++idx) {
+        const int line = windowBegin_ + static_cast<int>(idx);
+        if (line < bitmapKeepBegin || line > bitmapKeepEnd)
+            rows_[idx].bitmap.Reset();
+    }
 }
 
 float LyricPanelRenderer::rowHeight(int line) const {
-    if (line < 0 || static_cast<size_t>(line) >= rows_.size() ||
-        !rows_[static_cast<size_t>(line)].built)
+    const Row* row = rowAt(line);
+    if (!row || !row->built)
         return lineHeight_;
-    const Row& row = rows_[static_cast<size_t>(line)];
-    const float primary = row.primary ? row.primaryHeight : lineHeight_;
-    return row.secondary ? primary + kSecondaryGapDip + row.secondaryHeight : primary;
+    const float primary = row->primary ? row->primaryHeight : lineHeight_;
+    return row->secondary ? primary + kSecondaryGapDip + row->secondaryHeight : primary;
 }
 
 bool LyricPanelRenderer::ensureBlurPipeline(ID2D1DeviceContext* rt) {
@@ -320,12 +375,12 @@ bool LyricPanelRenderer::drawRowBlurred(const LyricPanelRowDrawInput& input, Row
 
 void LyricPanelRenderer::drawRow(const LyricPanelRowDrawInput& input) {
     auto* rt = input.rt;
-    if (!rt || input.line < 0 || static_cast<size_t>(input.line) >= rows_.size() ||
-        input.opacity <= 0.0f)
+    if (!rt || input.opacity <= 0.0f)
         return;
-    Row& row = rows_[static_cast<size_t>(input.line)];
-    if (!row.built || (!row.primary && !row.secondary))
+    Row* rowPtr = rowAt(input.line);
+    if (!rowPtr || !rowPtr->built || (!rowPtr->primary && !rowPtr->secondary))
         return;
+    Row& row = *rowPtr;
     D2D1_MATRIX_3X2_F previous{};
     rt->GetTransform(&previous);
     const float anchorX = lyricPanelAnchorX(input.areaX, input.areaWidth, input.alignment);

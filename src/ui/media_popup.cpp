@@ -64,12 +64,14 @@ constexpr UINT_PTR kSongOverlayTimer = 12;
 constexpr UINT_PTR kVolumePanelTimer = 13;
 constexpr UINT_PTR kLyricPanelTimer = 14;
 constexpr UINT_PTR kLyricFollowTimer = 16;
+constexpr UINT_PTR kDeviceIdleTimer = 17;
 // 歌词面板与音量面板滚动的帧消息：由高精度定时器按显示器刷新率投递，只在滚动动画期间运行。
 constexpr UINT kPanelScrollFrameMessage = WM_APP + 1;
 constexpr UINT kShowDelayMs = 100;
 constexpr UINT kHideDelayMs = 180;
 constexpr UINT kOpenAnimationMs = 180;
 constexpr UINT kCloseAnimationMs = 140;
+constexpr UINT kDeviceIdleMs = 5000;
 constexpr UINT kCopyFeedbackMs = 900;
 constexpr float kSongTransitionTravelDip = 24.0f;
 constexpr float kCategoryTransitionMs = 240.0f;
@@ -292,6 +294,7 @@ struct MediaPopup::Impl {
     };
     PendingIdleScrollSync pendingIdleScrollSync_;
     uint64_t deviceGeneration = 0;
+    ULONGLONG deviceReleaseAt = 0;
     DockPet pet{DockPet::WalkMirror::Disabled};
     bool petVisible = true;
     // 宠物显隐改变标题/歌手区宽度，媒体文字渐隐画刷需按新宽度重建。
@@ -794,12 +797,19 @@ struct MediaPopup::Impl {
         materialNeedsApply = true;
     }
 
+    void cancelDeviceIdleRelease() {
+        if (hwnd)
+            KillTimer(hwnd, kDeviceIdleTimer);
+        deviceReleaseAt = 0;
+    }
+
     void releaseDrawingResources(const wchar_t* failure = nullptr,
                                  std::source_location caller = std::source_location::current()) {
         if (failure) {
             runtime_log::writef(L"[media-popup][render-failure] reason=%ls line=%u generation=%llu",
                                 failure, static_cast<unsigned>(caller.line()), renderer.deviceGeneration());
         }
+        cancelDeviceIdleRelease();
         releaseDeviceResources();
         idleScrollView.discardDeviceResources();
         renderer.discard();
@@ -899,16 +909,19 @@ struct MediaPopup::Impl {
         renderer.releaseAll();
     }
 
-    // 后端切换后重建设备链：隐藏时释放仍持有的设备，退场中直接隐藏；
+    // 后端切换后重建设备链：隐藏时释放仍持有的设备（含闲置计时器保留的设备），退场中直接隐藏；
     // 入场中先结束入场再重绘，避免剩余入场时间内卡片空白。
     void resetRenderDevice() {
         if (!visibility.visible()) {
-            if (deviceGeneration != 0)
+            if (deviceReleaseAt != 0 || deviceGeneration != 0) {
                 releaseDrawingResources();
+                runtime_log::writef(L"[ui][media-popup] device released for backend switch");
+            }
             return;
         }
         if (visibility.closing()) {
             hideImmediate();
+            releaseDrawingResources();
             return;
         }
         const bool wasOpening = visibility.opening();
@@ -3837,6 +3850,7 @@ struct MediaPopup::Impl {
     void showPopup() {
         if (!hwnd || !enabled || !available)
             return;
+        cancelDeviceIdleRelease();
         const auto showStarted = runtime_log::uiTimeMs();
         const bool wasVisible = visibility.visible();
         if (visibility.closing()) {
@@ -4016,6 +4030,7 @@ struct MediaPopup::Impl {
     }
 
     void hideImmediate() {
+        const bool wasVisible = visibility.visible();
         idleScrollOffset = idleScrollView.offset();
         idleScrollView.stop();
         idleScrollView.setVisible(false);
@@ -4057,10 +4072,23 @@ struct MediaPopup::Impl {
             return;
         killTimers();
         ShowWindow(hwnd, SW_HIDE);
-        resetRootVisual();
-        renderer.commit();
-        // 关闭动画已经结束；先隐藏窗口并撤除转场，再回收卡片专属资源。
-        releaseAll();
+        // 无可见画面时可能重复请求隐藏，不延后已经安排好的设备链空闲回收；
+        // 已经彻底释放过设备时也不再重复执行空释放与空提交。
+        if ((wasVisible || deviceGeneration != 0) && deviceReleaseAt == 0) {
+            resetRootVisual();
+            // 画面与合成表面立即回收；短时间连续开关复用设备链，闲置后再释放底层设备。
+            releaseDeviceResources();
+            idleScrollView.discardDeviceResources();
+            renderer.releaseWindowResources();
+            renderer.commit();
+        }
+        if (deviceGeneration != 0 && deviceReleaseAt == 0) {
+            deviceReleaseAt = GetTickCount64() + kDeviceIdleMs;
+            if (!SetTimer(hwnd, kDeviceIdleTimer, kDeviceIdleMs, nullptr)) {
+                deviceReleaseAt = 0;
+                releaseDrawingResources();
+            }
+        }
     }
 
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
@@ -4590,7 +4618,13 @@ struct MediaPopup::Impl {
         case WM_TIMER:
             if (idleScrollView.tick(wp))
                 return 0;
-            if (wp == kShowTimer) {
+            if (wp == kDeviceIdleTimer) {
+                if (!visibility.visible() && deviceReleaseAt != 0 &&
+                    GetTickCount64() >= deviceReleaseAt) {
+                    releaseDrawingResources();
+                    runtime_log::writef(L"[ui][media-popup] idle device released");
+                }
+            } else if (wp == kShowTimer) {
                 KillTimer(hwnd, kShowTimer);
                 if (anchorHover && opensOnHover())
                     showPopup();
@@ -4732,9 +4766,10 @@ struct MediaPopup::Impl {
             hideImmediate();
             return 0;
         case WM_DESTROY:
+            cancelDeviceIdleRelease();
             idleScrollView.reset();
             killTimers();
-            releaseDrawingResources();
+            releaseAll();
             hwnd = nullptr;
             return 0;
         }

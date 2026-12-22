@@ -1721,6 +1721,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumePopup_.hide();
         hideProgressPopup();
         mediaPopup.hideImmediate();
+        panelRows_.invalidate();
+        panelRows_.discardDeviceResources();
     }
 
     static TaskbarAnchorSpec normalizeAnchor(TaskbarAnchorSpec anchor) {
@@ -2751,8 +2753,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             volumePopup_.hide();
             hideProgressPopup();
         }
-        if (change.styleChanged)
+        if (change.styleChanged) {
             syncMediaPopupEnabled();
+            if (!isFloatingPanel()) {
+                panelRows_.invalidate();
+                panelRows_.discardDeviceResources();
+            }
+        }
         if (change.styleChanged || change.barScaleChanged || change.barSecondaryScaleChanged ||
             change.orientationChanged || change.panelScaleChanged) {
             resetLyricTransition();
@@ -4159,6 +4166,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
         }
         floating_.resetRuntime();
+        if (!isFloatingPanel()) {
+            panelRows_.invalidate();
+            panelRows_.discardDeviceResources();
+        }
         syncFloatingWindowStyle();
         syncFloatingIslandDock();
         syncFloatingPollTimer();
@@ -5940,9 +5951,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         deviceGeneration_ = 0;
     }
 
-    // 后端切换后主动换代：释放旧设备并重绘，并通知媒体卡片在其所属线程上重置设备。
+    // 后端切换后主动换代：释放旧设备并重绘，并通知媒体卡片与附着浮窗重置设备。
     void resetRenderDevice() {
         discardDeviceResources();
+        volumePopup_.resetRenderDevice();
+        progressPopup_.resetRenderDevice();
         requestInvalidation(RenderInvalidation::Paint);
         requestFrameAndFlush();
         mediaPopup.resetRenderDevice();
