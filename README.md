@@ -180,7 +180,7 @@ git push origin v2.7.0
 
 | 系统 | 支持情况 | 测试版本 |
 | --- | --- | --- |
-| Windows 10 x64 | 核心功能基本可用；任务栏防遮挡存在兼容性问题；沉浸模式与 Dock 模式尚未在 Windows 10 22H2 实机验证；频谱要求 Windows 10 2004 及以上 | Windows 10 22H2 |
+| Windows 10 x64 | 核心功能基本可用；已加入经典任务栏兜底避让探测（待 Windows 10 22H2 实机验证）；沉浸模式与 Dock 模式尚未在 Windows 10 22H2 实机验证；频谱要求 Windows 10 2004 及以上 | Windows 10 22H2 |
 | Windows 11 x64 | 支持任务栏歌词与自动避让 | Windows 11 25H2（OS build 26200.9168） |
 | Windows 11 26H2 x64 | 支持上、下、左、右四边任务栏；左右侧使用竖向歌词布局 | OS build 26300.9278 ~ 29695.1001 |
 
@@ -192,7 +192,7 @@ git push origin v2.7.0
 
 ### UI Automation 注意事项
 
-Windows 10 22H2 的任务栏 UI Automation 树与 Windows 11 不完全一致。程序的任务栏防遮挡会在后台通过 `TaskbarFrame` 的 UI Automation 子树读取开始、搜索、任务视图和应用按钮的矩形；在 Windows 10 上可能无法完整读取这些元素，因此自动避让可能漏掉搜索或应用图标等占用区，出现歌词与任务栏按钮重叠、压缩或自动隐藏不符合预期的情况。
+Windows 10 22H2 的任务栏 UI Automation 树与 Windows 11 不完全一致。程序的任务栏防遮挡会优先在后台通过 `TaskbarFrame` 的 UI Automation 子树读取开始、搜索、任务视图和应用按钮的矩形；当该路径未返回有效按钮时，会自动回退到经典 Win32 任务栏子窗口层级（枚举直接可见控件与工具栏，并对 `ReBarWindow32` / `WorkerW` 下的 `MSTaskListWClass` 读取实际应用按钮矩形）推导安全空闲区。该兜底路径尚未在 Windows 10 22H2 实机复测，在特殊工具栏布局或自定义任务栏环境下仍可能存在偏差。
 
 该限制主要影响任务栏防遮挡；沉浸模式的歌词、播放控件、完整托盘菜单与让出任务栏交互，以及 Dock 模式的 Windows AppBar 工作区不使用这条 UI Automation 查找链。
 
