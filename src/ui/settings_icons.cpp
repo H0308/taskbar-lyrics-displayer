@@ -942,6 +942,23 @@ void draw(ID2D1RenderTarget* target, Kind kind, const D2D1_RECT_F& bounds, ID2D1
         c.line(4.7f, 15.3f, 5.9f, 14.1f);
         c.line(15.3f, 15.3f, 14.1f, 14.1f);
         break;
+    case Kind::LiquidFill:
+        // 水滴外轮廓加底部柔和液面填充，表达逐字液态浸润填充。
+        c.curve({pt(10.0f, 2.6f), pt(12.2f, 6.2f), pt(15.6f, 9.2f), pt(15.6f, 12.2f),
+                 pt(15.6f, 15.3f), pt(13.1f, 17.5f), pt(10.0f, 17.5f), pt(6.9f, 17.5f),
+                 pt(4.4f, 15.3f), pt(4.4f, 12.2f), pt(4.4f, 9.2f), pt(7.8f, 6.2f),
+                 pt(10.0f, 2.6f)});
+        c.path(true, true, [&](ID2D1GeometrySink* sink, D2D1_FIGURE_BEGIN begin) {
+            sink->BeginFigure(c.point(5.4f, 12.4f), begin);
+            sink->AddBezier(D2D1::BezierSegment(c.point(7.8f, 10.6f), c.point(11.8f, 13.8f),
+                                                c.point(14.6f, 12.0f)));
+            sink->AddBezier(D2D1::BezierSegment(c.point(14.6f, 14.9f), c.point(12.6f, 16.5f),
+                                                c.point(10.0f, 16.5f)));
+            sink->AddBezier(D2D1::BezierSegment(c.point(7.4f, 16.5f), c.point(5.4f, 15.0f),
+                                                c.point(5.4f, 12.4f)));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        break;
     case Kind::DepthBlur:
         // 中央焦点行清晰实心，上下远离焦点的歌词行呈虚化散点，呼应歌词面板景深模糊。
         c.fillRounded(3.0f, 8.8f, 17.0f, 11.2f, 1.2f);

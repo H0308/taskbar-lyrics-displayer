@@ -351,6 +351,43 @@ void SettingsArtwork::drawLyricEffectArtwork(fluent::FluentDialogSurface::Painte
             if (popped)
                 rt->SetTransform(previous);
         }
+    } else if (effect == LyricEffect::LiquidFill) {
+        painter.drawText(L"听见音乐", format, textRect, tone(p.textSecondary, 0.42f));
+        const D2D1_GRADIENT_STOP stops[] = {
+            {0.00f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)},
+            {0.45f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.85f)},
+            {0.72f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.25f)},
+            {1.00f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f)},
+        };
+        ID2D1GradientStopCollection* collection = nullptr;
+        ID2D1LinearGradientBrush* mask = nullptr;
+        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, _countof(stops), &collection)) &&
+            collection) {
+            rt->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - 10.0f, cy + 6.0f),
+                                                    D2D1::Point2F(cx + 12.0f, cy - 6.0f)),
+                collection, &mask);
+            collection->Release();
+        }
+        ID2D1Layer* layer = nullptr;
+        if (mask && SUCCEEDED(rt->CreateLayer(&layer)) && layer) {
+            rt->PushLayer(D2D1::LayerParameters(panel, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                D2D1::Matrix3x2F::Identity(), 1.0f, mask),
+                          layer);
+            painter.drawText(L"听见音乐", format, textRect, tone(p.accent, 0.92f));
+            rt->PopLayer();
+            layer->Release();
+            mask->Release();
+        } else {
+            if (layer)
+                layer->Release();
+            if (mask)
+                mask->Release();
+            rt->PushAxisAlignedClip(D2D1::RectF(panel.left, panel.top, cx + 2.0f, panel.bottom),
+                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            painter.drawText(L"听见音乐", format, textRect, tone(p.accent, 0.92f));
+            rt->PopAxisAlignedClip();
+        }
     } else {
         painter.drawText(L"听见音乐", format, textRect, tone(p.accent, 0.82f));
     }

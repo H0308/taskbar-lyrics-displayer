@@ -17,6 +17,8 @@ struct LyricTextDrawContext {
     bool playedGradient = false;
     COLORREF playedColor = RGB(49, 194, 124);
     ID2D1Brush* playedTextBrush = nullptr;
+    bool liquidFill = false;
+    float liquidPhase = 0.0f;
 };
 
 // 独占文字离屏缓存、渐隐画刷和裁剪层；输入只在当前同步绘制期间借用。
@@ -83,9 +85,12 @@ private:
                                                    float band, bool atTop);
     ID2D1LinearGradientBrush* verticalBorrowFadeBrush(const LyricTextDrawContext& context,
                                                       float edgeY, float extend, bool atTop);
+    ID2D1LinearGradientBrush* ensureLiquidMaskBrush(const LyricTextDrawContext& context);
     LyricTextEffectsCache textEffectsCache_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> playedGradientBrush_;
     COLORREF playedGradientColor_ = 0;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> lyricEdgeFadeBrush_, lyricRightFadeBrush_;
     Microsoft::WRL::ComPtr<ID2D1Layer> lyricEdgeFadeLayer_, lyricRightFadeLayer_;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> liquidMaskBrush_;
+    Microsoft::WRL::ComPtr<ID2D1Layer> liquidLayer_;
 };

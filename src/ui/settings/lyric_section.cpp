@@ -244,7 +244,8 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     builder.addHeader(L"歌词特效");
     const wchar_t* lyricEffectNames[kLyricEffectCount] = {L"星尘跟唱", L"跟唱流光", L"笔触下划线",
                                                           L"字间涟漪", L"逐字浮波", L"",
-                                                          L"长音辉光", L"唱词聚光", L"逐字弹入"};
+                                                          L"长音辉光", L"唱词聚光", L"逐字弹入",
+                                                          L"逐字液态填充"};
     const wchar_t* lyricEffectHints[kLyricEffectCount] = {
         kStardustHint,
         L"需要逐字歌词，作用于当前演唱行。",
@@ -254,7 +255,8 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         L"",
         L"需要逐字歌词，长音演唱时亮起柔光。",
         L"需要逐字歌词，柔光随演唱进度移动。",
-        L"仅横向逐字歌词，与逐字浮波互斥；竖向任务栏中暂停。"};
+        L"仅横向逐字歌词，与逐字浮波互斥；竖向任务栏中暂停。",
+        L"需要逐字歌词，已唱与未唱前沿以柔和倾斜液面羽化推进。"};
     for (int i = 0; i < kLyricEffectCount; ++i) {
         if (lyricEffectRetired(i))
             continue;
@@ -473,6 +475,7 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
     case kIdLyricEffectFirst + 6:
     case kIdLyricEffectFirst + 7:
     case kIdLyricEffectFirst + 8:
+    case kIdLyricEffectFirst + 9:
         row->checked = !row->checked;
         state.lyricEffects = withLyricEffect(state.lyricEffects,
             static_cast<LyricEffect>(row->id - kIdLyricEffectFirst), row->checked);

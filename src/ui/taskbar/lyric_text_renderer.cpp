@@ -156,6 +156,32 @@ LyricTextRenderer::verticalBorrowFadeBrush(const LyricTextDrawContext& context, 
     return brush;
 }
 
+ID2D1LinearGradientBrush*
+LyricTextRenderer::ensureLiquidMaskBrush(const LyricTextDrawContext& context) {
+    if (liquidMaskBrush_.Get())
+        return liquidMaskBrush_.Get();
+    auto* rt = context.target;
+    if (!rt)
+        return nullptr;
+    // S 曲线五停靠点不透明度渐变，使已唱与未唱前沿呈柔和液态漫延过渡。
+    const D2D1_GRADIENT_STOP stops[5] = {
+        {0.00f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)},
+        {0.25f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.84f)},
+        {0.50f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.50f)},
+        {0.75f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f)},
+        {1.00f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f)},
+    };
+    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+    if (FAILED(rt->CreateGradientStopCollection(stops, _countof(stops),
+                                                collection.GetAddressOf())) ||
+        !collection)
+        return nullptr;
+    const HRESULT hr = rt->CreateLinearGradientBrush(
+        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.0f, 0.0f), D2D1::Point2F(1.0f, 0.0f)),
+        D2D1::BrushProperties(), collection.Get(), liquidMaskBrush_.ReleaseAndGetAddressOf());
+    return FAILED(hr) ? nullptr : liquidMaskBrush_.Get();
+}
+
 void LyricTextRenderer::drawScrollingText(const LyricTextDrawContext& context,
                                           IDWriteTextLayout* layout, float textW, float textH,
                                           float areaW, float x, float y, float offset,
@@ -327,15 +353,49 @@ void LyricTextRenderer::drawScrollingText(const LyricTextDrawContext& context,
                 drawText(D2D1::Point2F(bases[i], y), gradient);
             gradient->SetOpacity(previous);
         }
-        // 逐字高亮层：裁剪到填充进度
+        // 逐字高亮层：液态填充使用带微倾角与柔波的 S 曲线羽化遮罩，其余走硬边界裁剪。
         if (karaokeBrush && karaokeX > 0.0f) {
-            rt->PushAxisAlignedClip(D2D1::RectF(bases[0], y - wavePad, bases[0] + karaokeX,
-                                              y + textH + wavePad),
-                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            drawText(D2D1::Point2F(bases[0], y),
-                     playedBrush(context, karaokeBrush, D2D1::Point2F(0.0f, y + textH),
-                                 D2D1::Point2F(0.0f, y)));
-            rt->PopAxisAlignedClip();
+            auto* fillBrush = playedBrush(context, karaokeBrush, D2D1::Point2F(0.0f, y + textH),
+                                          D2D1::Point2F(0.0f, y));
+            ID2D1LinearGradientBrush* liquidMask =
+                context.liquidFill && liquidLayer_.Get() && textW > 0.0f
+                    ? ensureLiquidMaskBrush(context)
+                    : nullptr;
+            if (liquidMask) {
+                const float progress = std::clamp(karaokeX / textW, 0.0f, 1.0f);
+                if (progress >= 0.999f) {
+                    drawText(D2D1::Point2F(bases[0], y), fillBrush);
+                } else {
+                    const float feather = std::clamp(context.fontSize * 0.55f, 7.0f, 16.0f);
+                    // 进度 0 时羽化带完全位于首字左侧，进度 1 时完全越过末字，起止边界精准对齐。
+                    const float center =
+                        bases[0] - feather * 0.5f + progress * (textW + feather);
+                    const float cy = y + textH * 0.5f;
+                    // 负纵向差使等值线左下向右上倾斜，视觉上底部略领先顶部浸润推进。
+                    const float tilt = std::clamp(textH * 0.22f, 2.5f, 6.0f) +
+                                       std::sin(context.liquidPhase * 3.2f) * 1.2f;
+                    liquidMask->SetStartPoint(D2D1::Point2F(center - feather * 0.5f, cy + tilt));
+                    liquidMask->SetEndPoint(D2D1::Point2F(center + feather * 0.5f, cy - tilt));
+                    const float maxRight =
+                        std::min(bases[0] + textW + 2.0f, center + feather * 0.5f + std::abs(tilt) + 4.0f);
+                    const D2D1_RECT_F liquidBounds = D2D1::RectF(
+                        bases[0] - 1.0f, y - wavePad, std::max(bases[0], maxRight),
+                        y + textH + wavePad);
+                    rt->PushLayer(D2D1::LayerParameters1(liquidBounds, nullptr,
+                                                         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                         D2D1::Matrix3x2F::Identity(), 1.0f,
+                                                         liquidMask),
+                                  liquidLayer_.Get());
+                    drawText(D2D1::Point2F(bases[0], y), fillBrush);
+                    rt->PopLayer();
+                }
+            } else {
+                rt->PushAxisAlignedClip(D2D1::RectF(bases[0], y - wavePad, bases[0] + karaokeX,
+                                                    y + textH + wavePad),
+                                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                drawText(D2D1::Point2F(bases[0], y), fillBrush);
+                rt->PopAxisAlignedClip();
+            }
         }
     };
     if (!pop) {
@@ -602,10 +662,41 @@ void LyricTextRenderer::drawVerticalScrollingText(
         const float top = bases[0];
         const float bottom = bases[0] + textH * progress;
         if (bottom > top) {
-            rt->PushAxisAlignedClip(D2D1::RectF(x, top, x + textW, bottom),
-                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            drawPlayed(bases[0], karaokeBrush);
-            rt->PopAxisAlignedClip();
+            ID2D1LinearGradientBrush* liquidMask =
+                context.liquidFill && liquidLayer_.Get() && textH > 0.0f
+                    ? ensureLiquidMaskBrush(context)
+                    : nullptr;
+            if (liquidMask) {
+                if (progress >= 0.999f) {
+                    drawPlayed(bases[0], karaokeBrush);
+                } else {
+                    const float feather = std::clamp(context.fontSize * 0.55f, 7.0f, 16.0f);
+                    const float centerY =
+                        bases[0] - feather * 0.5f + progress * (textH + feather);
+                    const float cx = x + textW * 0.5f;
+                    const float tilt = std::clamp(textW * 0.18f, 1.8f, 4.5f) +
+                                       std::sin(context.liquidPhase * 3.2f) * 0.9f;
+                    liquidMask->SetStartPoint(D2D1::Point2F(cx - tilt, centerY - feather * 0.5f));
+                    liquidMask->SetEndPoint(D2D1::Point2F(cx + tilt, centerY + feather * 0.5f));
+                    const float maxBottom =
+                        std::min(bases[0] + textH + 2.0f, centerY + feather * 0.5f + std::abs(tilt) + 4.0f);
+                    const D2D1_RECT_F liquidBounds =
+                        D2D1::RectF(x - 1.0f, top - 1.0f, x + textW + 1.0f,
+                                    std::max(top, maxBottom));
+                    rt->PushLayer(D2D1::LayerParameters1(liquidBounds, nullptr,
+                                                         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                         D2D1::Matrix3x2F::Identity(), 1.0f,
+                                                         liquidMask),
+                                  liquidLayer_.Get());
+                    drawPlayed(bases[0], karaokeBrush);
+                    rt->PopLayer();
+                }
+            } else {
+                rt->PushAxisAlignedClip(D2D1::RectF(x, top, x + textW, bottom),
+                                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                drawPlayed(bases[0], karaokeBrush);
+                rt->PopAxisAlignedClip();
+            }
         }
     }
     drawOverlay(true);
@@ -718,6 +809,7 @@ void LyricTextRenderer::drawVerticalLyricParts(
 void LyricTextRenderer::createDeviceResources(ID2D1DeviceContext* target) {
     target->CreateLayer(lyricEdgeFadeLayer_.ReleaseAndGetAddressOf());
     target->CreateLayer(lyricRightFadeLayer_.ReleaseAndGetAddressOf());
+    target->CreateLayer(liquidLayer_.ReleaseAndGetAddressOf());
 }
 void LyricTextRenderer::discardDeviceResources() {
     textEffectsCache_.clear();
@@ -726,4 +818,6 @@ void LyricTextRenderer::discardDeviceResources() {
     lyricRightFadeBrush_.Reset();
     lyricEdgeFadeLayer_.Reset();
     lyricRightFadeLayer_.Reset();
+    liquidMaskBrush_.Reset();
+    liquidLayer_.Reset();
 }

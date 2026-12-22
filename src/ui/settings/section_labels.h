@@ -265,6 +265,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Spotlight;
     case kIdLyricEffectFirst + 8:
         return Kind::PopIn;
+    case kIdLyricEffectFirst + 9:
+        return Kind::LiquidFill;
     case kIdSecondaryOn:
     case kIdAiSecondaryEnabled:
         return Kind::Translate;

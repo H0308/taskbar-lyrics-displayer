@@ -8048,6 +8048,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     LyricTextDrawContext lyricTextContext(IDWriteTextLayout* layout) {
+        const bool liquidFill =
+            scene_ == DisplayScene::Lyrics && !isMinimalMode() &&
+            (lyricEffects_ & lyricEffectBit(LyricEffect::LiquidFill)) != 0;
+        const float liquidPhase =
+            clientAnimations_ ? static_cast<float>(positionMs_ % 60000LL) * 0.001f : 0.0f;
         return {drawTarget(),
                 &typesetter_.resources(),
                 lyricEffectsRenderer_,
@@ -8060,7 +8065,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 lyricEffects_,
                 scene_ == DisplayScene::Lyrics && appearance_ && appearance_->lyricPlayedGradient,
                 lyricColor_,
-                brushLyric_.Get()};
+                brushLyric_.Get(),
+                liquidFill,
+                liquidPhase};
     }
 
     void drawScrollingText(IDWriteTextLayout* layout, float textW, float textH, float areaW,
