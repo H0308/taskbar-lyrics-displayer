@@ -211,8 +211,8 @@ HRESULT addEaseOutCubic(IDCompositionAnimation* animation, double duration, floa
 
 } // namespace
 
-CompositionRenderer::CompositionRenderer(bool contentAboveChildren)
-    : contentAboveChildren_(contentAboveChildren) {}
+CompositionRenderer::CompositionRenderer(bool contentAboveChildren, bool surfaceStaging)
+    : contentAboveChildren_(contentAboveChildren), surfaceStaging_(surfaceStaging) {}
 
 CompositionRenderer::~CompositionRenderer() {
     releaseAll();
@@ -456,6 +456,7 @@ void CompositionRenderer::syncTextRendering(HMONITOR monitor) {
 }
 
 void CompositionRenderer::prepareSurfaceContext(ID2D1DeviceContext* dc) const {
+    dc->SetUnitMode(D2D1_UNIT_MODE_DIPS);
     dc->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
     graphics::inheritTextRendering(dc_, dc);
 }
@@ -562,6 +563,46 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
         if (update.right <= update.left || update.bottom <= update.top)
             return nullptr;
     }
+    if (surfaceStaging_ && !updateRect) {
+        if (!dc_)
+            return nullptr;
+        if (!surfaceStagingBmp_ || surfaceStagingWidth_ != width ||
+            surfaceStagingHeight_ != height || surfaceStagingDpi_ != dpi_) {
+            dc_->SetTarget(nullptr);
+            if (surfaceStagingBmp_) {
+                surfaceStagingBmp_->Release();
+                surfaceStagingBmp_ = nullptr;
+            }
+            surfaceStagingWidth_ = 0;
+            surfaceStagingHeight_ = 0;
+            surfaceStagingDpi_ = 0;
+            const auto props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_TARGET,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                static_cast<float>(dpi_), static_cast<float>(dpi_));
+            const HRESULT bmpHr = dc_->CreateBitmap(
+                D2D1::SizeU(static_cast<UINT>(width), static_cast<UINT>(height)), nullptr, 0,
+                &props, &surfaceStagingBmp_);
+            if (FAILED(bmpHr) || !surfaceStagingBmp_) {
+                runtime_log::writef(L"[dcomp] surface staging bitmap create failed: 0x%08X",
+                                    static_cast<unsigned>(bmpHr));
+                discard();
+                return nullptr;
+            }
+            surfaceStagingWidth_ = width;
+            surfaceStagingHeight_ = height;
+            surfaceStagingDpi_ = dpi_;
+        }
+        dc_->SetTarget(surfaceStagingBmp_);
+        dc_->SetUnitMode(D2D1_UNIT_MODE_DIPS);
+        dc_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+        dc_->BeginDraw();
+        dc_->SetTransform(D2D1::Matrix3x2F::Identity());
+        dc_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        surfaceClipPushed_ = false;
+        surfaceDrawStaged_ = true;
+        return dc_;
+    }
     POINT offset{};
     ID2D1DeviceContext* dc = nullptr;
     const HRESULT hr = surface_->BeginDraw(updateRect ? &update : nullptr,
@@ -580,6 +621,7 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
     dc->SetTransform(D2D1::Matrix3x2F::Translation((offset.x - update.left) / scale,
                                                    (offset.y - update.top) / scale));
     surfaceClipPushed_ = false;
+    surfaceDrawStaged_ = false;
     if (updateRect) {
         dc->PushAxisAlignedClip(D2D1::RectF(update.left / scale, update.top / scale,
                                             update.right / scale, update.bottom / scale),
@@ -593,6 +635,43 @@ ID2D1DeviceContext* CompositionRenderer::beginSurfaceDraw(HWND hwnd, int width, 
 bool CompositionRenderer::endSurfaceDraw(ID2D1DeviceContext* dc) {
     if (!dc)
         return false;
+    if (std::exchange(surfaceDrawStaged_, false)) {
+        const HRESULT drawHr = dc->EndDraw();
+        dc->SetTarget(nullptr);
+        if (FAILED(drawHr) || !surface_ || !surfaceStagingBmp_) {
+            discard();
+            return false;
+        }
+        POINT offset{};
+        ID2D1DeviceContext* surfaceDc = nullptr;
+        const HRESULT beginHr = surface_->BeginDraw(
+            nullptr, __uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&surfaceDc), &offset);
+        if (FAILED(beginHr) || !surfaceDc) {
+            if (surfaceDc)
+                surfaceDc->Release();
+            runtime_log::writef(L"[dcomp] surface staging BeginDraw failed: 0x%08X",
+                                static_cast<unsigned>(beginHr));
+            discard();
+            return false;
+        }
+        surfaceDc->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+        surfaceDc->SetTransform(D2D1::Matrix3x2F::Identity());
+        surfaceDc->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        const D2D1_RECT_F dest = D2D1::RectF(
+            static_cast<float>(offset.x), static_cast<float>(offset.y),
+            static_cast<float>(offset.x + width_), static_cast<float>(offset.y + height_));
+        surfaceDc->DrawBitmap(surfaceStagingBmp_, &dest, 1.0f,
+                              D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        // 还原单位模式，避免 DirectComposition 内部复用上下文时影响其他表面绘制。
+        surfaceDc->SetUnitMode(D2D1_UNIT_MODE_DIPS);
+        const HRESULT endHr = surface_->EndDraw();
+        surfaceDc->Release();
+        if (FAILED(endHr)) {
+            discard();
+            return false;
+        }
+        return visual_ && SUCCEEDED(visual_->SetContent(surface_));
+    }
     if (std::exchange(surfaceClipPushed_, false))
         dc->PopAxisAlignedClip();
     const HRESULT hr = surface_ ? surface_->EndDraw() : E_UNEXPECTED;
@@ -1896,6 +1975,11 @@ void CompositionRenderer::releaseWindowResources() {
     release(target_);
     release(swapchain_);
     release(surface_);
+    release(surfaceStagingBmp_);
+    surfaceStagingWidth_ = 0;
+    surfaceStagingHeight_ = 0;
+    surfaceStagingDpi_ = 0;
+    surfaceDrawStaged_ = false;
     hwnd_ = nullptr;
     width_ = 0;
     height_ = 0;

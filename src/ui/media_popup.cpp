@@ -282,7 +282,9 @@ struct MediaPopup::Impl {
     bool idleIconsDirty = true;
     std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> idleIconBitmaps;
 
-    CompositionRenderer renderer{false};
+    // 媒体卡片在宠物或凝光开启时会高频整面重绘，启用固定原点离屏暂存位图，
+    // 避免 IDCompositionSurface 图集偏移每帧变化引起非整数 DPI 下的文字抖动。
+    CompositionRenderer renderer{false, true};
     fluent::CompositedScrollView idleScrollView;
     struct PendingIdleScrollSync {
         enum class Action { None, Hide, Show } action = Action::None;

@@ -64,8 +64,9 @@ void drawText(ID2D1DeviceContext* rt, const std::wstring& text, IDWriteTextForma
 
     if (text.empty() || !format || !brush)
         return;
+    // 与滚动标题及转场层保持一致的连续基线，避免默认垂直像素吸附引起交接跳位。
     rt->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format, rect, brush,
-                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                  D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
 }
 
 void drawScrollingText(const PagePaintContext& context, ID2D1DeviceContext* rt,
