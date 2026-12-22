@@ -74,6 +74,7 @@ struct TaskbarAppearance {
     bool platformIconVisible{};
     bool contextMenuEnabled{};
     bool petVisible = true;
+    bool petEmbeddedVisible = false;
     struct FontColors {
         COLORREF played{};
         COLORREF unplayed{};

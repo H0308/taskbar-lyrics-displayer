@@ -458,8 +458,15 @@ void SettingsSections::handleCommand(int id, int option) {
     case kIdPetVisible:
         row->checked = !row->checked;
         state.petVisible = row->checked;
+        updatePetRowsEnabled();
         if (actions.onPetVisible)
             actions.onPetVisible(row->checked);
+        break;
+    case kIdPetEmbeddedVisible:
+        row->checked = !row->checked;
+        state.petEmbeddedVisible = row->checked;
+        if (actions.onPetEmbeddedVisible)
+            actions.onPetEmbeddedVisible(row->checked);
         break;
     case kIdTaskbarViewMode:
         if ((row->selected == 0 && !state.editingMonitorHasTaskbar) ||

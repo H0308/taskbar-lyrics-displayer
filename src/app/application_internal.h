@@ -734,6 +734,7 @@ private:
     void applyTaskbarContextMenu(bool on);
 
     void applyPetVisible(bool on);
+    void applyPetEmbeddedVisible(bool on);
 
     void applyHoverControlStyle(int style);
 

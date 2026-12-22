@@ -534,6 +534,14 @@ void SettingsSections::syncDisplayRows(const SettingsState& s) {
         row->checked = s.taskbarContextMenu;
     if (auto* row = findRow(kIdPetVisible))
         row->checked = s.petVisible;
+    if (auto* row = findRow(kIdPetEmbeddedVisible))
+        row->checked = s.petEmbeddedVisible;
+    updatePetRowsEnabled();
+}
+
+void SettingsSections::updatePetRowsEnabled() {
+    if (auto* row = findRow(kIdPetEmbeddedVisible))
+        row->enabled = state.petVisible;
 }
 
 void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {

@@ -110,6 +110,7 @@ struct AppSettings {
     ResourcePlacement dockResourcePlacement_ = ResourcePlacement::End; // 仅内嵌模式生效
     bool taskbarContextMenuEnabled_ = true;
     bool petVisible_ = true; // 沉浸、Dock 任务栏与媒体卡片中的伴听宠物
+    bool petEmbeddedVisible_ = false; // 内嵌模式任务栏歌词最右侧的伴听宠物，需同时开启 petVisible_
     bool hoverPlaybackControls_ = true;
     HoverControlStyle hoverControlStyle_ = HoverControlStyle::Inline;
     InlineControlDisplayMode inlineControlDisplayMode_ = InlineControlDisplayMode::Hover;

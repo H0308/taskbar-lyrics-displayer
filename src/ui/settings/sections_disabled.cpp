@@ -214,6 +214,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     switch (id) {
     case kIdPickUiFont:
         return requireOption(kIdUiFontSource, L"独立选择");
+    case kIdPetEmbeddedVisible:
+        return requireOn(kIdPetVisible);
     case kIdSongInfo:
     case kIdAlbumCover:
         return !monitorActive ? requireOn(kIdMonitorEnabled) : floatingBarCover();

@@ -197,6 +197,7 @@ constexpr float kImmersiveSpectrumClockGap = 10.0f;
 constexpr float kDockResourceZoneGap = 10.0f;
 constexpr float kDockResourceRightPadding = 3.0f;
 constexpr float kDockPetSeatW = 42.0f;
+constexpr float kEmbeddedPetSeatW = 44.0f;
 constexpr float kPetLaneMinWidthDip = 44.0f;
 
 // 读取注册表 DWORD，失败返回默认值
@@ -522,6 +523,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             contextMenuEnabled_ = value.contextMenuEnabled;
         if (!appearance_ || appearance_->petVisible != value.petVisible)
             setPetVisible(value.petVisible);
+        if (!appearance_ || appearance_->petEmbeddedVisible != value.petEmbeddedVisible)
+            setPetEmbeddedVisible(value.petEmbeddedVisible);
         if (!appearance_ || appearance_->fontColors != value.fontColors)
             setFontColors(value.fontColors.played, value.fontColors.unplayed,
                           value.fontColors.unplayedAlphaPct, value.fontColors.secondary,
@@ -869,6 +872,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     DockPet dockPet_;
     // 用户是否显示伴听宠物；关闭时歌词区不再为宠物预留座位。
     bool petVisible_ = true;
+    // 用户是否在内嵌模式显示伴听宠物，需同时开启 petVisible_。
+    bool petEmbeddedVisible_ = false;
+    // 最近一次内嵌定位是否容得下宠物座位；只由 calculateWindowPlacement 写入。
+    bool embeddedPetSeat_ = false;
     // 伴听宠物已见到的曲目（title|artist），用于检测"播放中切歌"并触发雀跃。
     std::wstring dockPetTrack_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dragPreviewStroke_;
@@ -1092,6 +1099,29 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     float embeddedResourceRightExtra() const {
         return embeddedResourceVisible() && !embeddedResourceAtStart() ? embeddedResourceExtra()
                                                                        : 0.0f;
+    }
+
+    // 内嵌宠物只在横向标准高度任务栏上显示，极简模式下不预留座位。
+    bool embeddedPetAllowed() const {
+        return petVisible_ && petEmbeddedVisible_ && viewMode_ == TaskbarViewMode::Embedded &&
+               !isVerticalTaskbar() && compactTaskbarHeight_ <= 0.0f && !isMinimalMode();
+    }
+
+    // 宠物座位是窗口最右端的最后一项，位于资源区或频谱之后。
+    float embeddedPetSeatW() const {
+        return embeddedPetSeat_ && embeddedPetAllowed() ? kEmbeddedPetSeatW : 0.0f;
+    }
+
+    float embeddedTrailingExtra() const {
+        return embeddedResourceRightExtra() + embeddedPetSeatW();
+    }
+
+    void setEmbeddedPetSeat(bool on) {
+        if (embeddedPetSeat_ == on)
+            return;
+        embeddedPetSeat_ = on;
+        requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Text) |
+                            toMask(RenderInvalidation::Paint));
     }
 
     bool expandedControlVisible(int index) const {
@@ -2821,13 +2851,32 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         taskbar_detail::PlacementInput input;
         if (!buildEmbeddedPlacementInput(input, anchor_)) {
+            setEmbeddedPetSeat(false);
             if (updateStatus && (probeReady_ || allowOverlap_))
                 syncAvailableAnchorOptions(input, placement, TaskbarPlacementStatus::Unavailable);
             return finishStatus(TaskbarPlacementStatus::Unavailable);
         }
-        const TaskbarPlacementStatus status = taskbar_detail::calculatePlacement(input, placement);
+        TaskbarPlacementStatus status = taskbar_detail::calculatePlacement(input, placement);
+        const WindowPlacement basePlacement = placement;
+        const TaskbarPlacementStatus baseStatus = status;
+        // 宠物座位只追加到最大长度：原有布局放满后仍有余量才显示，否则保持原有宽度并隐藏宠物。
+        bool petSeat = false;
+        if (embeddedPetAllowed() && placementAvailable(status) &&
+            placement.width >= input.maxMajor) {
+            taskbar_detail::PlacementInput seatInput = input;
+            seatInput.maxMajor += (int)std::lround(kEmbeddedPetSeatW * scale());
+            WindowPlacement seatPlacement;
+            const TaskbarPlacementStatus seatStatus =
+                taskbar_detail::calculatePlacement(seatInput, seatPlacement);
+            if (placementAvailable(seatStatus) && seatPlacement.width >= seatInput.maxMajor) {
+                placement = seatPlacement;
+                status = seatStatus;
+                petSeat = true;
+            }
+        }
+        setEmbeddedPetSeat(petSeat);
         if (updateStatus && (probeReady_ || allowOverlap_))
-            syncAvailableAnchorOptions(input, placement, status);
+            syncAvailableAnchorOptions(input, basePlacement, baseStatus);
         if (!updateStatus)
             return status;
         updateSpectrumPlacementStatus(status, spectrumPlacementFor(input, status));
@@ -4780,7 +4829,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 : dockResourceZoneW(hostW);
         const float resourceX = embeddedResourceAtStart()
                                     ? kDockResourceRightPadding
-                                    : hostW - resourceW - kDockResourceRightPadding;
+                                    : hostW - resourceW - kDockResourceRightPadding -
+                                          embeddedPetSeatW();
         return D2D1::RectF(resourceX, 0.0f, resourceX + resourceW, hostH);
     }
 
@@ -4861,7 +4911,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     float rightSideExtraForScene(DisplayScene scene, float hostW = -1.0f) const {
-        return spectrumExtraForScene(scene, hostW) - embeddedResourceLeftOffset();
+        return trailingExtraForScene(scene, hostW) - embeddedResourceLeftOffset();
+    }
+
+    // 布局使用的右侧固定区：在频谱与资源区之外再加上内嵌宠物座位；定位长度不含座位。
+    float trailingExtraForScene(DisplayScene scene, float hostW = -1.0f) const {
+        return spectrumExtraForScene(scene, hostW) + embeddedPetSeatW();
     }
 
     bool sceneUsesCompactWidth(DisplayScene scene) const {
@@ -4992,8 +5047,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                 brushText_.Get(), x, h, width);
     }
 
+    bool dockPetHostActive() const {
+        return horizontalImmersiveMode() || embeddedPetSeatW() > 0.0f;
+    }
+
     DockPetMode dockPetMode() const {
-        if (!petVisible_ || !horizontalImmersiveMode() || !isSessionVisible() || isMinimalMode() ||
+        if (!petVisible_ || !dockPetHostActive() || !isSessionVisible() || isMinimalMode() ||
             isStoppedMode())
             return DockPetMode::Hidden;
         if (scene_ == DisplayScene::Idle)
@@ -5012,6 +5071,24 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Text) |
                             toMask(RenderInvalidation::Paint));
+        if (viewMode_ == TaskbarViewMode::Embedded && petEmbeddedVisible_)
+            adjustPosition();
+        requestFrameAndFlush();
+    }
+
+    void setPetEmbeddedVisible(bool on) {
+        if (petEmbeddedVisible_ == on)
+            return;
+        petEmbeddedVisible_ = on;
+        if (viewMode_ != TaskbarViewMode::Embedded)
+            return;
+        if (!on) {
+            dockPet_.setMode(DockPetMode::Hidden, monotonicNowMs());
+            dockPetTrack_.clear();
+        }
+        requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Text) |
+                            toMask(RenderInvalidation::Paint));
+        adjustPosition();
         requestFrameAndFlush();
     }
 
@@ -5023,21 +5100,29 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         }
 
-        // Dock 右侧为“频谱 + 资源区”，沉浸模式为“频谱 + 时钟”，统一按右侧固定区起点收束。
-        const float spectrumX = w - spectrumExtraForScene(scene_, w);
-        const float start =
-            songInfoColumnShown() && scene_ != DisplayScene::Idle ? kSongInfoLyricGap : kTextPadding;
-        const float laneLeft = leftW + start + immersiveControlsWidth(h);
-        const float laneRight = mode == DockPetMode::Roaming
-                                    ? spectrumX - kTextPadding
-                                    : std::min(spectrumX - kTextPadding, laneLeft + kDockPetSeatW);
-        const float minLaneWidth = mode == DockPetMode::Roaming ? kPetLaneMinWidthDip : 28.0f;
-        if (laneRight <= laneLeft + minLaneWidth) {
-            dockPet_.setMode(DockPetMode::Hidden, now);
-            return;
+        if (horizontalImmersiveMode()) {
+            // Dock 右侧为“频谱 + 资源区”，沉浸模式为“频谱 + 时钟”，统一按右侧固定区起点收束。
+            const float spectrumX = w - spectrumExtraForScene(scene_, w);
+            const float start = songInfoColumnShown() && scene_ != DisplayScene::Idle
+                                    ? kSongInfoLyricGap
+                                    : kTextPadding;
+            const float laneLeft = leftW + start + immersiveControlsWidth(h);
+            const float laneRight =
+                mode == DockPetMode::Roaming
+                    ? spectrumX - kTextPadding
+                    : std::min(spectrumX - kTextPadding, laneLeft + kDockPetSeatW);
+            const float minLaneWidth = mode == DockPetMode::Roaming ? kPetLaneMinWidthDip : 28.0f;
+            if (laneRight <= laneLeft + minLaneWidth) {
+                dockPet_.setMode(DockPetMode::Hidden, now);
+                return;
+            }
+            dockPet_.setLane(laneLeft, laneRight, h);
+            dockPet_.setSpriteHeightLimit(0.0f);
+        } else {
+            // 内嵌窗口低于沉浸任务栏，座位只容纳原地动作，角色按窗口高度缩放。
+            dockPet_.setLane(w - embeddedPetSeatW(), w, h);
+            dockPet_.setSpriteHeightLimit(h * 0.92f);
         }
-
-        dockPet_.setLane(laneLeft, laneRight, h);
         dockPet_.setMode(mode, now);
         dockPet_.setLightTheme(lightTheme_);
         // 播放中切歌（曲目变化但始终处于 Listening）时补一次雀跃；
@@ -5097,7 +5182,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     float backgroundWaveRight(float w) const {
         if (!horizontalImmersiveMode())
-            return w - kTextPadding - embeddedResourceRightExtra();
+            return w - kTextPadding - embeddedTrailingExtra();
         if (isAppBarView()) {
             const float dockResW = dockResourceZoneW(w);
             return dockResW > 0.0f
@@ -5170,7 +5255,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     playback[3] = D2D1::RectF(side.zoneX, 0.0f, side.spectrumRight, h);
                 } else if (!showControls) {
                     const float spectrumW = spectrumContentWForScene(scene_, w);
-                    const float right = w - embeddedResourceRightExtra() - kTextPadding;
+                    const float right = w - embeddedTrailingExtra() - kTextPadding;
                     playback[3] = D2D1::RectF(right - spectrumW, 0.0f, right, h);
                 }
             }
@@ -6397,7 +6482,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float height = dip(pxH);
         return taskbar_detail::planPinnedInlineControls(
             {width, height, scene, songInfoColumnShown(), albumCoverVisible_, media.canRepeat,
-             spectrumExtraForScene(scene, width), coverSlotWidth(height),
+             trailingExtraForScene(scene, width), coverSlotWidth(height),
              pinnedInlineLyricFontSize(), media.canSwitchSource, embeddedResourceLeftOffset(),
              inlineProgressAvailable()});
     }
@@ -6425,7 +6510,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const bool songInfoColumn = songInfoColumnShown();
         return taskbar_detail::horizontalLayout(
             {width, height, scene, isExpandedView(), hasSlotControls, songInfoColumn,
-             albumCoverVisible_, controlsW, spectrumExtraForScene(scene, width),
+             albumCoverVisible_, controlsW, trailingExtraForScene(scene, width),
              isExpandedView() && songInfoColumn && albumCoverVisible_ ? coverSize() : 0.0f,
              coverSlotWidth(height), embeddedResourceLeftOffset()});
     }
@@ -6562,7 +6647,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (layout.w <= 0.0f || layout.h <= 0.0f)
             return false;
         const float controlsW = std::max(
-            1.0f, layout.rightW - embeddedResourceRightExtra() - floatingToolsWidthDip());
+            1.0f, layout.rightW - embeddedTrailingExtra() - floatingToolsWidthDip());
         taskbar_detail::layoutInlineHoverControls(layout.leftW, controlsW, layout.h, media.canRepeat,
                                                   media.canSwitchSource, centers, cy, r,
                                                   inlineProgressAvailable());
@@ -7575,7 +7660,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                    logicalX < backgroundWaveRight(hostWidth);
         }
         const float spectrumWidth = spectrumContentWForScene(scene_, hostWidth);
-        const float spectrumRight = hostWidth - embeddedResourceRightExtra() - kTextPadding;
+        const float spectrumRight = hostWidth - embeddedTrailingExtra() - kTextPadding;
         return spectrumWidth > 0.0f && logicalX >= spectrumRight - spectrumWidth &&
                logicalX < spectrumRight;
     }
@@ -7710,7 +7795,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             const float zoom =
                 song_transition::kZoomFromScale + (1.0f - song_transition::kZoomFromScale) * eased;
             const float centerX =
-                (embeddedResourceLeftOffset() + w - embeddedResourceRightExtra()) * 0.5f;
+                (embeddedResourceLeftOffset() + w - embeddedTrailingExtra()) * 0.5f;
             rt->SetTransform(
                 D2D1::Matrix3x2F::Scale(zoom, zoom, D2D1::Point2F(centerX, h * 0.5f)));
             return true;
@@ -8686,7 +8771,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         } else {
             if (showSpectrum && !isExpandedView()) {
                 const float spectrumW = spectrumContentWForScene(scene_, w);
-                drawSpectrum(w - embeddedResourceRightExtra() - spectrumW - kTextPadding, h,
+                drawSpectrum(w - embeddedTrailingExtra() - spectrumW - kTextPadding, h,
                              spectrumW);
             }
             lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
@@ -9465,9 +9550,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawDockResourceStatus(resourceRect.left, h, resourceRect.right - resourceRect.left);
         }
 
-        const bool clipSongContent = embeddedResourceVisible();
+        const bool clipSongContent = embeddedResourceVisible() || embeddedPetSeatW() > 0.0f;
         const float songContentLeft = embeddedResourceLeftOffset();
-        const float songContentRight = w - embeddedResourceRightExtra();
+        const float songContentRight = w - embeddedTrailingExtra();
         if (clipSongContent)
             rt->PushAxisAlignedClip(D2D1::RectF(songContentLeft, 0.0f, songContentRight, h),
                                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -9513,7 +9598,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             } else {
                 if (showSpectrum && !isExpandedView()) {
                     const float spectrumW = spectrumContentWForScene(scene_, w);
-                    drawSpectrum(w - embeddedResourceRightExtra() - spectrumW - kTextPadding, h,
+                    drawSpectrum(w - embeddedTrailingExtra() - spectrumW - kTextPadding, h,
                                  spectrumW);
                 }
                 lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
@@ -9647,8 +9732,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             rt->SetTransform(D2D1::Matrix3x2F::Identity());
         if (clipSongContent)
             rt->PopAxisAlignedClip();
-        // Idle 内容先绘制每日一言，再把宠物放到内容层上方，保证两者同时可见。
-        if (isExpandedView() && idleScene)
+        // Idle 内容先绘制每日一言，再把宠物放到内容层上方，保证两者同时可见；
+        // 内嵌宠物位于歌曲内容裁剪区之外，不随切歌转场移动。
+        if (!isExpandedView() || idleScene)
             drawDockPet(w, h, leftW);
         drawFloatingTools(rt);
         if (islandContentFade)
@@ -9676,7 +9762,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
             if (layerReady) {
                 const float durationSec = songTransitionDurationMs() / 1000.0f;
-                const float clipRight = clipSongContent && !embeddedResourceAtStart()
+                const float clipRight = clipSongContent && embeddedTrailingExtra() > 0.0f
                                             ? songContentRight * scale()
                                             : 0.0f;
                 if (songTransitionStyle() == SongTransitionStyle::Zoom) {
@@ -9733,7 +9819,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     rt->SetTransform(D2D1::Matrix3x2F::Identity());
                 if (clipSongContent)
                     rt->PopAxisAlignedClip();
-                if (isExpandedView() && idleScene)
+                if (!isExpandedView() || idleScene)
                     drawDockPet(w, h, leftW);
                 frameHr = rt->EndDraw();
             }
@@ -9889,7 +9975,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (vinyl_.armMoving() && clientAnimations_ && albumCoverVisible_ &&
             albumCoverEffect_ == AlbumCoverEffect::Vinyl && !songLayerActive)
             return true;
-        if (horizontalImmersiveMode() && clientAnimations_ && dockPet_.animating())
+        if (dockPetHostActive() && clientAnimations_ && dockPet_.animating())
             return true;
         if (isLyricTransitionInProgress() && !songLayerActive)
             return true;
@@ -9991,6 +10077,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestInvalidation(RenderInvalidation::Text);
             karaoke_.clearGeometry();
             karaoke_.reset();
+            if (mode != RenderMode::Stopped && petVisible_ && petEmbeddedVisible_ &&
+                viewMode_ == TaskbarViewMode::Embedded)
+                adjustPosition();
         }
         const bool popupAvailable = mediaPopupAvailable(isSessionVisible());
         mediaPopup.beginPresentationUpdate();
@@ -10056,7 +10145,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return true;
         if (renderState_.hasInvalidation())
             return true;
-        if (horizontalImmersiveMode() && clientAnimations_ && dockPet_.animating())
+        if (dockPetHostActive() && clientAnimations_ && dockPet_.animating())
             return true;
         if (isLyricTransitionInProgress() && !songLayerActive)
             return true;

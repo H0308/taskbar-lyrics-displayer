@@ -283,6 +283,10 @@ void DockPet::setLane(float left, float right, float height) {
         movingToSeat_ = std::fabs(x_ - seatX_) > 0.5f;
 }
 
+void DockPet::setSpriteHeightLimit(float height) {
+    spriteHeightLimit_ = std::max(0.0f, height);
+}
+
 void DockPet::tick(std::uint64_t nowMs) {
     if (mode_ == DockPetMode::Hidden)
         return;
@@ -651,6 +655,8 @@ void DockPet::draw(ID2D1DeviceContext* target) {
     const float sourceHeight = source->bottom - source->top;
     float destinationHeight = std::clamp(
         laneHeight_ * 0.92f, kFrameHeightDip - 2.0f, kFrameHeightDip + 2.0f);
+    if (spriteHeightLimit_ > 0.0f)
+        destinationHeight = std::min(destinationHeight, spriteHeightLimit_);
     float destinationWidth = destinationHeight * sourceWidth / sourceHeight;
 
     // 呼吸：静止姿态（待机站立/坐、瞌睡）沿底部锚点做缓慢的等比缩放，
@@ -845,10 +851,19 @@ void DockPet::chooseRoamingBehavior(std::uint64_t nowMs) {
         blinkUntilMs_ = 0;
         return;
     }
-    behavior_ = Behavior::Walk;
-    behaviorStartedMs_ = nowMs;
     const float minX = laneLeft_ + kCenterPaddingDip;
     const float maxX = std::max(minX, laneRight_ - kCenterPaddingDip);
+    if (maxX - minX < 0.5f) {
+        behavior_ = Behavior::Stand;
+        behaviorStartedMs_ = nowMs;
+        behaviorUntilMs_ = nowMs + 1200 + nextRandom() % 1600;
+        frame_ = 0;
+        nextBlinkMs_ = 0;
+        blinkUntilMs_ = 0;
+        return;
+    }
+    behavior_ = Behavior::Walk;
+    behaviorStartedMs_ = nowMs;
     if (x_ <= minX + 0.5f)
         direction_ = 1;
     else if (x_ >= maxX - 0.5f)

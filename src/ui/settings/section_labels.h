@@ -95,6 +95,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::ContextMenu;
     case kIdPetVisible:
         return Kind::MusicNote;
+    case kIdPetEmbeddedVisible:
+        return Kind::Layout;
     case kIdProgressBackground:
         return Kind::Progress;
     case kIdTaskbarBackground:

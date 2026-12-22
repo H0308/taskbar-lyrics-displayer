@@ -80,6 +80,12 @@ void SettingsSections::createDisplayRows() {
         L"在沉浸、Dock 模式的任务栏和媒体卡片中显示；关闭后不再为宠物预留空间。", 40.0f,
         kRowTallH);
     petVisible.checked = state.petVisible;
+    Row& petEmbedded = addRow(
+        0, kIdPetEmbeddedVisible, ControlKind::Toggle, L"在内嵌模式显示",
+        L"宠物位于内嵌歌词最右侧，只做原地动作；任务栏空间不足时自动隐藏，竖向和小任务栏下不显示。",
+        40.0f, kRowTallH);
+    petEmbedded.checked = state.petEmbeddedVisible;
+    updatePetRowsEnabled();
 }
 
 void SettingsSections::createMonitorScopeRows() {
@@ -612,8 +618,8 @@ void SettingsSections::create() {
     rows[kLyricsPage] = settings_ui::createLyricRows(state);
     rows[kAiPage] = settings_ui::createAiRows(state);
     // 子设置须紧跟其父项或同组的其他子设置，绘制时据此省略父子之间的分隔线。
-    for (const int id : {kIdPickUiFont, kIdSongInfoContent, kIdSongInfoPosition,
-                         kIdSongInfoAlignment, kIdPlatformIcon, kIdCoverEffect,
+    for (const int id : {kIdPickUiFont, kIdPetEmbeddedVisible, kIdSongInfoContent,
+                         kIdSongInfoPosition, kIdSongInfoAlignment, kIdPlatformIcon, kIdCoverEffect,
                          kIdProgressBackgroundOpacity, kIdCoverBackgroundOpacity,
                          kIdIdleQuoteBackgroundScope, kIdAppBarEdge, kIdFloatingBarScale,
                          kIdFloatingBarSecondaryScale, kIdFloatingBarSecondaryEffects,

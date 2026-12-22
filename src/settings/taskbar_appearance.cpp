@@ -125,6 +125,7 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     result.platformIconVisible = settings.platformIconVisible_;
     result.contextMenuEnabled = settings.taskbarContextMenuEnabled_;
     result.petVisible = settings.petVisible_;
+    result.petEmbeddedVisible = settings.petEmbeddedVisible_;
     result.fontColors = {context.playedColor, context.lyricAppearance.unplayed,
                          context.lyricAppearance.unplayedAlphaPct,
                          context.lyricAppearance.secondaryColor,

@@ -8,7 +8,7 @@ struct ID2D1SolidColorBrush;
 struct IDWriteFactory;
 struct IDWriteTextFormat;
 
-// Dock/沉浸模式任务栏与媒体卡片共用的原始像素宠物状态。角色像素来自
+// Dock/沉浸/内嵌模式任务栏与媒体卡片共用的原始像素宠物状态。角色像素来自
 // asset/dock_pet_sprites.png，这里仅负责动作帧、位置和播放状态，不参与鼠标命中逻辑。
 enum class DockPetMode {
     Hidden,
@@ -26,7 +26,10 @@ public:
     ~DockPet();
 
     void setMode(DockPetMode mode, std::uint64_t nowMs);
+    // 走廊宽度不足以走动时（如内嵌模式的固定座位），漫游只做原地动作。
     void setLane(float left, float right, float height);
+    // 限制角色绘制高度，供低于默认帧高的窗口使用；0 表示沿用默认帧高。
+    void setSpriteHeightLimit(float height);
     // 切歌/恢复播放时的雀跃一跳；Hidden 状态下忽略。
     void hop(std::uint64_t nowMs);
     // 瞌睡气泡（Zzz）颜色跟随任务栏主题。
@@ -64,6 +67,7 @@ private:
     float laneLeft_ = 0.0f;
     float laneRight_ = 0.0f;
     float laneHeight_ = 48.0f;
+    float spriteHeightLimit_ = 0.0f;
     float x_ = 0.0f;
     float seatX_ = 0.0f;
     int direction_ = 1;
