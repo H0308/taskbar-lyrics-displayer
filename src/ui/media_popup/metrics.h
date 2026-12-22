@@ -62,17 +62,6 @@ inline constexpr float kMediaTitleTopDip = 52.0f;
 inline constexpr float kMediaTitleBottomDip = 80.0f;
 inline constexpr float kMediaArtistTopDip = 84.0f;
 inline constexpr float kMediaArtistBottomDip = 106.0f;
-// 标题/歌手右侧为伴听宠物预留的固定座位。座位宽度不足以漫游，
-// 宠物只在原地表演（听歌摇摆、唱歌、跳舞、哈欠与瞌睡）。
-inline constexpr float kMediaPetZoneWidthDip = 48.0f;
-inline constexpr float kMediaPetLaneTopDip = 60.0f;
-inline constexpr float kMediaPetLaneHeightDip = 48.0f;
-inline constexpr float kMediaTextRightReserveDip =
-    kPopupTextRightPaddingDip + kMediaPetZoneWidthDip + 8.0f;
-// 关闭伴听宠物后标题/歌手延伸到卡片右侧留白处。
-inline constexpr float mediaTextRightReserveDip(bool petVisible) {
-    return petVisible ? kMediaTextRightReserveDip : kPopupTextRightPaddingDip;
-}
 
 enum class IdleQuickTab { QuickStart, TodayTasks };
 } // namespace media_popup_detail

@@ -5167,7 +5167,6 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void setPetVisible(bool on) {
-        mediaPopup.setPetVisible(on);
         if (petVisible_ == on)
             return;
         petVisible_ = on;

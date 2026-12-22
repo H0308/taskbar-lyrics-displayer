@@ -144,10 +144,9 @@ TEST_CASE("media_popup_layout.idle_and_media_geometry_and_scroll_bounds") {
     EXPECT_TRUE(media.lyricButton.right < media.buttons[0].left);
     EXPECT_NEAR(160.0f - media.lyricButton.right, media.buttons[3].left - 160.0f, 1e-4);
     EXPECT_TRUE(media.track.right > media.track.left);
-    // 关闭伴听宠物后标题与歌手延伸到宠物座位。
-    const auto noPet = mediaPageLayout(320.0f, 0.0f, true, true, false);
-    EXPECT_TRUE(noPet.title.right > media.title.right);
-    EXPECT_NEAR(noPet.artist.right, noPet.title.right, 1e-4);
+    // 标题与歌手直接延伸到卡片右侧留白处。
+    EXPECT_NEAR(media.title.right, 320.0f - media_popup_detail::kPopupTextRightPaddingDip, 1e-4);
+    EXPECT_NEAR(media.artist.right, media.title.right, 1e-4);
 }
 
 TEST_CASE("settings_sections.resource_monitor_toggle_preserves_idle_text_preferences") {

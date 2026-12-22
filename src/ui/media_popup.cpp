@@ -13,7 +13,6 @@
 #include "graphics/album_glow.h"
 #include "util/dominant_color.h"
 
-#include "dock_pet.h"
 #include "fluent_theme.h"
 #include "fluent_dialog_surface.h"
 #include "graphics/composition_renderer.h"
@@ -284,7 +283,7 @@ struct MediaPopup::Impl {
     bool idleIconsDirty = true;
     std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap>> idleIconBitmaps;
 
-    // 媒体卡片在宠物或凝光开启时会高频整面重绘，启用固定原点离屏暂存位图，
+    // 媒体卡片在动态凝光等高频整面重绘场景下启用固定原点离屏暂存位图，
     // 避免 IDCompositionSurface 图集偏移每帧变化引起非整数 DPI 下的文字抖动。
     CompositionRenderer renderer{false, true};
     fluent::CompositedScrollView idleScrollView;
@@ -295,10 +294,6 @@ struct MediaPopup::Impl {
     PendingIdleScrollSync pendingIdleScrollSync_;
     uint64_t deviceGeneration = 0;
     ULONGLONG deviceReleaseAt = 0;
-    DockPet pet{DockPet::WalkMirror::Disabled};
-    bool petVisible = true;
-    // 宠物显隐改变标题/歌手区宽度，媒体文字渐隐画刷需按新宽度重建。
-    bool mediaTextEdgeFadeDirty = false;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushBackground;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushStroke;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushText;
@@ -364,7 +359,6 @@ struct MediaPopup::Impl {
                  frostedBackgroundActiveForPage(PopupPage::Idle)},
                 {cardFillForPage(PopupPage::Media), cardFillForPage(PopupPage::Idle)},
                 {idleIconBitmaps,
-                 pet,
                  brushStroke.Get(),
                  brushText.Get(),
                  brushSecondary.Get(),
@@ -791,7 +785,6 @@ struct MediaPopup::Impl {
         stopVolumePanelTransition();
         stopLyricPanelTransition();
         releaseVisualResources();
-        pet.discardDeviceResources();
         themeDirty = true;
         coverDirty = true;
         materialNeedsApply = true;
@@ -1153,12 +1146,9 @@ struct MediaPopup::Impl {
                                                              out.GetAddressOf());
             return SUCCEEDED(hr) && out;
         };
-        const bool createMediaFade = needsMedia && (createMedia || mediaTextEdgeFadeDirty);
-        const bool mediaFadeReady = createMediaFade && createTextEdgeFade(
-            kPopupTextLeftDip, kPopupWidthDip - mediaTextRightReserveDip(petVisible),
+        const bool mediaFadeReady = createMedia && createTextEdgeFade(
+            kPopupTextLeftDip, kPopupWidthDip - kPopupTextRightPaddingDip,
             brushMediaTextEdgeFade);
-        if (createMediaFade)
-            mediaTextEdgeFadeDirty = false;
         const bool idleFadeReady = createIdle && createTextEdgeFade(
             20.0f, kPopupWidthDip - 20.0f, brushIdleTextEdgeFade);
         if ((mediaFadeReady || idleFadeReady) && !textEdgeFadeLayer &&
@@ -1300,19 +1290,7 @@ struct MediaPopup::Impl {
 
 
     float textAreaWidth(float popupWidth) const {
-        return std::max(1.0f,
-                        popupWidth - kPopupTextLeftDip - mediaTextRightReserveDip(petVisible));
-    }
-
-    // 宠物状态由媒体快照驱动，弹窗隐藏期间也保持同步，暂停计时与 Dock 一致。
-    void syncPetMode(bool trackChanged) {
-        const ULONGLONG now = GetTickCount64();
-        const DockPetMode mode = !available || !petVisible ? DockPetMode::Hidden
-                                 : media.playing           ? DockPetMode::Listening
-                                                           : DockPetMode::Paused;
-        pet.setMode(mode, now);
-        if (trackChanged && mode == DockPetMode::Listening)
-            pet.hop(now);
+        return std::max(1.0f, popupWidth - kPopupTextLeftDip - kPopupTextRightPaddingDip);
     }
 
     void updateScrollTimer(float areaWidth) {
@@ -1324,9 +1302,8 @@ struct MediaPopup::Impl {
         const bool transitionDriving = idleContentTransition.active;
         const bool textDriving = transitionDriving || (idleMode && idleOverflow) ||
                                  (!idleMode && available && media.playing && mediaOverflow);
-        const bool petDriving = !idleMode && available && pet.animating();
         const bool shouldRun = visibility.visible() && !visibility.animating() && enabled &&
-                               clientAnimations && (textDriving || petDriving);
+                               clientAnimations && textDriving;
         if (shouldRun) {
             // 短转场由这个定时器逐帧驱动，需要 60fps 级别才平滑；
             // 纯文本跑马灯保持 32ms 即可。驱动目的变化时按新间隔重建定时器。
@@ -1340,8 +1317,7 @@ struct MediaPopup::Impl {
                 scrollTimerRunning = true;
                 scrollTimerInterval = interval;
             }
-            if (textDriving)
-                return;
+            return;
         } else if (scrollTimerRunning) {
             KillTimer(hwnd, kScrollTimer);
             scrollTimerRunning = false;
@@ -3026,8 +3002,7 @@ struct MediaPopup::Impl {
         const float infoW = textAreaWidth(w);
         updateScrollTimer(infoW);
         mediaLayout_ = media_popup_detail::mediaPageLayout(
-            w, cardOriginDip, media.durationMs > 0, !mediaArtistAlbumText(media).empty(),
-            petVisible);
+            w, cardOriginDip, media.durationMs > 0, !mediaArtistAlbumText(media).empty());
 
         // 页面互切：把固定圆角底板、两页内容和横向位移动画一次性提交到
         // DComp。主表面保留上一张完整卡片，切换期间不再重绘。
@@ -5080,22 +5055,6 @@ void MediaPopup::setLyricPanelEnabled(bool enabled) {
     });
 }
 
-void MediaPopup::setPetVisible(bool on) {
-    enqueue([=, this] {
-        auto& impl = *impl_;
-        if (impl.petVisible == on)
-            return;
-        impl.petVisible = on;
-        impl.syncPetMode(false);
-        impl.mediaTextEdgeFadeDirty = true;
-        impl.titleScrollOffset = 0.0f;
-        impl.artistScrollOffset = 0.0f;
-        impl.scrollTickMs = 0;
-        if (impl.visibility.visible() && !impl.idleMode)
-            impl.renderOrDefer();
-    });
-}
-
 void MediaPopup::setAlbumGlowStatic(bool on) {
     enqueue([=, this]() mutable {
         if (impl_->albumGlowStatic == on)
@@ -5156,7 +5115,6 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
             if (impl_->pressedButton == 3)
                 impl_->pressedButton = -1;
         }
-        impl_->syncPetMode(textChanged);
         if (!impl_->lyricSeekAvailable()) {
             impl_->hoverLyricLine = -1;
             impl_->pressedLyricLine = -1;
@@ -5274,7 +5232,6 @@ void MediaPopup::setIdleContent(const IdlePresentation& content, bool available)
         }
         impl_->idle = content;
         impl_->available = available;
-        impl_->syncPetMode(false);
         if (!content.todayTasksEnabled) {
             impl_->idleQuickTab = IdleQuickTab::QuickStart;
             impl_->hoverIdleQuickTab = -1;
@@ -5365,7 +5322,6 @@ void MediaPopup::setPresentationMode(DisplayScene scene, bool available, bool in
 
         if (!available) {
             impl_->available = false;
-            impl_->syncPetMode(false);
             impl_->playbackScene = false;
             impl_->idlePanelManual = false;
             impl_->idleContentTransition.active = false;
@@ -5374,7 +5330,6 @@ void MediaPopup::setPresentationMode(DisplayScene scene, bool available, bool in
         }
 
         impl_->available = true;
-        impl_->syncPetMode(false);
         const bool noPlayback = scene == DisplayScene::Idle || scene == DisplayScene::NoPlayback;
         impl_->playbackScene = !noPlayback;
         if (noPlayback || inlineControls)

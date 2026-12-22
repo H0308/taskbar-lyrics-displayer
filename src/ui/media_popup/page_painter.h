@@ -2,7 +2,6 @@
 #include "ui/media_popup/page_layout.h"
 #include "ui/media_popup/transitions.h"
 #include "ui/media_control_icons.h"
-#include "ui/dock_pet.h"
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -15,7 +14,6 @@ using namespace media_popup_detail;
 // 本次绘制所借用的页面数据与公共资源；不保存窗口或拥有者指针。
 struct PagePaintResources {
     std::span<const Microsoft::WRL::ComPtr<ID2D1Bitmap>> idleIconBitmaps;
-    DockPet& pet;
     ID2D1SolidColorBrush* brushStroke;
     ID2D1SolidColorBrush* brushText;
     ID2D1SolidColorBrush* brushSecondary;
@@ -178,10 +176,9 @@ void drawIdleQuickListContent(const PagePaintContext& context, ID2D1DeviceContex
 void drawMediaTitles(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                      IDWriteTextLayout* title, float titleW, float titleH, float titleOffset,
                      IDWriteTextLayout* artist, float artistW, float artistH, float artistOffset);
-void drawMediaPet(const PagePaintContext& context, ID2D1DeviceContext* rt, float w);
 void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                       bool useCachedLayers);
-// 媒体页来源行以下的内容（封面、标题、宠物、进度与播放按钮）。
+// 媒体页来源行以下的内容（封面、标题、进度与播放按钮）。
 void drawMediaBody(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                    bool useCachedLayers);
 // drawMediaBody 的两部分：播放按钮以上的歌曲信息与进度，以及播放按钮。

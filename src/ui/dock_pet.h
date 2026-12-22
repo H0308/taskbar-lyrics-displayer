@@ -8,7 +8,7 @@ struct ID2D1SolidColorBrush;
 struct IDWriteFactory;
 struct IDWriteTextFormat;
 
-// Dock/沉浸/内嵌模式任务栏与媒体卡片共用的原始像素宠物状态。角色像素来自
+// Dock/沉浸/内嵌模式任务栏的原始像素宠物状态。角色像素来自
 // asset/dock_pet_sprites.png，这里仅负责动作帧、位置和播放状态，不参与鼠标命中逻辑。
 enum class DockPetMode {
     Hidden,
@@ -19,10 +19,6 @@ enum class DockPetMode {
 
 class DockPet {
 public:
-    enum class WalkMirror { Enabled, Disabled };
-
-    explicit DockPet(WalkMirror walkMirror = WalkMirror::Enabled)
-        : walkMirrorEnabled_(walkMirror == WalkMirror::Enabled) {}
     ~DockPet();
 
     void setMode(DockPetMode mode, std::uint64_t nowMs);
@@ -108,7 +104,6 @@ private:
     // 右向行走帧的水平镜像，用作左向行走帧（左向原帧的亮爪不前后交替，
     // 迈步感弱；镜像右向帧后两个方向步态一致）。ensureAtlas 时生成。
     ID2D1Bitmap* walkMirror_ = nullptr;
-    const bool walkMirrorEnabled_;
     bool atlasLoadAttempted_ = false;
 
     // Zzz 文本：DWrite 工厂与文字格式与设备无关，一直保留到析构；

@@ -19,28 +19,6 @@ void drawMediaTitles(const PagePaintContext& context, ID2D1DeviceContext* rt, fl
                       artistOffset, brushSecondary, brushMediaTextEdgeFade);
 }
 
-void drawMediaPet(const PagePaintContext& context, ID2D1DeviceContext* rt, float w) {
-    auto& pet = context.resources.pet;
-    auto& brushText = context.resources.brushText;
-
-    if (!rt)
-        return;
-    const float laneRight = w - kPopupTextRightPaddingDip;
-    pet.setLane(laneRight - kMediaPetZoneWidthDip, laneRight, kMediaPetLaneHeightDip);
-    pet.tick(GetTickCount64());
-    // Zzz 颜色跟随卡片当前文字色（含专辑色背景下的自动对比度）。
-    if (brushText) {
-        const D2D1_COLOR_F text = brushText->GetColor();
-        pet.setLightTheme(0.2126f * text.r + 0.7152f * text.g + 0.0722f * text.b < 0.5f);
-    }
-    D2D1_MATRIX_3X2_F saved{};
-    rt->GetTransform(&saved);
-    rt->SetTransform(
-        D2D1::Matrix3x2F::Translation(0.0f, context.geometry.mediaLayout_.petTop) * saved);
-    pet.draw(rt);
-    rt->SetTransform(saved);
-}
-
 void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                       bool useCachedLayers) {
     if (!rt)
@@ -75,7 +53,6 @@ void drawMediaInfo(const PagePaintContext& context, ID2D1DeviceContext* rt, floa
         drawCover(context, rt, useCachedLayers);
     drawMediaTitles(context, rt, w, titleLayout, titleWidth, titleHeight, titleScrollOffset,
                     artistLayout, artistWidth, artistHeight, artistScrollOffset);
-    drawMediaPet(context, rt, w);
     drawProgress(context, rt, w, media);
 }
 
@@ -121,7 +98,6 @@ void drawMediaSnapshot(const PagePaintContext& context, ID2D1DeviceContext* rt, 
     drawMediaTitles(context, rt, w, snapshotTitleLayout, snapshotTitleWidth, snapshotTitleHeight,
                     categorySnapshot.titleScrollOffset, snapshotArtistLayout, snapshotArtistWidth,
                     snapshotArtistHeight, categorySnapshot.artistScrollOffset);
-    drawMediaPet(context, rt, w);
     drawProgress(context, rt, w, snapshot);
     const int buttonCount = snapshot.canRepeat ? 4 : 3;
     for (int i = 0; i < buttonCount; ++i)

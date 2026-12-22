@@ -77,7 +77,7 @@ void SettingsSections::createDisplayRows() {
     addHeader(0, L"伴听宠物");
     Row& petVisible = addRow(
         0, kIdPetVisible, ControlKind::Toggle, L"显示伴听宠物",
-        L"在沉浸、Dock 模式的任务栏和媒体卡片中显示；关闭后不再为宠物预留空间。", 40.0f,
+        L"在沉浸和 Dock 模式的任务栏中显示；关闭后不再为宠物预留空间。", 40.0f,
         kRowTallH);
     petVisible.checked = state.petVisible;
     Row& petEmbedded = addRow(
