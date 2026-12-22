@@ -2617,7 +2617,8 @@ COLORREF App::effectivePlayedColor() const {
 }
 
 COLORREF App::effectivePlayedColor(const LyricAppearance& appearance) const {
-    return (settings_.lyricFollowAlbum_ && playback_.state().hasAlbumColor_)
+    return (settings_.lyricFollowAlbum_ &&
+            (playback_.state().hasAlbumColor_ || playback_.state().hasRetainedAlbumColor_))
                ? playback_.state().albumColor_
                : appearance.played;
 }

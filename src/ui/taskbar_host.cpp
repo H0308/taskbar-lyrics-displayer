@@ -8,6 +8,7 @@
 #include "ui/taskbar/cover_effects.h"
 #include "ui/taskbar/idle_background_renderer.h"
 #include "ui/taskbar/lyric_transition.h"
+#include "ui/taskbar/color_transition.h"
 #include "ui/taskbar/scene_transition.h"
 #include "ui/taskbar/song_overlay_transition.h"
 #include "ui/taskbar/lyric_typesetter.h"
@@ -271,7 +272,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         context.effects = spectrumEffects_;
         context.background = spectrumBackground_;
         context.opacity = spectrumOpacityPct_;
-        context.playedColor = lyricColor_;
+        context.playedColor = currentLyricColor();
         context.compactHeight = compactTaskbarHeight_;
         context.playing = media.playing;
         context.minimal = isMinimalMode();
@@ -300,7 +301,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         context.compactHeight = compactTaskbarHeight_;
         context.doubleLineEnabled = doubleLineLyricsEnabled_;
         context.songInfoAbove = songInfoAboveActive();
-        context.color = lyricColor_;
+        context.color = currentLyricColor();
         context.glow = lyricGlow_;
         context.outline = lyricOutline_;
         context.fontSize = fontSize_;
@@ -314,6 +315,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
     LyricTypesetter typesetter_;
     LyricTransition transition_;
+    taskbar_detail::ColorTransition lyricColorTransition_;
     VinylAnimation vinyl_;
     taskbar_detail::CoverEffectAnimation coverEffect_;
     RenderState renderState_;
@@ -3544,7 +3546,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f,
                                 a);
         };
-        rt->CreateSolidColorBrush(rgb(lyricColor_, 1.00f), brushLyric_.ReleaseAndGetAddressOf());
+        const D2D1_COLOR_F playedColor = currentLyricColor();
+        rt->CreateSolidColorBrush(D2D1::ColorF(playedColor.r, playedColor.g, playedColor.b, 1.00f),
+                                  brushLyric_.ReleaseAndGetAddressOf());
         lyricEffectsRenderer_.setContext(lyricEffectsContext(rt));
         lyricEffectsRenderer_.createBrushes();
         rt->CreateSolidColorBrush(rgb(lyricUnplayedColor_, lyricUnplayedAlphaPct_ / 100.0f),
@@ -3579,18 +3583,64 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         requestFrameAndFlush();
     }
 
+    D2D1_COLOR_F currentLyricColor() const {
+        return lyricColorTransition_.initialized()
+                   ? lyricColorTransition_.currentColor()
+                   : taskbar_detail::ColorTransition::fromColorRef(lyricColor_);
+    }
+
+    COLORREF currentLyricColorRef() const {
+        return lyricColorTransition_.initialized() ? lyricColorTransition_.currentColorRef()
+                                                   : lyricColor_;
+    }
+
+    bool lyricColorAnimating() const { return lyricColorTransition_.active(); }
+
+    bool allowLyricColorAnimation() const {
+        return clientAnimations_ && timerRunning_ && !isRenderMode(RenderMode::Low) &&
+               !isMinimalMode() && !isStoppedMode() && isWindowVisible();
+    }
+
+    void applyAnimatedLyricColor(bool invalidateTextCache) {
+        const D2D1_COLOR_F color = currentLyricColor();
+        if (brushLyric_)
+            brushLyric_->SetColor(D2D1::ColorF(color.r, color.g, color.b, 1.0f));
+        if (invalidateTextCache)
+            lyricTextRenderer_.invalidate();
+        auto* rt = renderer.renderTarget();
+        lyricEffectsRenderer_.setContext(lyricEffectsContext(rt));
+        lyricEffectsRenderer_.updateColor(color);
+        spectrum_.setContext(spectrumContext(rt));
+        spectrum_.updatePlayedColor(color);
+    }
+
     void setFontColors(COLORREF played, COLORREF unplayed, int unplayedAlphaPct,
                        COLORREF secondary, bool secondaryCustom) {
-        if (lyricColor_ == played && lyricUnplayedColor_ == unplayed &&
-            lyricUnplayedAlphaPct_ == unplayedAlphaPct && lyricSecondaryColor_ == secondary &&
-            lyricSecondaryCustom_ == secondaryCustom)
+        const bool firstInit = !lyricColorTransition_.initialized();
+        const bool playedChanged = lyricColor_ != played;
+        const bool otherColorsChanged = lyricUnplayedColor_ != unplayed ||
+                                        lyricUnplayedAlphaPct_ != unplayedAlphaPct ||
+                                        lyricSecondaryColor_ != secondary ||
+                                        lyricSecondaryCustom_ != secondaryCustom;
+        if (firstInit)
+            lyricColorTransition_.setTarget(played, false, monotonicNowMs());
+        if (!playedChanged && !otherColorsChanged)
             return;
         lyricColor_ = played;
         lyricUnplayedColor_ = unplayed;
         lyricUnplayedAlphaPct_ = unplayedAlphaPct;
         lyricSecondaryColor_ = secondary;
         lyricSecondaryCustom_ = secondaryCustom;
-        createLyricBrushes();
+        if (!firstInit && playedChanged) {
+            const bool shouldAnimate = allowLyricColorAnimation();
+            lyricColorTransition_.setTarget(played, shouldAnimate, monotonicNowMs());
+        }
+        if (otherColorsChanged || !brushLyric_.Get()) {
+            createLyricBrushes();
+        } else {
+            applyAnimatedLyricColor(!lyricColorTransition_.active());
+        }
+        refreshFrameTimer();
         requestFrameAndFlush();
     }
 
@@ -5454,7 +5504,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     void drawAlbumCover(ID2D1DeviceContext* rt, float coverX, float coverY, float s,
                         float radius) {
-        const COLORREF effectColor = media.hasDominantColor ? media.dominantColor : lyricColor_;
+        const COLORREF effectColor =
+            media.hasDominantColor ? media.dominantColor : currentLyricColorRef();
         switch (albumCoverEffect_) {
         case AlbumCoverEffect::Vinyl:
             drawVinylCover(coverX, coverY, s);
@@ -8173,7 +8224,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 outgoingLyricEffectLine_,
                 lyricEffects_,
                 scene_ == DisplayScene::Lyrics && appearance_ && appearance_->lyricPlayedGradient,
-                lyricColor_,
+                currentLyricColor(),
+                lyricColorAnimating(),
                 brushLyric_.Get(),
                 liquidFill,
                 liquidPhase};
@@ -10209,6 +10261,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return true;
         if (isLyricTransitionInProgress() && !songLayerActive)
             return true;
+        if (lyricColorAnimating())
+            return true;
         if (isSceneResizeActive())
             return true;
         if (floatingIslandAnimating())
@@ -10267,6 +10321,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void stopFrameTimer() {
+        if (lyricColorTransition_.snapToTarget())
+            applyAnimatedLyricColor(true);
         runtime_log::removeTaskbarFrameRate(reinterpret_cast<uintptr_t>(hwnd));
         if (timerRunning_) {
             frameScheduler_.stop();
@@ -10352,6 +10408,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             releaseAll();
             return;
         }
+        if (lyricColorTransition_.active() && !allowLyricColorAnimation()) {
+            lyricColorTransition_.snapToTarget();
+            applyAnimatedLyricColor(true);
+        }
         // 帧定时器运行中则立即按新档位调整间隔（正常/极简=跟随刷新率，低渲染=~30fps）
         if (timerRunning_) {
             const double wantMs = desiredFrameMs();
@@ -10380,6 +10440,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (dockPetHostActive() && clientAnimations_ && dockPet_.animating())
             return true;
         if (isLyricTransitionInProgress() && !songLayerActive)
+            return true;
+        if (lyricColorAnimating())
             return true;
         if (isSceneResizeActive())
             return true;
@@ -10495,6 +10557,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             timerMs_ = wantMs;
         }
         frameNowMs_ = monotonicNowMs();
+        if (lyricColorTransition_.active()) {
+            if (!allowLyricColorAnimation()) {
+                lyricColorTransition_.snapToTarget();
+                applyAnimatedLyricColor(true);
+                refreshFrameTimer();
+                requestFrame();
+            } else {
+                const auto step = lyricColorTransition_.advance(frameNowMs_);
+                if (step.changed || step.finished) {
+                    applyAnimatedLyricColor(step.finished);
+                    if (step.finished)
+                        refreshFrameTimer();
+                    requestFrame();
+                }
+            }
+        }
         updateSpectrumVisuals(frameNowMs_);
         advanceSpectrumWavePhase(frameNowMs_);
         updateSpectrumEffects(frameNowMs_);

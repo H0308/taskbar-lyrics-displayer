@@ -146,7 +146,8 @@ struct PlaybackState {
     std::optional<SecondaryVersion> romanizationChoice_;
     uint64_t aiGeneration_ = 0;
     AiTrackMatchState aiTrackMatch_;
-    bool hasAlbumColor_ = false; // 当前曲目是否已提取到主色调（切歌后失效）
+    bool hasAlbumColor_ = false;         // 当前曲目是否已提取到主色调（切歌后失效）
+    bool hasRetainedAlbumColor_ = false; // 本次播放会话内是否已提取过专辑色（切歌等待新封面期间沿用）
     COLORREF albumColor_ = RGB(49, 194, 124);
     AlbumPalette albumPalette_{}; // 与 albumColor_ 同一次提取，仅 hasAlbumColor_ 为真时有效
     std::shared_ptr<const std::vector<uint8_t>>

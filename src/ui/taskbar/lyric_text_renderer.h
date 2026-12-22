@@ -15,7 +15,8 @@ struct LyricTextDrawContext {
     int currentLine, outgoingLine;
     uint32_t effectsMask;
     bool playedGradient = false;
-    COLORREF playedColor = RGB(49, 194, 124);
+    D2D1_COLOR_F playedColor{49.0f / 255.0f, 194.0f / 255.0f, 124.0f / 255.0f, 1.0f};
+    bool playedColorAnimating = false;
     ID2D1Brush* playedTextBrush = nullptr;
     bool liquidFill = false;
     float liquidPhase = 0.0f;
@@ -88,7 +89,8 @@ private:
     ID2D1LinearGradientBrush* ensureLiquidMaskBrush(const LyricTextDrawContext& context);
     LyricTextEffectsCache textEffectsCache_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> playedGradientBrush_;
-    COLORREF playedGradientColor_ = 0;
+    D2D1_COLOR_F playedGradientColor_{};
+    bool playedGradientColorValid_ = false;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> lyricEdgeFadeBrush_, lyricRightFadeBrush_;
     Microsoft::WRL::ComPtr<ID2D1Layer> lyricEdgeFadeLayer_, lyricRightFadeLayer_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> liquidMaskBrush_;

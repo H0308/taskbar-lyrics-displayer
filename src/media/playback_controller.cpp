@@ -88,6 +88,7 @@ void PlaybackController::closeSession() {
     aiTrackMatchProvider_.cancelRequest(std::exchange(activeAiTrackMatchToken_, 0));
     releaseCurrentResources();
     state_.hasAlbumColor_ = false;
+    state_.hasRetainedAlbumColor_ = false;
 }
 
 bool PlaybackController::matchesCurrentTrack(const SmtcSnapshot& snap) const {
@@ -308,6 +309,7 @@ bool PlaybackController::extractAlbumColor() {
     state_.albumColor_ = color;
     state_.albumPalette_ = colors->palette;
     state_.hasAlbumColor_ = true;
+    state_.hasRetainedAlbumColor_ = true;
     runtime_log::writef(L"[color] album dominant: #%02X%02X%02X : %s", GetRValue(color),
                         GetGValue(color), GetBValue(color), state_.currentKey.c_str());
     return true;

@@ -122,6 +122,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/settings/sections_disabled.cpp
     src/ui/settings/sections_state.cpp
     src/ui/settings/spectrum_section.cpp
+    src/ui/taskbar/color_transition.cpp
     src/ui/taskbar/floating_controller.cpp
     src/ui/taskbar/interaction.cpp
     src/ui/taskbar/interlude_indicator.cpp

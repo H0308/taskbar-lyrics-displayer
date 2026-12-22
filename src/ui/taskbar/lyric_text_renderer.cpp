@@ -9,17 +9,21 @@ using taskbar_detail::kTextPadding;
 using taskbar_detail::kVerticalLyricGap;
 namespace {
 constexpr float kLyricEdgeFadeDip = 18.0f;
+bool sameColorF(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) {
+    return std::fabs(a.r - b.r) < 1e-4f && std::fabs(a.g - b.g) < 1e-4f &&
+           std::fabs(a.b - b.b) < 1e-4f && std::fabs(a.a - b.a) < 1e-4f;
+}
 }
 ID2D1Brush* LyricTextRenderer::playedBrush(const LyricTextDrawContext& context,
                                          ID2D1Brush* solid, D2D1_POINT_2F bottom,
                                          D2D1_POINT_2F top) {
     if (!context.playedGradient || !solid)
         return solid;
-    if (!playedGradientBrush_ || playedGradientColor_ != context.playedColor) {
+    if (!playedGradientBrush_ || !playedGradientColorValid_ ||
+        !sameColorF(playedGradientColor_, context.playedColor)) {
         playedGradientBrush_.Reset();
-        const auto base = D2D1::ColorF(GetRValue(context.playedColor) / 255.0f,
-                                       GetGValue(context.playedColor) / 255.0f,
-                                       GetBValue(context.playedColor) / 255.0f);
+        const auto base = D2D1::ColorF(context.playedColor.r, context.playedColor.g,
+                                       context.playedColor.b, 1.0f);
         const D2D1_GRADIENT_STOP stops[] = {
             {0.0f, D2D1::ColorF(base.r * kSpectrumBarGradientDarkFactor,
                                 base.g * kSpectrumBarGradientDarkFactor,
@@ -37,6 +41,7 @@ ID2D1Brush* LyricTextRenderer::playedBrush(const LyricTextDrawContext& context,
         if (!playedGradientBrush_)
             return solid;
         playedGradientColor_ = context.playedColor;
+        playedGradientColorValid_ = true;
     }
     playedGradientBrush_->SetStartPoint(bottom);
     playedGradientBrush_->SetEndPoint(top);
@@ -201,16 +206,18 @@ void LyricTextRenderer::drawScrollingText(const LyricTextDrawContext& context,
     opacity = std::clamp(opacity, 0.0f, 1.0f);
     if (opacity >= 0.999f)
         opacity = 1.0f;
-    // 光晕/描边走离屏缓存；整行渐变时只缓存效果，填充单独绘制，避免重复叠色。
-    // 失败时 fxBmp 为空，回落到逐层直接绘制
+    // 光晕/描边走离屏缓存；整行渐变或主色平滑过渡期间只缓存效果、填充单独绘制，
+    // 避免重复叠色或在颜色动画期间每帧重建离屏缓存。失败时 fxBmp 为空，回落到逐层直接绘制。
     const bool fullGradient = context.playedGradient && !karaokeBrush &&
                               brush == context.playedTextBrush;
+    const bool separateSolidFill = !fullGradient && context.playedColorAnimating &&
+                                   brush == context.playedTextBrush;
     ID2D1Bitmap* fxBmp = nullptr;
     if ((glow || outline) && !wave)
         fxBmp = textFxBitmap(context, layout, textW, textH,
-                             fullGradient ? nullptr : brush, outline, glow);
-    ID2D1Brush* brushes[4] = {fxBmp ? nullptr : brush, fxBmp ? nullptr : outline,
-                              fxBmp ? nullptr : glow, karaokeBrush};
+                             (fullGradient || separateSolidFill) ? nullptr : brush, outline, glow);
+    ID2D1Brush* brushes[4] = {(fxBmp && !separateSolidFill) ? nullptr : brush,
+                              fxBmp ? nullptr : outline, fxBmp ? nullptr : glow, karaokeBrush};
     ID2D1Brush* changed[4] = {};
     float previousOpacity[4] = {};
     int changedCount = 0;
@@ -323,6 +330,9 @@ void LyricTextRenderer::drawScrollingText(const LyricTextDrawContext& context,
                                            bases[i] - textFxPad + textFxW,
                                            y - textFxPad + textFxH),
                                opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (separateSolidFill)
+                for (int i = 0; i < n; ++i)
+                    drawText(D2D1::Point2F(bases[i], y), brush);
         } else {
             if (glow || outline) {
                 for (int i = 0; i < n; ++i) {
@@ -467,14 +477,16 @@ void LyricTextRenderer::drawVerticalScrollingText(
     // 再映射到同一个竖向滚动槽；中文逐字布局则保持字形正向。
     const bool fullGradient = context.playedGradient && !karaokeBrush &&
                               brush == context.playedTextBrush;
+    const bool separateSolidFill = !fullGradient && context.playedColorAnimating &&
+                                   brush == context.playedTextBrush;
     ID2D1Bitmap* fxBmp = nullptr;
     // 离屏缓存按横向布局的原始尺寸创建；旋转文字直接绘制，避免把
     // “横向宽高”交换后再交给未旋转的缓存目标而截断英文句子。
     if (!rotated && (glow || outline))
         fxBmp = textFxBitmap(context, layout, textW, textH,
-                             fullGradient ? nullptr : brush, outline, glow);
-    ID2D1Brush* brushes[4] = {fxBmp ? nullptr : brush, fxBmp ? nullptr : outline,
-                              fxBmp ? nullptr : glow, karaokeBrush};
+                             (fullGradient || separateSolidFill) ? nullptr : brush, outline, glow);
+    ID2D1Brush* brushes[4] = {(fxBmp && !separateSolidFill) ? nullptr : brush,
+                              fxBmp ? nullptr : outline, fxBmp ? nullptr : glow, karaokeBrush};
     ID2D1Brush* changed[4] = {};
     float previousOpacity[4] = {};
     int changedCount = 0;
@@ -603,6 +615,9 @@ void LyricTextRenderer::drawVerticalScrollingText(
                            D2D1::RectF(x - textFxPad, bases[i] - textFxPad, x - textFxPad + textFxW,
                                        bases[i] - textFxPad + textFxH),
                            opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        if (separateSolidFill)
+            for (int i = 0; i < count; ++i)
+                rt->DrawTextLayout(D2D1::Point2F(x, bases[i]), layout, brush, kTextOptions);
     } else {
         static constexpr float kDirs[8][2] = {
             {1.0f, 0.0f},  {0.7071f, 0.7071f},   {0.0f, 1.0f},  {-0.7071f, 0.7071f},
@@ -814,6 +829,7 @@ void LyricTextRenderer::createDeviceResources(ID2D1DeviceContext* target) {
 void LyricTextRenderer::discardDeviceResources() {
     textEffectsCache_.clear();
     playedGradientBrush_.Reset();
+    playedGradientColorValid_ = false;
     lyricEdgeFadeBrush_.Reset();
     lyricRightFadeBrush_.Reset();
     lyricEdgeFadeLayer_.Reset();
