@@ -31,6 +31,7 @@ struct LyricPanelRowDrawInput {
     LyricAlignment alignment = LyricAlignment::Center;
     float scale = 1.0f;
     float opacity = 1.0f;
+    float blurSigma = 0.0f;
     ID2D1Brush* primaryBrush = nullptr;
     ID2D1Brush* secondaryBrush = nullptr;
 };
@@ -56,7 +57,7 @@ public:
                     int first, int last);
     // 主行与辅助歌词的合计高度，不含行距；未排版的行按单行高度估算。
     float rowHeight(int line) const;
-    void drawRow(const LyricPanelRowDrawInput& input) const;
+    void drawRow(const LyricPanelRowDrawInput& input);
     // 歌词区四边渐隐：bounds 内左右各 horizontalBand、上下各 verticalBand 从透明过渡到不透明，
     // 扇形转出或缩放越界的文字在边缘淡出，不再被硬裁剪。坐标为推入时的当前变换空间。
     LyricPanelEdgeFadeScope pushEdgeFade(ID2D1DeviceContext* rt, const D2D1_RECT_F& bounds,
@@ -73,9 +74,24 @@ private:
         float secondaryWidth = 0.0f;
         float secondaryHeight = 0.0f;
         bool built = false;
+        // 景深模糊缓存：保存锐利离屏文字位图，滚动期间直接喂给高斯模糊效果，避免每帧重绘文字。
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+        float bitmapDpiX = 0.0f;
+        float bitmapDpiY = 0.0f;
+        float bitmapAreaWidth = 0.0f;
+        LyricAlignment bitmapAlignment = LyricAlignment::Center;
+        D2D1_COLOR_F bitmapPrimaryColor{};
+        D2D1_COLOR_F bitmapSecondaryColor{};
+        bool hasPrimaryColor = false;
+        bool hasSecondaryColor = false;
+        float bitmapOriginX = 0.0f;
+        float bitmapOriginY = 0.0f;
     };
 
     void buildRow(const LyricPanelTextFormats& formats, const LyricLine& line, Row& row) const;
+    bool ensureBlurPipeline(ID2D1DeviceContext* rt);
+    bool drawRowBlurred(const LyricPanelRowDrawInput& input, Row& row, float anchorX, float top,
+                        const D2D1_MATRIX_3X2_F& rowTransform);
     ID2D1LinearGradientBrush* ensureFadeBrush(ID2D1DeviceContext* rt,
                                               Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush>& brush,
                                               float& cachedRatio, float ratio);
@@ -86,6 +102,10 @@ private:
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> verticalFade_;
     float horizontalFadeRatio_ = -1.0f;
     float verticalFadeRatio_ = -1.0f;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> blurContext_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> blurBrush_;
+    Microsoft::WRL::ComPtr<ID2D1Effect> blurEffect_;
+    Microsoft::WRL::ComPtr<ID2D1Effect> opacityEffect_;
 };
 
 } // namespace taskbar_detail

@@ -22,6 +22,19 @@ constexpr float kFanRadiusAtFullCurvature = 0.6f;
 constexpr float kFanMaxAngleDeg = 80.0f;
 constexpr float kRadToDeg = 57.29577951f;
 
+// 物理弹簧滚动参数：接近临界阻尼的轻度欠阻尼，切行顺滑且几乎无多余回弹晃动。
+constexpr float kSpringOmega = 12.0f;       // 自然角频率（rad/s）
+constexpr float kSpringZeta = 0.90f;        // 阻尼比（< 1 欠阻尼）
+constexpr float kSpringMaxSeconds = 1.4f;   // 兜底上限时长，避免极小残差久不收敛
+constexpr float kSpringPosEpsilon = 0.002f; // 静止位置阈值（行）
+constexpr float kSpringVelEpsilon = 0.008f; // 静止速度阈值（行/秒）
+
+// 景深模糊参数：焦点保护区保持锐利，远离焦点后按距离平滑加深。
+constexpr float kBlurDeadZone = 0.35f;
+constexpr float kBlurFullDistance = 2.65f;
+constexpr float kBlurMinMaxSigma = 0.6f;
+constexpr float kBlurMaxSigma = 3.8f;
+
 D2D1_POINT_2F project(const D2D1_MATRIX_4X4_F& m, float x, float y) {
     const float px = x * m._11 + y * m._21 + m._41;
     const float py = x * m._12 + y * m._22 + m._42;
@@ -124,34 +137,77 @@ LyricPanelProjection projectLyricPanel(int contentWidth, int contentHeight, int 
 void LyricPanelScroll::reset(int line) {
     target_ = line;
     from_ = static_cast<float>(line);
+    velocity_ = 0.0f;
     startMs_ = 0;
+}
+
+void LyricPanelScroll::evaluate(ULONGLONG now, float& pos, float& vel) const {
+    const float target = static_cast<float>(target_);
+    if (startMs_ == 0 || now <= startMs_) {
+        pos = startMs_ == 0 ? target : from_;
+        vel = startMs_ == 0 ? 0.0f : velocity_;
+        return;
+    }
+    const float t = static_cast<float>(now - startMs_) * 0.001f;
+    if (t >= kSpringMaxSeconds) {
+        pos = target;
+        vel = 0.0f;
+        return;
+    }
+    const float x0 = from_ - target;
+    const float v0 = velocity_;
+    const float decay = kSpringZeta * kSpringOmega;
+    const float omegaD = kSpringOmega * std::sqrt(1.0f - kSpringZeta * kSpringZeta);
+    const float b = (v0 + decay * x0) / omegaD;
+    const float env = std::exp(-decay * t);
+    const float c = std::cos(omegaD * t);
+    const float s = std::sin(omegaD * t);
+    const float x = env * (x0 * c + b * s);
+    const float v = env * ((b * omegaD - x0 * decay) * c - (x0 * omegaD + b * decay) * s);
+    if (std::abs(x) < kSpringPosEpsilon && std::abs(v) < kSpringVelEpsilon) {
+        pos = target;
+        vel = 0.0f;
+        return;
+    }
+    pos = target + x;
+    vel = v;
 }
 
 void LyricPanelScroll::retarget(int line, ULONGLONG now, bool animate) {
     if (line == target_)
         return;
-    const float current = position(now);
+    float current = static_cast<float>(target_);
+    float currentVel = 0.0f;
+    evaluate(now, current, currentVel);
     if (!animate || target_ < 0 || line < 0 ||
         std::abs(static_cast<float>(line) - current) > static_cast<float>(kMaxAnimatedLines)) {
         reset(line);
         return;
     }
     from_ = current;
+    velocity_ = std::clamp(currentVel, -24.0f, 24.0f);
     target_ = line;
     startMs_ = now;
 }
 
 float LyricPanelScroll::position(ULONGLONG now) const {
-    if (!animating(now))
-        return static_cast<float>(target_);
-    const float t = std::clamp(static_cast<float>(now - startMs_) / kDurationMs, 0.0f, 1.0f);
-    const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
-    return from_ + (static_cast<float>(target_) - from_) * eased;
+    float pos = static_cast<float>(target_);
+    float vel = 0.0f;
+    evaluate(now, pos, vel);
+    return pos;
 }
 
 bool LyricPanelScroll::animating(ULONGLONG now) const {
-    return startMs_ != 0 && now >= startMs_ &&
-           static_cast<float>(now - startMs_) < kDurationMs;
+    if (startMs_ == 0 || now < startMs_)
+        return false;
+    const float t = static_cast<float>(now - startMs_) * 0.001f;
+    if (t >= kSpringMaxSeconds)
+        return false;
+    float pos = static_cast<float>(target_);
+    float vel = 0.0f;
+    evaluate(now, pos, vel);
+    return std::abs(pos - static_cast<float>(target_)) >= kSpringPosEpsilon ||
+           std::abs(vel) >= kSpringVelEpsilon;
 }
 
 void lyricPanelRowOffsets(std::span<const float> heights, int firstLine, float position,
@@ -186,6 +242,20 @@ LyricPanelRowStyle lyricPanelRowStyle(float distance, float offsetY, float halfA
     const float visible = halfAreaHeight - std::abs(offsetY);
     style.opacity *= smoothStep(visible / std::max(1.0f, rowHeight));
     return style;
+}
+
+float lyricPanelBlurSigma(float distance, int strengthPercent) {
+    if (distance <= kBlurDeadZone)
+        return 0.0f;
+    const float t = std::clamp((distance - kBlurDeadZone) / kBlurFullDistance, 0.0f, 1.0f);
+    const float curve = t * (0.65f + 0.35f * t);
+    const float strength =
+        static_cast<float>(
+            std::clamp(strengthPercent, kFloatingPanelDepthBlurMin, kFloatingPanelDepthBlurMax) -
+            kFloatingPanelDepthBlurMin) /
+        static_cast<float>(kFloatingPanelDepthBlurMax - kFloatingPanelDepthBlurMin);
+    const float maxSigma = kBlurMinMaxSigma + (kBlurMaxSigma - kBlurMinMaxSigma) * strength;
+    return curve * maxSigma;
 }
 
 LyricPanelFan lyricPanelFan(float areaX, float areaWidth, float centerY, LyricAlignment alignment,

@@ -184,6 +184,21 @@ void SettingsSections::createTaskbarModeRows() {
     panelFanCurvature.value = std::clamp(state.floatingPanelFanCurvature,
                                          kFloatingPanelFanCurvatureMin,
                                          kFloatingPanelFanCurvatureMax);
+    const bool panelBlurAllowed = panelActive && !minimalModeActive();
+    Row& panelDepthBlur = addRow(
+        kTaskbarModePage, kIdFloatingPanelDepthBlur, ControlKind::Toggle, L"景深模糊",
+        L"远离焦点行的上下歌词随距离递增高斯模糊，突出当前句；极简模式下暂停。", 40.0f, kRowTallH);
+    panelDepthBlur.checked = state.floatingPanelDepthBlur;
+    panelDepthBlur.enabled = panelBlurAllowed;
+    Row& panelDepthBlurStrength = addSlider(
+        kTaskbarModePage, kIdFloatingPanelDepthBlurStrength, L"模糊强度",
+        state.floatingPanelDepthBlurStrength, panelBlurAllowed && state.floatingPanelDepthBlur,
+        nullptr, kRowH);
+    panelDepthBlurStrength.minValue = kFloatingPanelDepthBlurMin;
+    panelDepthBlurStrength.maxValue = kFloatingPanelDepthBlurMax;
+    panelDepthBlurStrength.value = std::clamp(state.floatingPanelDepthBlurStrength,
+                                              kFloatingPanelDepthBlurMin,
+                                              kFloatingPanelDepthBlurMax);
     // 预设只做一次性套用，不保留选中态；实际角度以下方两个滑块为准。
     addRadio(kTaskbarModePage, kIdFloatingPanelTiltPreset, L"倾斜预设",
              L"一键套用常用角度，可再用下方两个滑块微调。",
@@ -626,6 +641,7 @@ void SettingsSections::create() {
                          kIdFloatingPanelScale, kIdFloatingPanelLines,
                          kIdFloatingPanelControls,
                          kIdFloatingPanelArrangement, kIdFloatingPanelFanCurvature,
+                         kIdFloatingPanelDepthBlur, kIdFloatingPanelDepthBlurStrength,
                          kIdFloatingPanelTiltPreset, kIdFloatingPanelYaw, kIdFloatingPanelPitch,
                          kIdDockResourcePlacement, kIdIdleQuote, kIdIdleCustomWelcome,
                          kIdIdleQuoteSource, kIdIdleQuoteRefreshInterval, kIdIdleQuoteAlignment,

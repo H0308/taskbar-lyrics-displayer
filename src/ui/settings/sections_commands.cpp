@@ -573,6 +573,18 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onFloatingPanelFanCurvature)
             actions.onFloatingPanelFanCurvature(row->value);
         break;
+    case kIdFloatingPanelDepthBlur:
+        row->checked = !row->checked;
+        state.floatingPanelDepthBlur = row->checked;
+        updateImmersiveRowsEnabled();
+        if (actions.onFloatingPanelDepthBlur)
+            actions.onFloatingPanelDepthBlur(row->checked);
+        break;
+    case kIdFloatingPanelDepthBlurStrength:
+        state.floatingPanelDepthBlurStrength = row->value;
+        if (actions.onFloatingPanelDepthBlurStrength)
+            actions.onFloatingPanelDepthBlurStrength(row->value);
+        break;
     case kIdFloatingPanelTiltPreset: {
         // 预设只是一次性套用角度，不保留选中态；实际角度以下方滑块为准。
         const int preset = row->selected;

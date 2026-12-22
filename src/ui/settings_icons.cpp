@@ -942,6 +942,25 @@ void draw(ID2D1RenderTarget* target, Kind kind, const D2D1_RECT_F& bounds, ID2D1
         c.line(4.7f, 15.3f, 5.9f, 14.1f);
         c.line(15.3f, 15.3f, 14.1f, 14.1f);
         break;
+    case Kind::DepthBlur:
+        // 中央焦点行清晰实心，上下远离焦点的歌词行呈虚化散点，呼应歌词面板景深模糊。
+        c.fillRounded(3.0f, 8.8f, 17.0f, 11.2f, 1.2f);
+        for (const float x : {5.4f, 8.5f, 11.5f, 14.6f}) {
+            c.dot(x, 4.6f, 0.95f);
+            c.dot(x, 15.4f, 0.95f);
+        }
+        break;
+    case Kind::BlurStrength:
+        // 由左到右从清晰实线过渡到轻度与重度散焦，表示模糊强度的递进调节。
+        c.line(4.5f, 4.2f, 4.5f, 15.8f, 1.75f);
+        for (const float y : {5.2f, 10.0f, 14.8f})
+            c.dot(9.8f, y, 1.2f);
+        c.dot(14.3f, 4.6f, 0.85f);
+        c.dot(16.3f, 7.3f, 0.85f);
+        c.dot(14.3f, 10.0f, 0.85f);
+        c.dot(16.3f, 12.7f, 0.85f);
+        c.dot(14.3f, 15.4f, 0.85f);
+        break;
     case Kind::Translate:
         c.rounded(2.5f, 2.5f, 11.0f, 11.0f, 1.5f);
         c.polyline({pt(4.6f, 9.4f), pt(6.75f, 4.3f), pt(8.9f, 9.4f)});

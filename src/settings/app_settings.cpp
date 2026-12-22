@@ -566,6 +566,11 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
             profile.floating.panelFanCurvature = std::clamp(
                 entry.value("floatingPanelFanCurvature", defaultFloating.panelFanCurvature),
                 kFloatingPanelFanCurvatureMin, kFloatingPanelFanCurvatureMax);
+            profile.floating.panelDepthBlur =
+                entry.value("floatingPanelDepthBlur", defaultFloating.panelDepthBlur);
+            profile.floating.panelDepthBlurStrength = std::clamp(
+                entry.value("floatingPanelDepthBlurStrength", defaultFloating.panelDepthBlurStrength),
+                kFloatingPanelDepthBlurMin, kFloatingPanelDepthBlurMax);
             profile.embeddedWidthPercent =
                 std::clamp(entry.value("embeddedWidthPercent", kEmbeddedLengthPercentDefault),
                            kEmbeddedWidthPercentMin, kEmbeddedWidthPercentMax);
@@ -1025,6 +1030,8 @@ nlohmann::json AppSettings::toJson() const {
                 {"floatingPanelControls", profile.floating.panelControls},
                 {"floatingPanelArrangement", static_cast<int>(profile.floating.panelArrangement)},
                 {"floatingPanelFanCurvature", profile.floating.panelFanCurvature},
+                {"floatingPanelDepthBlur", profile.floating.panelDepthBlur},
+                {"floatingPanelDepthBlurStrength", profile.floating.panelDepthBlurStrength},
                 {"embeddedWidthPercent", profile.embeddedWidthPercent},
                 {"embeddedVerticalLengthPercent", profile.embeddedVerticalLengthPercent},
                 {"immersiveBackgroundBlur", profile.immersiveBackgroundBlur},

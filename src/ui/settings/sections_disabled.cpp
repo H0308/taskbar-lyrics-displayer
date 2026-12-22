@@ -329,6 +329,8 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFloatingPanelControls:
     case kIdFloatingPanelArrangement:
     case kIdFloatingPanelFanCurvature:
+    case kIdFloatingPanelDepthBlur:
+    case kIdFloatingPanelDepthBlurStrength:
     case kIdFloatingPanelTiltPreset:
     case kIdFloatingPanelYaw:
     case kIdFloatingPanelPitch:
@@ -341,12 +343,18 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             return requireOption(kIdFloatingStyle, L"胶囊");
         if (id == kIdFloatingPanelScale || id == kIdFloatingPanelLines ||
             id == kIdFloatingPanelControls || id == kIdFloatingPanelArrangement ||
-            id == kIdFloatingPanelFanCurvature || id == kIdFloatingPanelTiltPreset ||
+            id == kIdFloatingPanelFanCurvature || id == kIdFloatingPanelDepthBlur ||
+            id == kIdFloatingPanelDepthBlurStrength || id == kIdFloatingPanelTiltPreset ||
             id == kIdFloatingPanelYaw || id == kIdFloatingPanelPitch) {
             if (state.floatingStyle != 2)
                 return requireOption(kIdFloatingStyle, L"歌词面板");
             if (id == kIdFloatingPanelFanCurvature && state.floatingPanelArrangement != 1)
                 return requireOption(kIdFloatingPanelArrangement, L"扇形");
+            if ((id == kIdFloatingPanelDepthBlur || id == kIdFloatingPanelDepthBlurStrength) &&
+                minimal)
+                return minimalMode();
+            if (id == kIdFloatingPanelDepthBlurStrength && !state.floatingPanelDepthBlur)
+                return requireOn(kIdFloatingPanelDepthBlur);
         }
         return {};
     case kIdEmbeddedResourceMonitor:

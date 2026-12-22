@@ -2548,14 +2548,19 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 rt->SetTransform(D2D1::Matrix3x2F::Rotation(fanRow.angleDeg, fanGeometry.pivot) *
                                  panelTransform);
             }
+            const float distance = std::abs(static_cast<float>(line) - position);
             const auto style = taskbar_detail::lyricPanelRowStyle(
-                std::abs(static_cast<float>(line) - position), offset, layout.lyricHeight * 0.5f,
-                heights[i]);
+                distance, offset, layout.lyricHeight * 0.5f, heights[i]);
             const bool drawable = style.opacity > 0.01f;
             if (drawable && line == focusLine) {
                 drawFloatingPanelFocusRow(rt, layout, rowCenter, style, alignment, primaryBrush,
                                           outline, glow);
             } else if (drawable) {
+                const bool depthBlur = floating_.layout().panelDepthBlur && !isMinimalMode();
+                const float blurSigma =
+                    depthBlur ? taskbar_detail::lyricPanelBlurSigma(
+                                    distance, floating_.layout().panelDepthBlurStrength)
+                              : 0.0f;
                 panelRows_.drawRow({.rt = rt,
                                     .line = line,
                                     .areaX = layout.lyricX,
@@ -2564,6 +2569,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                     .alignment = alignment,
                                     .scale = style.scale,
                                     .opacity = style.opacity,
+                                    .blurSigma = blurSigma,
                                     .primaryBrush = line < focusLine ? primaryBrush : futureBrush,
                                     .secondaryBrush = secondaryTextBrush()});
             }
@@ -2745,6 +2751,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (change.panelGeometryChanged)
             requestInvalidation(toMask(RenderInvalidation::Geometry) |
                                 toMask(RenderInvalidation::Paint));
+        if (change.panelBlurChanged) {
+            requestInvalidation(RenderInvalidation::Paint);
+            // 仅调整景深模糊开关或强度不改变面板几何，直接重绘即可避免重算窗口位置。
+            if (!change.styleChanged && !change.orientationChanged && !change.panelScaleChanged &&
+                !change.panelGeometryChanged && !change.invertBackgroundChanged &&
+                !change.lockedChanged && !change.topmostChanged &&
+                !change.barScaleChanged && !change.barSecondaryScaleChanged) {
+                requestFrameAndFlush();
+                return;
+            }
+        }
         if (drag_.dragging()) {
             requestFrameAndFlush();
             return;

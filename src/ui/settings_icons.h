@@ -115,6 +115,8 @@ enum class Kind {
     LongGlow,
     Spotlight,
     PopIn,
+    DepthBlur,
+    BlurStrength,
     Translate,
     MusicFolder,
     History,

@@ -642,6 +642,8 @@ private:
     void applyFloatingPanelArrangement(int arrangement);
     void applyFloatingPanelControls(bool on);
     void applyFloatingPanelFanCurvature(int percent);
+    void applyFloatingPanelDepthBlur(bool on);
+    void applyFloatingPanelDepthBlurStrength(int percent);
     // 按当前配置显示器的任务栏方向写入内嵌宽度或高度百分比；拖动期间合并保存。
     void applyEmbeddedLength(int percent);
     void applyFloatingBackgroundOpacity(int percent);

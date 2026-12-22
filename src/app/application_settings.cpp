@@ -553,6 +553,20 @@ void App::applyFloatingPanelFanCurvature(int percent) {
         L"floating-panel-fan-curvature", value, true);
 }
 
+void App::applyFloatingPanelDepthBlur(bool on) {
+    updateFloatingLayoutForMonitor(
+        {}, [on](FloatingLayout& layout) { layout.panelDepthBlur = on; },
+        L"floating-panel-depth-blur", on ? 1 : 0);
+}
+
+void App::applyFloatingPanelDepthBlurStrength(int percent) {
+    const int value =
+        std::clamp(percent, kFloatingPanelDepthBlurMin, kFloatingPanelDepthBlurMax);
+    updateFloatingLayoutForMonitor(
+        {}, [value](FloatingLayout& layout) { layout.panelDepthBlurStrength = value; },
+        L"floating-panel-depth-blur-strength", value, true);
+}
+
 void App::applyEmbeddedLength(int percent) {
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring targetId = resolveEditingMonitorDeviceName(displays);
@@ -718,6 +732,7 @@ void App::flushBackgroundBlurSettingsSave() {
         logSettingInt(L"floating-panel-yaw", profile.floating.panelYaw);
         logSettingInt(L"floating-panel-opacity", profile.floating.panelBackgroundOpacity);
         logSettingInt(L"floating-panel-fan-curvature", profile.floating.panelFanCurvature);
+        logSettingInt(L"floating-panel-depth-blur-strength", profile.floating.panelDepthBlurStrength);
     }
     if (embeddedLengthLogPending_) {
         embeddedLengthLogPending_ = false;
@@ -2747,6 +2762,8 @@ SettingsState App::currentSettingsState() const {
     st.floatingPanelArrangement = static_cast<int>(editingProfile.floating.panelArrangement);
     st.floatingPanelControls = editingProfile.floating.panelControls;
     st.floatingPanelFanCurvature = editingProfile.floating.panelFanCurvature;
+    st.floatingPanelDepthBlur = editingProfile.floating.panelDepthBlur;
+    st.floatingPanelDepthBlurStrength = editingProfile.floating.panelDepthBlurStrength;
     st.embeddedWidthPercent = editingProfile.embeddedWidthPercent;
     st.embeddedVerticalLengthPercent = editingProfile.embeddedVerticalLengthPercent;
     st.floatingBackgroundOpacity =
@@ -2985,6 +3002,10 @@ SettingsActions App::buildSettingsActions() {
     act.onFloatingPanelControls = [this](bool on) { applyFloatingPanelControls(on); };
     act.onFloatingPanelFanCurvature = [this](int percent) {
         applyFloatingPanelFanCurvature(percent);
+    };
+    act.onFloatingPanelDepthBlur = [this](bool on) { applyFloatingPanelDepthBlur(on); };
+    act.onFloatingPanelDepthBlurStrength = [this](int percent) {
+        applyFloatingPanelDepthBlurStrength(percent);
     };
     act.onEmbeddedLength = [this](int percent) { applyEmbeddedLength(percent); };
     act.onFloatingBackgroundOpacity = [this](int percent) {

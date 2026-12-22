@@ -261,6 +261,9 @@ struct FloatingLayout {
     FloatingPanelArrangement panelArrangement = FloatingPanelArrangement::Parallel;
     // 扇形弯曲程度（百分比）：越大圆心越近，相邻行转角越大。
     int panelFanCurvature = 50;
+    // 歌词面板景深模糊：远离焦点行的上下歌词随距离递增模糊；强度为百分比（10~100）。
+    bool panelDepthBlur = false;
+    int panelDepthBlurStrength = 50;
     bool operator==(const FloatingLayout&) const = default;
 };
 
@@ -275,6 +278,8 @@ inline constexpr int kFloatingPanelLinesMax = 9;
 inline constexpr int kFloatingPanelTiltMax = 30;
 inline constexpr int kFloatingPanelFanCurvatureMin = 10;
 inline constexpr int kFloatingPanelFanCurvatureMax = 100;
+inline constexpr int kFloatingPanelDepthBlurMin = 10;
+inline constexpr int kFloatingPanelDepthBlurMax = 100;
 
 // 歌词面板倾斜预设：正视、左侧斜放、右侧斜放、仰视、俯视，设置页按此顺序展示。
 struct FloatingPanelTiltPreset {

@@ -88,6 +88,8 @@ struct SettingsState {
     int floatingPanelArrangement = 0; // 歌词面板行排列：0 平行 1 扇形
     bool floatingPanelControls = false; // 歌词面板悬停歌曲信息时显示内嵌播放控件
     int floatingPanelFanCurvature = 50; // 扇形弯曲程度百分比
+    bool floatingPanelDepthBlur = false; // 歌词面板景深模糊开关
+    int floatingPanelDepthBlurStrength = 50; // 歌词面板景深模糊强度百分比
     // 当前配置显示器的内嵌长度百分比；滑块按该显示器的任务栏方向显示其中一项。
     int embeddedWidthPercent = 100;
     int embeddedVerticalLengthPercent = 100;
@@ -254,6 +256,8 @@ struct SettingsActions {
     std::function<void(int)> onFloatingPanelArrangement; // 0 平行 1 扇形
     std::function<void(bool)> onFloatingPanelControls;
     std::function<void(int)> onFloatingPanelFanCurvature;
+    std::function<void(bool)> onFloatingPanelDepthBlur;
+    std::function<void(int)> onFloatingPanelDepthBlurStrength;
     std::function<void(int)> onEmbeddedLength;
     std::function<void(int)> onFloatingBackgroundOpacity;
     std::function<void(bool)> onFloatingLocked;

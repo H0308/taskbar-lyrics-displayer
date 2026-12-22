@@ -135,6 +135,10 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Order;
     case kIdFloatingPanelFanCurvature:
         return Kind::Metronome;
+    case kIdFloatingPanelDepthBlur:
+        return Kind::DepthBlur;
+    case kIdFloatingPanelDepthBlurStrength:
+        return Kind::BlurStrength;
     case kIdFloatingPanelTiltPreset:
         return Kind::Cube;
     case kIdFloatingPanelYaw:

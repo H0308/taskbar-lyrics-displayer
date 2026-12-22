@@ -228,6 +228,12 @@ void SettingsSections::updateImmersiveRowsEnabled() {
         const auto* arrangement = findRow(kIdFloatingPanelArrangement);
         if (auto* row = findRow(kIdFloatingPanelFanCurvature))
             row->enabled = floatingEnabled && panel && arrangement && arrangement->selected == 1;
+        const bool panelBlurAllowed = floatingEnabled && panel && !minimalModeActive();
+        const auto* depthBlur = findRow(kIdFloatingPanelDepthBlur);
+        if (auto* row = findRow(kIdFloatingPanelDepthBlur))
+            row->enabled = panelBlurAllowed;
+        if (auto* row = findRow(kIdFloatingPanelDepthBlurStrength))
+            row->enabled = panelBlurAllowed && depthBlur && depthBlur->checked;
     }
     for (const int id : {kIdFloatingBackgroundOpacity, kIdFloatingInvertBackground,
                          kIdFloatingTopmost, kIdFloatingIgnoreFullscreen, kIdFloatingLocked}) {
@@ -579,6 +585,11 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
     if (auto* row = findRow(kIdFloatingPanelFanCurvature))
         row->value = std::clamp(s.floatingPanelFanCurvature, kFloatingPanelFanCurvatureMin,
                                 kFloatingPanelFanCurvatureMax);
+    if (auto* row = findRow(kIdFloatingPanelDepthBlur))
+        row->checked = s.floatingPanelDepthBlur;
+    if (auto* row = findRow(kIdFloatingPanelDepthBlurStrength))
+        row->value = std::clamp(s.floatingPanelDepthBlurStrength, kFloatingPanelDepthBlurMin,
+                                kFloatingPanelDepthBlurMax);
     if (auto* row = findRow(kIdFloatingPanelTiltPreset))
         row->selected = -1;
     if (auto* row = findRow(kIdFloatingPanelYaw))

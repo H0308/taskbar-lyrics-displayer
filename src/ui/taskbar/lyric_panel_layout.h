@@ -35,11 +35,10 @@ struct LyricPanelProjection {
 LyricPanelProjection projectLyricPanel(int contentWidth, int contentHeight, int pitchDeg,
                                        int yawDeg);
 
-// 歌词面板的滚动位置，以行号为单位。换行时从当前位置缓动到目标行，被打断时从当前位置
-// 重新起步；跨度过大（拖动进度、快速切行）或目标无效时直接跳到目标。
+// 歌词面板的滚动位置，以行号为单位。换行时使用解析二阶阻尼弹簧平滑过渡到目标行，
+// 被打断时继承当前位置与速度连续起步；跨度过大（拖动进度、快速切行）或目标无效时直接跳到目标。
 class LyricPanelScroll {
 public:
-    static constexpr float kDurationMs = 460.0f;
     static constexpr int kMaxAnimatedLines = 3;
 
     void reset(int line);
@@ -49,8 +48,11 @@ public:
     int target() const { return target_; }
 
 private:
+    void evaluate(ULONGLONG now, float& pos, float& vel) const;
+
     int target_ = -1;
     float from_ = -1.0f;
+    float velocity_ = 0.0f; // 行/秒
     ULONGLONG startMs_ = 0;
 };
 
@@ -67,6 +69,9 @@ struct LyricPanelRowStyle {
 // distance 为行号与滚动位置之差的绝对值；越靠近焦点越大越清晰，接近可视区上下边缘时淡出。
 LyricPanelRowStyle lyricPanelRowStyle(float distance, float offsetY, float halfAreaHeight,
                                       float rowHeight);
+
+// 远离焦点行的景深模糊标准差（DIP）：焦点保护区内为 0，随后按距离与强度百分比平滑递增。
+float lyricPanelBlurSigma(float distance, int strengthPercent);
 
 // 扇形排列：各行绕同一圆心像指针一样展开，焦点行保持水平。圆心位于歌词区外侧，
 // 左对齐与居中时在左侧（播放推进时逆时针转动），右对齐时在右侧（顺时针转动）。

@@ -2,6 +2,9 @@
 
 #include "ui/taskbar/ai_marker_inline.h"
 
+#include <d2d1_1helper.h>
+#include <d2d1effects.h>
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -11,6 +14,25 @@ namespace {
 
 // 超出可视宽度的非焦点行先等比缩小，缩到下限后由调用方的裁剪收边。
 constexpr float kMinFitScale = 0.72f;
+constexpr float kMinBlurSigma = 0.08f;
+constexpr float kRowBitmapPadDip = 3.0f;
+constexpr int kBitmapKeepMarginRows = 2;
+
+bool sameColor(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) {
+    return std::abs(a.r - b.r) < 1e-3f && std::abs(a.g - b.g) < 1e-3f &&
+           std::abs(a.b - b.b) < 1e-3f && std::abs(a.a - b.a) < 1e-3f;
+}
+
+bool readSolidBrushColor(ID2D1Brush* brush, D2D1_COLOR_F& out) {
+    if (!brush)
+        return false;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> solid;
+    if (FAILED(brush->QueryInterface(solid.GetAddressOf())) || !solid)
+        return false;
+    out = solid->GetColor();
+    out.a *= brush->GetOpacity();
+    return true;
+}
 
 bool createLineLayout(IDWriteFactory* factory, IDWriteTextFormat* format,
                       const std::wstring& text, IDWriteInlineObject* aiMarker,
@@ -104,6 +126,13 @@ void LyricPanelRenderer::ensureRows(const LyricPanelTextFormats& formats,
         if (!row.built)
             buildRow(formats, lines[static_cast<size_t>(i)], row);
     }
+    // 离开可视范围较远的行释放离屏模糊位图，限制常驻显存占用。
+    const int keepBegin = std::max(0, begin - kBitmapKeepMarginRows);
+    const int keepEnd = std::min(static_cast<int>(rows_.size()) - 1, end + kBitmapKeepMarginRows);
+    for (int i = 0; i < keepBegin; ++i)
+        rows_[static_cast<size_t>(i)].bitmap.Reset();
+    for (int i = keepEnd + 1; i < static_cast<int>(rows_.size()); ++i)
+        rows_[static_cast<size_t>(i)].bitmap.Reset();
 }
 
 float LyricPanelRenderer::rowHeight(int line) const {
@@ -115,12 +144,186 @@ float LyricPanelRenderer::rowHeight(int line) const {
     return row.secondary ? primary + kSecondaryGapDip + row.secondaryHeight : primary;
 }
 
-void LyricPanelRenderer::drawRow(const LyricPanelRowDrawInput& input) const {
+bool LyricPanelRenderer::ensureBlurPipeline(ID2D1DeviceContext* rt) {
+    if (!rt)
+        return false;
+    if (blurContext_ && blurBrush_ && blurEffect_ && opacityEffect_)
+        return true;
+    Microsoft::WRL::ComPtr<ID2D1Device> device;
+    rt->GetDevice(device.GetAddressOf());
+    if (!device)
+        return false;
+    if (!blurContext_ && FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                                            blurContext_.ReleaseAndGetAddressOf())))
+        return false;
+    if (!blurBrush_ &&
+        FAILED(blurContext_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f),
+                                                   blurBrush_.ReleaseAndGetAddressOf())))
+        return false;
+    if (!blurEffect_ &&
+        FAILED(rt->CreateEffect(CLSID_D2D1GaussianBlur, blurEffect_.ReleaseAndGetAddressOf())))
+        return false;
+    if (!opacityEffect_ &&
+        FAILED(rt->CreateEffect(CLSID_D2D1ColorMatrix, opacityEffect_.ReleaseAndGetAddressOf())))
+        return false;
+    blurEffect_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+    blurEffect_->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION,
+                          D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED);
+    opacityEffect_->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE,
+                             D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED);
+    opacityEffect_->SetInputEffect(0, blurEffect_.Get());
+    return true;
+}
+
+bool LyricPanelRenderer::drawRowBlurred(const LyricPanelRowDrawInput& input, Row& row,
+                                        float anchorX, float top,
+                                        const D2D1_MATRIX_3X2_F& rowTransform) {
+    auto* rt = input.rt;
+    D2D1_COLOR_F primaryColor{};
+    D2D1_COLOR_F secondaryColor{};
+    const bool hasPrimary = row.primary && readSolidBrushColor(input.primaryBrush, primaryColor);
+    const bool hasSecondary =
+        row.secondary && readSolidBrushColor(input.secondaryBrush, secondaryColor);
+    if ((row.primary && input.primaryBrush && !hasPrimary) ||
+        (row.secondary && input.secondaryBrush && !hasSecondary))
+        return false;
+    if (!hasPrimary && !hasSecondary)
+        return true;
+    if (!ensureBlurPipeline(rt))
+        return false;
+
+    float dpiX = 96.0f;
+    float dpiY = 96.0f;
+    rt->GetDpi(&dpiX, &dpiY);
+    const bool cacheHit =
+        row.bitmap && std::abs(row.bitmapDpiX - dpiX) < 0.01f &&
+        std::abs(row.bitmapDpiY - dpiY) < 0.01f &&
+        std::abs(row.bitmapAreaWidth - input.areaWidth) < 0.5f &&
+        row.bitmapAlignment == input.alignment && row.hasPrimaryColor == hasPrimary &&
+        row.hasSecondaryColor == hasSecondary &&
+        (!hasPrimary || sameColor(row.bitmapPrimaryColor, primaryColor)) &&
+        (!hasSecondary || sameColor(row.bitmapSecondaryColor, secondaryColor));
+
+    if (!cacheHit) {
+        row.bitmap.Reset();
+        const float totalHeight = rowHeight(input.line);
+        const float primaryHeight = row.primary ? row.primaryHeight : lineHeight_;
+        float minX = 0.0f;
+        float maxX = 0.0f;
+        bool hasBounds = false;
+        auto includeWidth = [&](float width) {
+            if (width <= 0.0f)
+                return;
+            const float fit = width > input.areaWidth
+                                  ? std::max(kMinFitScale, input.areaWidth / width)
+                                  : 1.0f;
+            const float drawnW = width * fit;
+            const float left = input.alignment == LyricAlignment::Left    ? 0.0f
+                               : input.alignment == LyricAlignment::Right ? -drawnW
+                                                                          : -drawnW * 0.5f;
+            const float right = left + drawnW;
+            if (!hasBounds) {
+                minX = left;
+                maxX = right;
+                hasBounds = true;
+            } else {
+                minX = std::min(minX, left);
+                maxX = std::max(maxX, right);
+            }
+        };
+        if (hasPrimary)
+            includeWidth(row.primaryWidth);
+        if (hasSecondary)
+            includeWidth(row.secondaryWidth);
+        if (!hasBounds || totalHeight <= 0.0f)
+            return false;
+
+        const float originX = minX - kRowBitmapPadDip;
+        const float originY = -kRowBitmapPadDip;
+        const float widthDip = (maxX - minX) + kRowBitmapPadDip * 2.0f;
+        const float heightDip = totalHeight + kRowBitmapPadDip * 2.0f;
+        const auto pixelSize = D2D1::SizeU(
+            std::max(1u, static_cast<UINT>(std::ceil(widthDip * dpiX / 96.0f))),
+            std::max(1u, static_cast<UINT>(std::ceil(heightDip * dpiY / 96.0f))));
+        const auto props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_TARGET,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpiX,
+            dpiY);
+        if (FAILED(blurContext_->CreateBitmap(pixelSize, nullptr, 0, &props,
+                                              row.bitmap.ReleaseAndGetAddressOf())) ||
+            !row.bitmap)
+            return false;
+
+        blurContext_->SetDpi(dpiX, dpiY);
+        // 透明离屏位图使用灰度抗锯齿，避免 ClearType 在透明通道上产生色边。
+        blurContext_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        blurContext_->SetTarget(row.bitmap.Get());
+        blurContext_->BeginDraw();
+        blurContext_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        const D2D1_MATRIX_3X2_F baseTransform =
+            D2D1::Matrix3x2F::Translation(-originX, -originY);
+        auto drawLocal = [&](IDWriteTextLayout* layout, float width, float height, float y,
+                             const D2D1_COLOR_F& color) {
+            if (!layout)
+                return;
+            const float fit = width > input.areaWidth && width > 0.0f
+                                  ? std::max(kMinFitScale, input.areaWidth / width)
+                                  : 1.0f;
+            blurContext_->SetTransform(
+                D2D1::Matrix3x2F::Scale(fit, fit, D2D1::Point2F(0.0f, y + height * 0.5f)) *
+                baseTransform);
+            const float x = input.alignment == LyricAlignment::Left    ? 0.0f
+                            : input.alignment == LyricAlignment::Right ? -width
+                                                                       : -width * 0.5f;
+            blurBrush_->SetColor(color);
+            blurContext_->DrawTextLayout(D2D1::Point2F(x, y), layout, blurBrush_.Get());
+        };
+        if (hasPrimary)
+            drawLocal(row.primary.Get(), row.primaryWidth, row.primaryHeight, 0.0f, primaryColor);
+        if (hasSecondary)
+            drawLocal(row.secondary.Get(), row.secondaryWidth, row.secondaryHeight,
+                      primaryHeight + kSecondaryGapDip, secondaryColor);
+        const HRESULT hr = blurContext_->EndDraw();
+        blurContext_->SetTarget(nullptr);
+        if (FAILED(hr)) {
+            row.bitmap.Reset();
+            return false;
+        }
+        row.bitmapDpiX = dpiX;
+        row.bitmapDpiY = dpiY;
+        row.bitmapAreaWidth = input.areaWidth;
+        row.bitmapAlignment = input.alignment;
+        row.bitmapPrimaryColor = primaryColor;
+        row.bitmapSecondaryColor = secondaryColor;
+        row.hasPrimaryColor = hasPrimary;
+        row.hasSecondaryColor = hasSecondary;
+        row.bitmapOriginX = originX;
+        row.bitmapOriginY = originY;
+    }
+
+    blurEffect_->SetInput(0, row.bitmap.Get());
+    blurEffect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, input.blurSigma);
+    const float alpha = std::clamp(input.opacity, 0.0f, 1.0f);
+    const D2D1_MATRIX_5X4_F matrix = D2D1::Matrix5x4F(
+        alpha, 0.0f, 0.0f, 0.0f,
+        0.0f, alpha, 0.0f, 0.0f,
+        0.0f, 0.0f, alpha, 0.0f,
+        0.0f, 0.0f, 0.0f, alpha,
+        0.0f, 0.0f, 0.0f, 0.0f);
+    opacityEffect_->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, matrix);
+    rt->SetTransform(rowTransform);
+    rt->DrawImage(opacityEffect_.Get(),
+                  D2D1::Point2F(anchorX + row.bitmapOriginX, top + row.bitmapOriginY),
+                  D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+    return true;
+}
+
+void LyricPanelRenderer::drawRow(const LyricPanelRowDrawInput& input) {
     auto* rt = input.rt;
     if (!rt || input.line < 0 || static_cast<size_t>(input.line) >= rows_.size() ||
         input.opacity <= 0.0f)
         return;
-    const Row& row = rows_[static_cast<size_t>(input.line)];
+    Row& row = rows_[static_cast<size_t>(input.line)];
     if (!row.built || (!row.primary && !row.secondary))
         return;
     D2D1_MATRIX_3X2_F previous{};
@@ -130,6 +333,10 @@ void LyricPanelRenderer::drawRow(const LyricPanelRowDrawInput& input) const {
         D2D1::Matrix3x2F::Scale(input.scale, input.scale, D2D1::Point2F(anchorX, input.centerY)) *
         previous;
     const float top = input.centerY - rowHeight(input.line) * 0.5f;
+    if (input.blurSigma >= kMinBlurSigma && drawRowBlurred(input, row, anchorX, top, rowTransform)) {
+        rt->SetTransform(previous);
+        return;
+    }
     const auto drawLayout = [&](IDWriteTextLayout* layout, float width, float height, float y,
                                 ID2D1Brush* brush, float opacity) {
         if (!layout || !brush)
@@ -230,6 +437,14 @@ void LyricPanelRenderer::discardDeviceResources() {
     verticalFade_.Reset();
     horizontalFadeRatio_ = -1.0f;
     verticalFadeRatio_ = -1.0f;
+    if (blurContext_)
+        blurContext_->SetTarget(nullptr);
+    opacityEffect_.Reset();
+    blurEffect_.Reset();
+    blurBrush_.Reset();
+    blurContext_.Reset();
+    for (auto& row : rows_)
+        row.bitmap.Reset();
 }
 
 } // namespace taskbar_detail
