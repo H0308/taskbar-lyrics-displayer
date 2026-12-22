@@ -124,6 +124,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/settings/spectrum_section.cpp
     src/ui/taskbar/floating_controller.cpp
     src/ui/taskbar/interaction.cpp
+    src/ui/taskbar/interlude_indicator.cpp
     src/ui/taskbar/karaoke_timeline.cpp
     src/ui/taskbar/karaoke_tracker.cpp
     src/ui/taskbar/layout.cpp

@@ -241,6 +241,12 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
         40.0f, kRowTallH);
     simulateKaraoke.checked = state.simulateWordByWordLyrics;
     simulateKaraoke.enabled = !minimal;
+    Row& interlude = builder.addRow(
+        kIdInterludeIndicator, ControlKind::Toggle, L"长间奏呼吸脉动",
+        L"长前奏（保留前 3 秒歌名后）与长间奏期间以三点呼吸脉动提示进唱节奏；极简模式下停用。",
+        40.0f, kRowTallH);
+    interlude.checked = state.interludeIndicator;
+    interlude.enabled = !minimal;
     builder.addHeader(L"歌词特效");
     const wchar_t* lyricEffectNames[kLyricEffectCount] = {L"星尘跟唱", L"跟唱流光", L"笔触下划线",
                                                           L"字间涟漪", L"逐字浮波", L"",
@@ -333,6 +339,10 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
         row->checked = s.lyricPlayedGradient;
     if (auto* row = findRow(kIdSimulateWordByWord)) {
         row->checked = s.simulateWordByWordLyrics;
+        row->enabled = !minimal;
+    }
+    if (auto* row = findRow(kIdInterludeIndicator)) {
+        row->checked = s.interludeIndicator;
         row->enabled = !minimal;
     }
     if (auto* row = findRow(kIdConvertTraditionalChinese))
@@ -455,6 +465,12 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
         state.simulateWordByWordLyrics = row->checked;
         if (actions.onSimulateWordByWordLyrics)
             actions.onSimulateWordByWordLyrics(row->checked);
+        break;
+    case kIdInterludeIndicator:
+        row->checked = !row->checked;
+        state.interludeIndicator = row->checked;
+        if (actions.onInterludeIndicator)
+            actions.onInterludeIndicator(row->checked);
         break;
     case kIdConvertTraditionalChinese:
         row->checked = !row->checked;

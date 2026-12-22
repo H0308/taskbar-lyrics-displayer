@@ -46,6 +46,7 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     result.lyricEggFestival = result.lyricEasterEggs ? context.festival : LyricEggFestival::None;
     result.lyricPlayedGradient = settings.lyricPlayedGradient_;
     result.simulateWordByWordLyrics = minimal ? false : settings.simulateWordByWordLyrics_;
+    result.interludeIndicator = minimal ? false : settings.interludeIndicator_;
     result.lyricAlignment = vertical      ? LyricAlignment::Left
                             : floatingBar ? LyricAlignment::Center
                             : fanPanel && settings.lyricAlignment_ == LyricAlignment::Center

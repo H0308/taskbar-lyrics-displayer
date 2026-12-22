@@ -959,6 +959,13 @@ void draw(ID2D1RenderTarget* target, Kind kind, const D2D1_RECT_F& bounds, ID2D1
             sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         });
         break;
+    case Kind::InterludePulse:
+        // 三点递进呼吸脉动：左侧已充能实心点、中央呼吸光环脉动点、右侧待充能空心点。
+        c.dot(3.8f, 10.0f, 1.65f);
+        c.dot(10.0f, 10.0f, 1.75f);
+        c.ellipse(6.7f, 6.7f, 13.3f, 13.3f, 0.95f);
+        c.ellipse(14.55f, 8.35f, 17.85f, 11.65f, 1.15f);
+        break;
     case Kind::DepthBlur:
         // 中央焦点行清晰实心，上下远离焦点的歌词行呈虚化散点，呼应歌词面板景深模糊。
         c.fillRounded(3.0f, 8.8f, 17.0f, 11.2f, 1.2f);

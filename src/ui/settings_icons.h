@@ -116,6 +116,7 @@ enum class Kind {
     Spotlight,
     PopIn,
     LiquidFill,
+    InterludePulse,
     DepthBlur,
     BlurStrength,
     Translate,

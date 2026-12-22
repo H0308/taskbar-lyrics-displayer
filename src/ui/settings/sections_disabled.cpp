@@ -261,6 +261,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         return quickStartHidden();
     case kIdSongToast:
     case kIdSimulateWordByWord:
+    case kIdInterludeIndicator:
         return minimal ? minimalMode() : NoticeParts{};
     case kIdCoverBackgroundOpacity:
         if (minimal)

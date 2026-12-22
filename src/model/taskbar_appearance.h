@@ -17,6 +17,7 @@ struct TaskbarAppearance {
     LyricEggFestival lyricEggFestival{}; // 当天所在法定节假日，仅改变彩蛋外观
     bool lyricPlayedGradient{};
     bool simulateWordByWordLyrics{};
+    bool interludeIndicator{};
     LyricAlignment lyricAlignment{};
     LyricAlignment idleQuoteAlignment{};
     bool songInfoVisible{};

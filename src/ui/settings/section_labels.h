@@ -247,6 +247,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::TextColor;
     case kIdSimulateWordByWord:
         return Kind::WordByWord;
+    case kIdInterludeIndicator:
+        return Kind::InterludePulse;
     case kIdConvertTraditionalChinese:
         return Kind::Font;
     case kIdLyricEffectFirst:

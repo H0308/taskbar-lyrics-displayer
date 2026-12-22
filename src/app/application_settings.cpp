@@ -2846,6 +2846,7 @@ SettingsState App::currentSettingsState() const {
     st.followAlbum = settings_.lyricFollowAlbum_;
     st.lyricPlayedGradient = settings_.lyricPlayedGradient_;
     st.simulateWordByWordLyrics = settings_.simulateWordByWordLyrics_;
+    st.interludeIndicator = settings_.interludeIndicator_;
     st.convertTraditionalChinese = settings_.convertTraditionalChinese_;
     // 双行与对齐展示保存的偏好，临时限制由设置页按当前配置显示器推导。
     st.doubleLineLyrics = settings_.doubleLineLyricsEnabled_;
@@ -3044,6 +3045,11 @@ SettingsActions App::buildSettingsActions() {
         commitAppearanceSettings();
         syncAiSyllables();
         syncAiEasterEggs();
+    };
+    act.onInterludeIndicator = [this](bool on) {
+        settings_.interludeIndicator_ = on;
+        logSettingBool(L"interlude-indicator", on);
+        commitAppearanceSettings();
     };
     act.onConvertTraditionalChinese = [this](bool on) {
         settings_.convertTraditionalChinese_ = on;
