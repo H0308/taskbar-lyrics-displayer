@@ -798,10 +798,13 @@ void PlaybackController::resetAiSecondary() {
         aiProvider_.cancelRequest(std::exchange(token, 0));
     aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
     aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
+    aiPetChoreographyProvider_.cancelRequest(std::exchange(activeAiPetChoreographyToken_, 0));
     state_.aiTranslation_ = {};
     state_.aiRomanization_ = {};
     state_.aiSyllables_ = {};
     state_.aiEasterEggs_ = {};
+    state_.aiPetChoreography_ = {};
+    state_.petChoreography_ = {};
     state_.shownTranslation_ = {};
     state_.shownRomanization_ = {};
     state_.translationChoice_.reset();
@@ -1135,16 +1138,99 @@ void PlaybackController::clearAiEasterEggs() {
         publish_(snapshot_(), {.lyricsChanged = true});
 }
 
+bool PlaybackController::aiPetChoreographyRequestable() const {
+    return !state_.aiPetChoreography_.pending && !state_.aiPetChoreography_.attempted &&
+           !state_.lyricLoading_ && !state_.currentKey.empty() &&
+           (!state_.currentTitle.empty() || !state_.currentLyrics_.empty());
+}
+
+bool PlaybackController::requestAiPetChoreography(const AiServiceConfig& service,
+                                                  const std::wstring& cacheDir) {
+    if (!aiPetChoreographyRequestable())
+        return false;
+    AiPetChoreographyTaskState& task = state_.aiPetChoreography_;
+    task.attempted = true;
+    AiPetChoreographyRequest request;
+    request.service = service;
+    request.title = state_.currentTitle;
+    request.artist = state_.currentArtist;
+    request.durationMs = state_.currentDurationMs;
+    request.cacheDir = cacheDir;
+    request.instrumental = ai_pet_choreography::instrumentalLyrics(state_.currentLyrics_);
+    if (request.instrumental) {
+        // 无歌词时只能依据歌曲本身，没有歌名就无从判断。
+        if (request.title.empty())
+            return false;
+        request.album = snapshot_().album;
+    } else {
+        request.lines.reserve(state_.currentLyrics_.size());
+        for (const auto& line : state_.currentLyrics_)
+            request.lines.push_back(line.text);
+    }
+    task.pending = true;
+    task.generation = ++state_.aiGeneration_;
+    auto postResult = [window = messageWindow_, key = state_.currentKey,
+                       requestGeneration = state_.requestGeneration_,
+                       aiGeneration = task.generation,
+                       hash = ai_secondary::contentHash(state_.currentLyrics_)](
+                          AiPetChoreographyResult result) {
+        auto* payload = new AiPetChoreographyPayload{key, requestGeneration, aiGeneration, hash,
+                                                     std::move(result)};
+        if (!PostMessageW(window, kMsgAiPetChoreographyReady, 0,
+                          reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    };
+    runtime_log::writef(L"[lyric][ai-pet] request mode=%ls lines=%zu: %s",
+                        request.instrumental ? L"instrumental" : L"lyrics", request.lines.size(),
+                        state_.currentKey.c_str());
+    aiPetChoreographyProvider_.cancelRequest(std::exchange(activeAiPetChoreographyToken_, 0));
+    activeAiPetChoreographyToken_ =
+        aiPetChoreographyProvider_.requestAsync(std::move(request), std::move(postResult));
+    return true;
+}
+
+void PlaybackController::onAiPetChoreographyReady(
+    std::unique_ptr<AiPetChoreographyPayload> payload) {
+    if (!payload || payload->key != state_.currentKey ||
+        payload->requestGeneration != state_.requestGeneration_)
+        return;
+    AiPetChoreographyTaskState& task = state_.aiPetChoreography_;
+    if (!task.pending || task.generation != payload->aiGeneration)
+        return;
+    task.pending = false;
+    activeAiPetChoreographyToken_ = 0;
+    SmtcSnapshot snap = snapshot_();
+    if (!payload->result.ok || !payload->result.choreography.valid || !matchesCurrentTrack(snap) ||
+        payload->contentHash != ai_secondary::contentHash(state_.currentLyrics_))
+        return;
+    state_.petChoreography_ = std::move(payload->result.choreography);
+    runtime_log::writef(L"[lyric][ai-pet] applied source=%ls: %s",
+                        payload->result.fromCache ? L"cache" : L"service",
+                        state_.currentKey.c_str());
+    publish_(snap, {.lyricsChanged = true});
+}
+
+void PlaybackController::clearAiPetChoreography() {
+    aiPetChoreographyProvider_.cancelRequest(std::exchange(activeAiPetChoreographyToken_, 0));
+    state_.aiPetChoreography_ = {};
+    if (!state_.petChoreography_.valid)
+        return;
+    state_.petChoreography_ = {};
+    publish_(snapshot_(), {.lyricsChanged = true});
+}
+
 void PlaybackController::invalidateAiSecondaryCacheState() {
     for (uint64_t& token : activeAiSecondaryToken_)
         aiProvider_.cancelRequest(std::exchange(token, 0));
     aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
     aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
+    aiPetChoreographyProvider_.cancelRequest(std::exchange(activeAiPetChoreographyToken_, 0));
     ++state_.aiGeneration_;
     state_.aiTranslation_ = {};
     state_.aiRomanization_ = {};
     state_.aiSyllables_ = {};
     state_.aiEasterEggs_ = {};
+    state_.aiPetChoreography_ = {};
 }
 
 void PlaybackController::invalidateAiTrackMatchCacheState() {

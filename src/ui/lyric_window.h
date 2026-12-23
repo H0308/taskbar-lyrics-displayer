@@ -5,6 +5,7 @@
 #include "ui/font_style.h"
 #include "idle/idle_types.h"
 #include "lyric/lyric_types.h"
+#include "lyric/pet_choreography_types.h"
 
 #include <array>
 #include <cstdint>
@@ -91,6 +92,8 @@ struct PresentationFrame {
     OverlayMediaInfo media;
     IdlePresentation idle;
     std::vector<LyricLine> lyrics;
+    // AI 宠物编排；valid 为 false 时宠物保持原有随机行为。与歌词同属内容事务，随 lyrics 一同复制。
+    PetChoreography petChoreography;
     std::wstring statusText;
     bool statusTextIsTrackInfo = false;
     // 空闲时以音符图标代替快捷启动和今日任务的占位文字；为 true 时 statusText 为空。

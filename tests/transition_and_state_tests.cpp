@@ -4,6 +4,7 @@
 #include "ui/taskbar/karaoke_tracker.h"
 #include "ui/taskbar/lyric_transition.h"
 #include "ui/taskbar/paused_content.h"
+#include "ui/taskbar/pet_choreography.h"
 #include "ui/taskbar/render_state.h"
 #include "ui/taskbar/scene_transition.h"
 #include "ui/taskbar/text_scroll.h"
@@ -14,6 +15,112 @@ using taskbar_detail::RenderInvalidation;
 using taskbar_detail::RenderState;
 using taskbar_detail::SceneTransition;
 using taskbar_detail::WindowPlacement;
+
+namespace {
+
+LyricLine timedLine(int64_t startMs, int64_t endMs, const wchar_t* text) {
+    LyricLine line;
+    line.ms = startMs;
+    line.text = text;
+    line.chars.push_back({startMs, endMs, text});
+    return line;
+}
+
+} // namespace
+
+TEST_CASE("pet_choreography.lyric_timeline_sections_interludes_and_cues") {
+    using taskbar_detail::PetAction;
+    using taskbar_detail::PetPose;
+    // 8 秒前奏；第 4 行唱完后 17 秒间奏；最后一行唱完后 15 秒尾奏。
+    const std::vector<LyricLine> lines = {
+        timedLine(8000, 11000, L"一"),  timedLine(12000, 15000, L"二"),
+        timedLine(16000, 19000, L"三"), timedLine(20000, 23000, L"四"),
+        timedLine(40000, 43000, L"五"), timedLine(44000, 47000, L"六"),
+        timedLine(48000, 51000, L"七"), timedLine(52000, 55000, L"八"),
+    };
+    PetChoreography choreography;
+    choreography.valid = true;
+    choreography.style = PetSongStyle::Rock;
+    choreography.tempo = PetSongTempo::Fast;
+    choreography.sections = {{0, 3, PetMood::Tender, 1}, {4, 7, PetMood::Anthem, 3}};
+    choreography.moments = {
+        {1, PetMoment::Joy, 1},
+        {2, PetMoment::Sigh, 2},
+        {4, PetMoment::Climax, 3},
+        {5, PetMoment::Confession, 3},
+    };
+    const auto timeline = taskbar_detail::buildPetTimeline(choreography, lines, 70000, 1);
+
+    // 前奏、间奏与尾奏按曲风弹空气吉他，并覆盖所在的歌词段落
+    EXPECT_EQ(timeline.poseAt(3000).pose, PetPose::Guitar);
+    EXPECT_EQ(timeline.poseAt(10000).pose, PetPose::Dreamy);
+    EXPECT_EQ(timeline.poseAt(10000).frameMs, 380u);
+    EXPECT_EQ(timeline.poseAt(30000).pose, PetPose::Guitar);
+    EXPECT_EQ(timeline.poseAt(45000).pose, PetPose::HandsUp);
+    EXPECT_EQ(timeline.poseAt(60000).pose, PetPose::Guitar);
+    EXPECT_EQ(timeline.poseAt(80000).pose, PetPose::Default);
+
+    // 强度高的关键行优先，15 秒内的其余关键行让位；结尾 3 秒鞠躬
+    EXPECT_EQ(timeline.cues.size(), 3u);
+    EXPECT_EQ(timeline.cues[0].atMs, 16000);
+    EXPECT_EQ(timeline.cues[0].action, PetAction::Sigh);
+    EXPECT_EQ(timeline.cues[0].particle, taskbar_detail::PetParticle::Steam);
+    EXPECT_EQ(timeline.cues[1].atMs, 40000);
+    EXPECT_EQ(timeline.cues[1].action, PetAction::ChargeJump);
+    EXPECT_EQ(timeline.cues[2].atMs, 67000);
+    EXPECT_EQ(timeline.cues[2].action, PetAction::Bow);
+
+    // 只有越过触发时刻才返回，起点不含在内
+    const auto* climax = timeline.cueBetween(39000, 40500);
+    EXPECT_TRUE(climax != nullptr);
+    EXPECT_EQ(climax->action, PetAction::ChargeJump);
+    EXPECT_TRUE(timeline.cueBetween(40000, 41000) == nullptr);
+
+    choreography.valid = false;
+    EXPECT_TRUE(taskbar_detail::buildPetTimeline(choreography, lines, 70000, 1).empty());
+}
+
+TEST_CASE("pet_choreography.instrumental_timeline_is_reproducible") {
+    using taskbar_detail::PetPose;
+    PetChoreography choreography;
+    choreography.valid = true;
+    choreography.instrumental = true;
+    choreography.tempo = PetSongTempo::Slow;
+    choreography.loops = {{PetLoop::Conduct, 3}, {PetLoop::Dreamy, 1}};
+    choreography.accents = {PetMoment::Sigh};
+    const uint64_t seed = taskbar_detail::petTimelineSeed(L"QQMusic|夜的钢琴曲五|石进|300000");
+    const auto first = taskbar_detail::buildPetTimeline(choreography, {}, 300000, seed);
+    const auto second = taskbar_detail::buildPetTimeline(choreography, {}, 300000, seed);
+
+    EXPECT_FALSE(first.segments.empty());
+    EXPECT_EQ(first.segments.size(), second.segments.size());
+    int64_t expectedStart = 0;
+    for (size_t i = 0; i < first.segments.size(); ++i) {
+        const auto& segment = first.segments[i];
+        EXPECT_EQ(segment.startMs, expectedStart);
+        EXPECT_EQ(segment.startMs, second.segments[i].startMs);
+        EXPECT_TRUE(segment.state == second.segments[i].state);
+        EXPECT_TRUE(segment.state.pose == PetPose::Conduct || segment.state.pose == PetPose::Dreamy);
+        EXPECT_EQ(segment.state.frameMs, 820u);
+        if (i + 1 < first.segments.size()) {
+            EXPECT_TRUE(segment.endMs - segment.startMs >= 20000);
+            EXPECT_TRUE(segment.endMs - segment.startMs <= 40000);
+            EXPECT_TRUE(segment.state.pose != first.segments[i + 1].state.pose);
+        }
+        expectedStart = segment.endMs;
+    }
+    EXPECT_EQ(expectedStart, 300000);
+
+    // 点缀动作只取 AI 允许的种类，彼此相隔至少 40 秒；结尾鞠躬
+    EXPECT_FALSE(first.cues.empty());
+    EXPECT_EQ(first.cues.back().action, taskbar_detail::PetAction::Bow);
+    EXPECT_EQ(first.cues.back().atMs, 297000);
+    for (size_t i = 0; i + 1 < first.cues.size(); ++i) {
+        EXPECT_EQ(first.cues[i].action, taskbar_detail::PetAction::Sigh);
+        if (i > 0)
+            EXPECT_TRUE(first.cues[i].atMs - first.cues[i - 1].atMs >= 40000);
+    }
+}
 
 TEST_CASE("render_state.invalidation_snapshot_preserves_concurrent_dirty_bits") {
     RenderState state;

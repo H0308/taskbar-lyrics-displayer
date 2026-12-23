@@ -101,6 +101,7 @@ inline constexpr int kIdAiTrackMatchFirstPlayers = 543;
 inline constexpr int kIdAiServiceEnabled = 545;
 inline constexpr int kIdAiSyllableTimingEnabled = 555;
 inline constexpr int kIdAiEasterEggsEnabled = 557;
+inline constexpr int kIdAiPetChoreographyEnabled = 586;
 inline constexpr int kIdGenericSmtcEnabled = 518;
 inline constexpr int kIdGenericSmtcFilterMode = 519;
 inline constexpr int kIdGenericSmtcApps = 520;

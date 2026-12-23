@@ -620,6 +620,7 @@ void App::syncTaskbarOrientation() {
     if (!verticalChanged) {
         if (compactChanged) {
             syncAiEasterEggs();
+            syncAiPetChoreography();
             refreshSettingsDialog(true);
         }
         return;

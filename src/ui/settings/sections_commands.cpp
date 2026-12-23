@@ -474,6 +474,7 @@ void SettingsSections::handleCommand(int id, int option) {
         row->checked = !row->checked;
         state.petVisible = row->checked;
         updatePetRowsEnabled();
+        settings_ui::updateAiRows(rows[kAiPage], state);
         if (actions.onPetVisible)
             actions.onPetVisible(row->checked);
         break;

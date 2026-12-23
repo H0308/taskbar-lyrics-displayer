@@ -7,6 +7,7 @@
 #include "lyric/ai_secondary_lyric.h"
 #include "lyric/ai_syllable_timing.h"
 #include "lyric/ai_easter_eggs.h"
+#include "lyric/ai_pet_choreography.h"
 #include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
@@ -78,6 +79,21 @@ struct AiEasterEggTaskState {
     uint64_t generation = 0;
 };
 
+struct AiPetChoreographyPayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    uint64_t aiGeneration = 0;
+    uint64_t contentHash = 0;
+    AiPetChoreographyResult result;
+};
+
+// 当前歌曲的 AI 宠物编排状态；歌词加载结束后最多请求一次，歌词内容变化或关闭功能时重置。
+struct AiPetChoreographyTaskState {
+    bool pending = false;
+    bool attempted = false;
+    uint64_t generation = 0;
+};
+
 // 每个歌词请求代次最多识别一次；代次变化即视为未尝试，无需在各切歌路径单独清理。
 struct AiTrackMatchState {
     uint64_t requestGeneration = 0;
@@ -139,6 +155,9 @@ struct PlaybackState {
     AiSecondaryTaskState aiRomanization_;
     AiSyllableTaskState aiSyllables_;
     AiEasterEggTaskState aiEasterEggs_;
+    AiPetChoreographyTaskState aiPetChoreography_;
+    // 已接收的宠物编排，随完整展示帧发布；切歌、歌词内容变化或关闭功能时清空。
+    PetChoreography petChoreography_;
     SecondaryVersion shownTranslation_;  // 当前显示的翻译版本
     SecondaryVersion shownRomanization_; // 当前显示的罗马音版本
     // 用户为本首歌在菜单或手动搜索中选择的版本，仅运行期有效，歌词内容变化时清除。
@@ -247,7 +266,14 @@ public:
     void onAiEasterEggsReady(std::unique_ptr<AiEasterEggPayload> payload);
     // 作废在途请求并撤下已应用的彩蛋判定，之后可重新请求。
     void clearAiEasterEggs();
-    // 清除 AI 翻译/罗马音/音节/彩蛋磁盘缓存前调用：取消在途请求防回写并重置尝试标记，
+    // 歌词已加载结束（含无歌词）且本份歌词未请求过 AI 宠物编排。
+    bool aiPetChoreographyRequestable() const;
+    // 有歌词时按整首歌词请求，无歌词或纯音乐提示时只按歌名、歌手和专辑请求。返回是否已发起请求。
+    bool requestAiPetChoreography(const AiServiceConfig& service, const std::wstring& cacheDir);
+    void onAiPetChoreographyReady(std::unique_ptr<AiPetChoreographyPayload> payload);
+    // 作废在途请求并撤下已接收的编排，之后可重新请求。
+    void clearAiPetChoreography();
+    // 清除 AI 翻译/罗马音/音节/彩蛋/宠物编排磁盘缓存前调用：取消在途请求防回写并重置尝试标记，
     // 保留当前正在显示的歌词内容不受影响。
     void invalidateAiSecondaryCacheState();
     // 清除 AI 歌曲识别磁盘缓存前调用：作废在途识别并重置当前代次的尝试标记。
@@ -288,8 +314,10 @@ private:
     AiTrackMatchProvider aiTrackMatchProvider_;
     AiSyllableTimingProvider aiSyllableProvider_;
     AiEasterEggProvider aiEasterEggProvider_;
+    AiPetChoreographyProvider aiPetChoreographyProvider_;
     uint64_t activeAiSecondaryToken_[2]{};
     uint64_t activeAiTrackMatchToken_ = 0;
     uint64_t activeAiSyllablesToken_ = 0;
     uint64_t activeAiEasterEggsToken_ = 0;
+    uint64_t activeAiPetChoreographyToken_ = 0;
 };

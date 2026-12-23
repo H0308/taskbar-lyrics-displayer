@@ -312,6 +312,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Metronome;
     case kIdAiEasterEggsEnabled:
         return Kind::Egg;
+    case kIdAiPetChoreographyEnabled:
+        return Kind::MusicNote;
     case kIdAiTrackMatchEnabled:
         return Kind::Search;
     // 切歌行为

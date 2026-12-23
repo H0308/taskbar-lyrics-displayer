@@ -439,8 +439,10 @@ void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
     if (next.style != before.floating.style ||
         next.capsuleVertical != before.floating.capsuleVertical)
         syncTaskbarOrientation();
-    if (next.style != before.floating.style)
+    if (next.style != before.floating.style) {
         syncAiEasterEggs();
+        syncAiPetChoreography();
+    }
     if (next.ignoreFullscreenRenderMode != before.floating.ignoreFullscreenRenderMode)
         syncFullscreenRenderMode(true);
     if (continuous) {
@@ -995,6 +997,7 @@ void App::applyEffectiveTaskbarSettings() {
     publishTaskbarAppearance();
     syncTaskbarView(monitor.snapshot());
     syncAiEasterEggs();
+    syncAiPetChoreography();
 }
 
 bool App::hostIgnoresFullscreenRenderMode(const TaskbarHost* host) const {
@@ -1211,6 +1214,7 @@ void App::applyPetVisible(bool on) {
     settings_.petVisible_ = on;
     logSettingBool(L"pet-visible", on);
     commitAppearanceSettings();
+    syncAiPetChoreography();
 }
 
 void App::applyPetEmbeddedVisible(bool on) {
@@ -1219,6 +1223,7 @@ void App::applyPetEmbeddedVisible(bool on) {
     settings_.petEmbeddedVisible_ = on;
     logSettingBool(L"pet-embedded-visible", on);
     commitAppearanceSettings();
+    syncAiPetChoreography();
 }
 
 void App::applyHoverControlStyle(int style) {
@@ -1618,6 +1623,7 @@ void App::applyAiServiceEnabled(bool on) {
     syncAiSecondary();
     syncAiSyllables();
     syncAiEasterEggs();
+    syncAiPetChoreography();
     if (on)
         playback_.startAiTrackMatch();
     else
@@ -1732,6 +1738,55 @@ void App::syncAiEasterEggs() {
     playback_.requestAiEasterEggs(service, aiEasterEggsCacheDir());
 }
 
+void App::applyAiPetChoreographyEnabled(bool on) {
+    settings_.aiPetChoreographyEnabled_ = on;
+    logSettingBool(L"ai-pet-choreography", on);
+    saveSettings();
+    syncAiPetChoreography();
+    refreshSettingsDialog(true);
+}
+
+bool App::anyHostShowsPet() const {
+    if (!settings_.petVisible_)
+        return false;
+    bool shown = false;
+    forEachHost([&](const TaskbarHost* host) {
+        if (shown)
+            return;
+        const RenderMode mode = effectiveRenderModeForHost(host);
+        if (mode == RenderMode::Minimal || mode == RenderMode::Stopped)
+            return;
+        const bool vertical = host->isVerticalTaskbar();
+        if (vertical)
+            return;
+        // 宠物出现在横向的沉浸与 Dock 模式，以及开启内嵌宠物的标准高度内嵌任务栏。
+        const TaskbarViewMode view = display_rules::effectiveTaskbarViewMode(
+            monitorSettingsForHost(host).viewMode, vertical);
+        if (view == TaskbarViewMode::Immersive || view == TaskbarViewMode::AppBar)
+            shown = true;
+        else if (view == TaskbarViewMode::Embedded && settings_.petEmbeddedVisible_ &&
+                 !host->isCompactTaskbar())
+            shown = true;
+    });
+    return shown;
+}
+
+void App::syncAiPetChoreography() {
+    if (!settings_.aiPetChoreographyEnabled_ || !settings_.petVisible_ || !aiServiceActive()) {
+        playback_.clearAiPetChoreography();
+        return;
+    }
+    if (!playback_.aiPetChoreographyRequestable() || !anyHostShowsPet())
+        return;
+    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
+    if (!ai_secondary::loadApiKey(service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return;
+    }
+    playback_.requestAiPetChoreography(service, aiPetChoreographyCacheDir());
+}
+
 void App::applyOnboardingPreset(int preset) {
     struct Preset {
         bool spectrum;
@@ -1804,6 +1859,11 @@ std::wstring App::aiSyllableTimingCacheDir() const {
 std::wstring App::aiEasterEggsCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_easter_eggs";
+}
+
+std::wstring App::aiPetChoreographyCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\ai_pet_choreography";
 }
 
 std::vector<fluent::FluentMenuItem> App::aiTranslationStyleMenuItems(int idBase) const {
@@ -2014,9 +2074,11 @@ void App::editAiServiceField(int field) {
         resetAiServiceStatus();
         playback_.clearAiSyllables();
         playback_.clearAiEasterEggs();
+        playback_.clearAiPetChoreography();
         syncAiSecondary(true);
         syncAiSyllables();
         syncAiEasterEggs();
+        syncAiPetChoreography();
         syncManualSearchAi();
         refreshSettingsDialog(true);
     });
@@ -2149,9 +2211,11 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
                                  aiConnectionStatus_.clear();
                                  playback_.clearAiSyllables();
                                  playback_.clearAiEasterEggs();
+                                 playback_.clearAiPetChoreography();
                                  syncAiSecondary(true);
                                  syncAiSyllables();
                                  syncAiEasterEggs();
+                                 syncAiPetChoreography();
                                  refreshSettingsDialog(true);
                              });
 }
@@ -2914,6 +2978,7 @@ SettingsState App::currentSettingsState() const {
     st.aiTrackMatchEnabled = settings_.aiTrackMatchEnabled_;
     st.aiSyllableTimingEnabled = settings_.aiSyllableTimingEnabled_;
     st.aiEasterEggsEnabled = settings_.aiEasterEggsEnabled_;
+    st.aiPetChoreographyEnabled = settings_.aiPetChoreographyEnabled_;
     st.aiTrackMatchFirstPlayers = settings_.aiTrackMatchFirstPlayers_;
     prepareGenericSmtcRuleIcons(st.aiTrackMatchFirstPlayers);
     st.aiBaseUrl = settings_.aiBaseUrl_;
@@ -3178,6 +3243,7 @@ SettingsActions App::buildSettingsActions() {
     act.onAiTrackMatchEnabled = [this](bool on) { applyAiTrackMatchEnabled(on); };
     act.onAiSyllableTimingEnabled = [this](bool on) { applyAiSyllableTimingEnabled(on); };
     act.onAiEasterEggsEnabled = [this](bool on) { applyAiEasterEggsEnabled(on); };
+    act.onAiPetChoreographyEnabled = [this](bool on) { applyAiPetChoreographyEnabled(on); };
     act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
     act.onPickAiModel = [this] { fetchAiModels(); };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };

@@ -207,8 +207,11 @@ constexpr float kNativeTaskbarCrossMarginDip = 4.0f;
 constexpr float kImmersiveSpectrumClockGap = 10.0f;
 constexpr float kDockResourceZoneGap = 10.0f;
 constexpr float kDockResourceRightPadding = 3.0f;
-constexpr float kDockPetSeatW = 42.0f;
-constexpr float kEmbeddedPetSeatW = 44.0f;
+// 听歌座位比角色宽，右侧留给头部旁飘出的粒子。
+constexpr float kDockPetSeatW = 56.0f;
+constexpr float kEmbeddedPetSeatW = 56.0f;
+// 空闲入口由宠物代替音符时的窗口长度，宠物只做漫游，不需要粒子空间。
+constexpr float kIdlePetEntryW = 44.0f;
 constexpr float kPetLaneMinWidthDip = 44.0f;
 // 歌词隐藏且空间不足时，为常驻播放控件保留的紧凑宽度。
 constexpr float kPausedPinnedCompactWidthDip = 104.0f;
@@ -988,6 +991,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     bool embeddedPetSeat_ = false;
     // 伴听宠物已见到的曲目（title|artist），用于检测"播放中切歌"并触发雀跃。
     std::wstring dockPetTrack_;
+    // AI 宠物编排：完整帧写入，时间线在绘制宠物时按需重建；只在宿主线程读写。
+    PetChoreography petChoreography_;
+    taskbar_detail::PetTimeline petTimeline_;
+    bool petTimelineDirty_ = true;
+    // 上一次查询编排时的播放位置；-1 表示没有可比较的位置，不触发点缀动作。
+    int64_t petLastPositionMs_ = -1;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dragPreviewStroke_;
     bool spectrumVisible_ = false;
     Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> coverClip_;
@@ -1235,7 +1244,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!embeddedPetAllowed())
             return iconLength;
         // 宠物窗口也要比任务栏厚度略长，悬浮卡片才能按长宽比判断横向任务栏。
-        return std::max(iconLength, kEmbeddedPetSeatW);
+        return std::max(iconLength, kIdlePetEntryW);
     }
 
     float resourceZoneWidth() const { return resourcePanel_.width(); }
@@ -1261,9 +1270,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                !isVerticalTaskbar() && compactTaskbarHeight_ <= 0.0f && !isMinimalMode();
     }
 
-    // 宠物座位是窗口最右端的最后一项，位于资源区或频谱之后。
+    // 宠物座位是窗口最右端的最后一项，位于资源区或频谱之后；空闲入口的座位即整个入口。
     float embeddedPetSeatW() const {
-        return embeddedPetSeat_ && embeddedPetAllowed() ? kEmbeddedPetSeatW : 0.0f;
+        if (!embeddedPetSeat_ || !embeddedPetAllowed())
+            return 0.0f;
+        return idleMusicNoteOnly() ? kIdlePetEntryW : kEmbeddedPetSeatW;
     }
 
     float embeddedTrailingExtra() const {
@@ -5370,6 +5381,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         frameRevision_ = frame.frameRevision;
         requestGeneration_ = frame.requestGeneration;
         trackKey_ = frame.trackKey;
+        if (trackChanged || lyricsChanged || previousDurationMs != media.durationMs ||
+            frame.petChoreography != petChoreography_) {
+            petChoreography_ = frame.petChoreography;
+            petTimelineDirty_ = true;
+        }
         if (sceneChanged || (loadedLyricsFromPrelude && shouldAnimateScene)) {
             // 类别切换拥有最高优先级：先结束可能正在进行的歌词行转场，
             // 再把旧场景布局交给新的内容块上下翻页。
@@ -5907,7 +5923,33 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 dockPetTrack_ = track;
             }
         }
+        syncDockPetChoreography(mode, now);
         dockPet_.draw(drawTarget());
+    }
+
+    // 按当前播放位置取编排姿态；正常播放越过关键行时播放一次点缀动作，跳转后不补播。
+    void syncDockPetChoreography(DockPetMode mode, ULONGLONG now) {
+        if (mode != DockPetMode::Listening || !petChoreography_.valid) {
+            dockPet_.setPose({}, now);
+            petLastPositionMs_ = -1;
+            return;
+        }
+        if (petTimelineDirty_) {
+            petTimeline_ = taskbar_detail::buildPetTimeline(
+                petChoreography_, sourceLines_, media.durationMs,
+                taskbar_detail::petTimelineSeed(trackKey_));
+            petTimelineDirty_ = false;
+            petLastPositionMs_ = -1;
+        }
+        const int64_t position = positionMs_;
+        dockPet_.setPose(petTimeline_.poseAt(position), now);
+        if (petLastPositionMs_ >= 0 && position > petLastPositionMs_ &&
+            position - petLastPositionMs_ <= taskbar_detail::kPetCueMaxStepMs) {
+            if (const taskbar_detail::PetCue* cue =
+                    petTimeline_.cueBetween(petLastPositionMs_, position))
+                dockPet_.playAction(cue->action, cue->particle, now);
+        }
+        petLastPositionMs_ = position;
     }
 
     void drawImmersiveRightSide(float w, float h, bool showSpectrum) {

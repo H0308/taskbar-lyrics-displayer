@@ -179,6 +179,7 @@ struct SettingsState {
     bool aiTrackMatchEnabled = false;
     bool aiSyllableTimingEnabled = false;
     bool aiEasterEggsEnabled = false;
+    bool aiPetChoreographyEnabled = false;
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers;
     std::wstring aiBaseUrl;
     std::wstring aiModel;
@@ -344,6 +345,7 @@ struct SettingsActions {
     std::function<void(bool)> onAiTrackMatchEnabled;
     std::function<void(bool)> onAiSyllableTimingEnabled;
     std::function<void(bool)> onAiEasterEggsEnabled;
+    std::function<void(bool)> onAiPetChoreographyEnabled;
     std::function<void()> onAddAiTrackMatchFirstPlayer;
     std::function<void(int)> onRemoveAiTrackMatchFirstPlayer;
     std::function<void()> onEditAiBaseUrl;

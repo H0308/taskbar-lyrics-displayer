@@ -841,6 +841,7 @@ private:
     void applyAiTrackMatchEnabled(bool on);
     void applyAiSyllableTimingEnabled(bool on);
     void applyAiEasterEggsEnabled(bool on);
+    void applyAiPetChoreographyEnabled(bool on);
     // 返回含 API Key 的识别配置；未开启、未配置或读取凭据失败时返回空。
     // identifyFirst 为 true 时仅对前置识别列表中的播放器返回配置。
     std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
@@ -849,6 +850,7 @@ private:
     std::wstring aiTrackMatchCacheDir() const;
     std::wstring aiSyllableTimingCacheDir() const;
     std::wstring aiEasterEggsCacheDir() const;
+    std::wstring aiPetChoreographyCacheDir() const;
     std::vector<cache_cleanup::FileRule> cacheFileRules(CacheKind kind);
     void showCacheCleanupMenu();
     std::vector<fluent::FluentMenuItem> cacheCleanupMenuItems() const;
@@ -884,6 +886,10 @@ private:
     // 功能关闭或服务不可用时撤下已应用的结果。
     bool anyHostDisplaysLyricEasterEggs() const;
     void syncAiEasterEggs();
+    // 伴听宠物与 AI 宠物编排开启、服务可用且存在会显示宠物的宿主（沉浸模式，或开启内嵌宠物的
+    // 横向标准任务栏）时，在歌词加载结束后请求编排；功能关闭或服务不可用时撤下已接收的结果。
+    bool anyHostShowsPet() const;
+    void syncAiPetChoreography();
     // 菜单中选择版本：「始终」生效时 AI 翻译版本写入设置，其余记为本首歌的选择；同时显示该类。
     void chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& version);
     std::optional<fluent::FluentMenuItem> secondaryLyricMenuItem() const;

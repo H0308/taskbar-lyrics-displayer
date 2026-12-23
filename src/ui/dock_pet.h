@@ -1,5 +1,8 @@
 #pragma once
 
+#include "ui/taskbar/pet_choreography.h"
+
+#include <array>
 #include <cstdint>
 
 struct ID2D1Bitmap;
@@ -30,6 +33,11 @@ public:
     void hop(std::uint64_t nowMs);
     // 瞌睡气泡（Zzz）颜色跟随任务栏主题。
     void setLightTheme(bool light);
+    // 宿主按播放时间轴逐帧给出的姿态；只在听歌状态生效，Default 时保持原有行为。
+    void setPose(const taskbar_detail::PetPoseState& pose, std::uint64_t nowMs);
+    // 在关键歌词处播放一次点缀动作，结束后回到当前姿态；particle 在动作的固定时刻飘出。
+    void playAction(taskbar_detail::PetAction action, taskbar_detail::PetParticle particle,
+                    std::uint64_t nowMs);
     void tick(std::uint64_t nowMs);
 
     bool animating() const noexcept;
@@ -56,6 +64,10 @@ private:
     // 哈欠过渡期结束、已进入蜷缩睡姿（Zzz 气泡此时才出现）。
     bool fullyAsleep() const noexcept;
     void drawZzz(ID2D1DeviceContext* target, float headX, float headY);
+    // 编排姿态只在新版图集（含编排动作行）上生效。
+    bool scriptedPose() const noexcept;
+    void emitParticle(taskbar_detail::PetParticle kind, std::uint64_t nowMs);
+    void drawParticles(ID2D1DeviceContext* target, float headX, float headY, float scale);
     std::uint32_t nextRandom();
 
     DockPetMode mode_ = DockPetMode::Hidden;
@@ -100,6 +112,23 @@ private:
     // 听歌状态下的爱心眼闪现截止时刻（雀跃时触发）。
     std::uint64_t happyUntilMs_ = 0;
 
+    // 编排动作行（图集右侧与第 8~10 行）随图集扩展才存在，ensureAtlas 按尺寸探测。
+    bool choreographyAvailable_ = false;
+    taskbar_detail::PetPoseState pose_;
+    std::uint64_t poseStartedMs_ = 0;
+    std::uint64_t nextAmbientMs_ = 0;
+    bool actionActive_ = false;
+    taskbar_detail::PetAction action_ = taskbar_detail::PetAction::Heart;
+    taskbar_detail::PetParticle actionParticle_ = taskbar_detail::PetParticle::None;
+    bool actionParticlePending_ = false;
+    bool actionHopPending_ = false;
+    std::uint64_t actionStartedMs_ = 0;
+    struct Particle {
+        taskbar_detail::PetParticle kind = taskbar_detail::PetParticle::None;
+        std::uint64_t startMs = 0;
+    };
+    std::array<Particle, 3> particles_{};
+
     ID2D1Bitmap* atlas_ = nullptr;
     // 右向行走帧的水平镜像，用作左向行走帧（左向原帧的亮爪不前后交替，
     // 迈步感弱；镜像右向帧后两个方向步态一致）。ensureAtlas 时生成。
@@ -111,4 +140,6 @@ private:
     IDWriteFactory* dwrite_ = nullptr;
     IDWriteTextFormat* zzzFormats_[3] = {nullptr, nullptr, nullptr};
     ID2D1SolidColorBrush* zzzBrush_ = nullptr;
+    // 眼型叠加前遮住原有眼睛的脸部屏幕底色，随设备资源释放。
+    ID2D1SolidColorBrush* faceBrush_ = nullptr;
 };

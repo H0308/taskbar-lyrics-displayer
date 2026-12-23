@@ -18,6 +18,9 @@ float playerListHeight(size_t count) {
 constexpr const wchar_t* kAiEasterEggsHint =
     L"唱到相应景象时显示背景彩蛋，需要逐字或模拟逐字歌词；竖向、小任务栏和极简模式下不显示。会发送歌名、歌手和歌词原文。";
 
+constexpr const wchar_t* kAiPetChoreographyHint =
+    L"按歌曲情绪切换宠物的动作，在关键歌词处做出表演；没有歌词时按曲风挑选动作。会发送歌名、歌手、专辑和歌词原文。";
+
 // 当前配置的显示器为悬浮胶囊或歌词面板时显示专门提示：胶囊高度放不下，歌词面板自行排布
 // 多行歌词。可用性由应用层按当前配置显示器统一计算，开关置灰并保留偏好。
 bool editingFloatingWithoutEasterEggs(const SettingsState& state) {
@@ -66,6 +69,9 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addHeader(L"歌词彩蛋");
     builder.addRow(kIdAiEasterEggsEnabled, ControlKind::Toggle, L"AI 歌词彩蛋",
                    kAiEasterEggsHint, 40.0f, kRowTallH);
+    builder.addHeader(L"伴听宠物");
+    builder.addRow(kIdAiPetChoreographyEnabled, ControlKind::Toggle, L"AI 宠物随歌表演",
+                   kAiPetChoreographyHint, 40.0f, kRowTallH);
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
@@ -142,6 +148,11 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->enabled = on && available && (s.aiEasterEggsEnabled || aiServiceConfigured(s));
         setHint(*row, suspended ? aiEasterEggsFloatingHint(s) : std::wstring(kAiEasterEggsHint));
     }
+    if (auto* row = findRow(kIdAiPetChoreographyEnabled)) {
+        row->checked = s.aiPetChoreographyEnabled;
+        row->enabled =
+            on && s.petVisible && (s.aiPetChoreographyEnabled || aiServiceConfigured(s));
+    }
     if (auto* row = findRow(kIdAiTrackMatchFirstPlayers)) {
         row->minHeight = playerListHeight(s.aiTrackMatchFirstPlayers.size());
         row->height = row->minHeight;
@@ -205,6 +216,13 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
         updateAiRows(rows, state);
         if (actions.onAiEasterEggsEnabled)
             actions.onAiEasterEggsEnabled(row->checked);
+        break;
+    case kIdAiPetChoreographyEnabled:
+        row->checked = !row->checked;
+        state.aiPetChoreographyEnabled = row->checked;
+        updateAiRows(rows, state);
+        if (actions.onAiPetChoreographyEnabled)
+            actions.onAiPetChoreographyEnabled(row->checked);
         break;
     case kIdAiTrackMatchFirstPlayers:
         if (option >= 0) {

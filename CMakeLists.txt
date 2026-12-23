@@ -85,6 +85,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/logging/runtime_logger.cpp
     src/lyric/ai_chat_client.cpp
     src/lyric/ai_easter_eggs.cpp
+    src/lyric/ai_pet_choreography.cpp
     src/lyric/ai_secondary_lyric.cpp
     src/lyric/ai_syllable_timing.cpp
     src/lyric/ai_track_match.cpp
@@ -135,6 +136,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/layout.cpp
     src/ui/taskbar/lyric_panel_layout.cpp
     src/ui/taskbar/paused_content.cpp
+    src/ui/taskbar/pet_choreography.cpp
     src/ui/taskbar/placement.cpp
     src/ui/taskbar/scene_transition.cpp
     src/ui/taskbar/text_scroll.cpp

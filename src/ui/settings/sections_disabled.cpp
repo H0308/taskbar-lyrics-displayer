@@ -122,6 +122,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             if (state.compactTaskbar)
                 return say(kCompactTaskbar);
             return say(kAiNotConfigured);
+        case kIdAiPetChoreographyEnabled:
+            if (!state.petVisible)
+                return requireOn(kIdPetVisible);
+            return say(kAiNotConfigured);
         case kIdAiTrackMatchFirstPlayers:
             return requireOn(kIdAiTrackMatchEnabled);
         default:

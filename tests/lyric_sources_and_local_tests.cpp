@@ -1,6 +1,7 @@
 #include "test_support.h"
 
 #include "lyric/ai_easter_eggs.h"
+#include "lyric/ai_pet_choreography.h"
 #include "lyric/ai_syllable_timing.h"
 #include "lyric/custom_local_lyric_index.h"
 #include "lyric/local_lyric_index.h"
@@ -465,4 +466,83 @@ TEST_CASE("ai_easter_eggs.candidates_and_response_parsing") {
     EXPECT_EQ(parsed[1][2].offset, 6u);
     EXPECT_EQ(parsed[1][2].kind, LyricEggKind::City);
     EXPECT_EQ(parsed[1][2].city, LyricEggCity::Shanghai);
+}
+
+TEST_CASE("ai_pet_choreography.instrumental_detection") {
+    EXPECT_TRUE(ai_pet_choreography::instrumentalLyrics({}));
+
+    std::vector<LyricLine> hinted(3);
+    hinted[0].text = L"作曲 : 久石让";
+    hinted[2].text = L"纯音乐，请欣赏";
+    EXPECT_TRUE(ai_pet_choreography::instrumentalLyrics(hinted));
+
+    std::vector<LyricLine> creditsOnly(1);
+    creditsOnly[0].text = L"作词 : 方文山";
+    EXPECT_FALSE(ai_pet_choreography::instrumentalLyrics(creditsOnly));
+
+    std::vector<LyricLine> sung(2);
+    sung[0].text = L"Instrumental";
+    sung[1].text = L"窗外的麻雀在电线杆上多嘴";
+    EXPECT_FALSE(ai_pet_choreography::instrumentalLyrics(sung));
+}
+
+TEST_CASE("ai_pet_choreography.response_parsing") {
+    // 有歌词：重叠、越界和未知情绪的段落丢弃，关键行去重并限制强度
+    const std::string reply =
+        "好的：{\"style\":\"pop\",\"tempo\":\"fast\",\"sections\":["
+        "{\"from\":4,\"to\":7,\"mood\":\"anthem\",\"energy\":3},"
+        "{\"from\":0,\"to\":3,\"mood\":\"tender\"},"
+        "{\"from\":3,\"to\":5,\"mood\":\"sad\"},"
+        "{\"from\":8,\"to\":20,\"mood\":\"sweet\"},"
+        "{\"from\":8,\"to\":9,\"mood\":\"unknown\"}],"
+        "\"moments\":[{\"line\":4,\"kind\":\"climax\",\"strength\":9},"
+        "{\"line\":4,\"kind\":\"joy\"},"
+        "{\"line\":2,\"kind\":\"confession\"},"
+        "{\"line\":30,\"kind\":\"joy\"},"
+        "{\"line\":1,\"kind\":\"dance\"}]}";
+    PetChoreography parsed;
+    EXPECT_TRUE(ai_pet_choreography::parseResponse(reply, false, 10, parsed));
+    EXPECT_TRUE(parsed.valid);
+    EXPECT_FALSE(parsed.instrumental);
+    EXPECT_EQ(parsed.style, PetSongStyle::Pop);
+    EXPECT_EQ(parsed.tempo, PetSongTempo::Fast);
+    EXPECT_EQ(parsed.sections.size(), 2u);
+    EXPECT_EQ(parsed.sections[0].fromLine, 0u);
+    EXPECT_EQ(parsed.sections[0].toLine, 3u);
+    EXPECT_EQ(parsed.sections[0].mood, PetMood::Tender);
+    EXPECT_EQ(parsed.sections[0].energy, 1);
+    EXPECT_EQ(parsed.sections[1].fromLine, 4u);
+    EXPECT_EQ(parsed.sections[1].mood, PetMood::Anthem);
+    EXPECT_EQ(parsed.sections[1].energy, 3);
+    EXPECT_EQ(parsed.moments.size(), 2u);
+    EXPECT_EQ(parsed.moments[0].line, 2u);
+    EXPECT_EQ(parsed.moments[0].kind, PetMoment::Confession);
+    EXPECT_EQ(parsed.moments[1].line, 4u);
+    EXPECT_EQ(parsed.moments[1].kind, PetMoment::Climax);
+    EXPECT_EQ(parsed.moments[1].strength, 3);
+
+    // 无歌词：循环动作去重、权重限幅，点缀动作只保留允许的种类且最多两个
+    const std::string instrumental =
+        "{\"style\":\"classical\",\"tempo\":\"slow\",\"loops\":["
+        "{\"loop\":\"conduct\",\"weight\":3},{\"loop\":\"conduct\"},{\"loop\":\"fly\"},"
+        "{\"loop\":\"dreamy\",\"weight\":0}],"
+        "\"accents\":[\"sigh\",\"tears\",\"sigh\",\"joy\",\"climax\"]}";
+    EXPECT_TRUE(ai_pet_choreography::parseResponse(instrumental, true, 0, parsed));
+    EXPECT_TRUE(parsed.valid);
+    EXPECT_TRUE(parsed.instrumental);
+    EXPECT_EQ(parsed.style, PetSongStyle::Classical);
+    EXPECT_EQ(parsed.loops.size(), 2u);
+    EXPECT_EQ(parsed.loops[0].loop, PetLoop::Conduct);
+    EXPECT_EQ(parsed.loops[0].weight, 3);
+    EXPECT_EQ(parsed.loops[1].loop, PetLoop::Dreamy);
+    EXPECT_EQ(parsed.loops[1].weight, 1);
+    EXPECT_EQ(parsed.accents.size(), 2u);
+    EXPECT_EQ(parsed.accents[0], PetMoment::Sigh);
+    EXPECT_EQ(parsed.accents[1], PetMoment::Joy);
+
+    // 不认识的歌曲：结构可识别但没有可用内容；缺少必需字段时无法识别
+    EXPECT_TRUE(ai_pet_choreography::parseResponse("{\"loops\":[]}", true, 0, parsed));
+    EXPECT_FALSE(parsed.valid);
+    EXPECT_FALSE(ai_pet_choreography::parseResponse("{\"eggs\":[]}", false, 4, parsed));
+    EXPECT_FALSE(ai_pet_choreography::parseResponse("没有 JSON", true, 0, parsed));
 }

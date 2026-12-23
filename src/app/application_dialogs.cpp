@@ -960,6 +960,7 @@ void App::showManualSearch(HINSTANCE inst) {
         syncAiSecondary();
         syncAiSyllables();
         syncAiEasterEggs();
+        syncAiPetChoreography();
     });
     manualSearchDialog->show();
 }
