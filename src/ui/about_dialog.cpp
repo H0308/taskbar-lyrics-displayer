@@ -42,6 +42,7 @@ constexpr int kIdDisclaimerTab = 319;
 constexpr int kIdDialogNotifyButton = 320;
 constexpr int kIdSystemNotifyButton = 321;
 constexpr int kIdPreviewNotifyButton = 322;
+constexpr int kIdExportDiagnosticsButton = 323;
 
 constexpr UINT kMsgUpdateReady = WM_APP + 30;
 constexpr UINT kMsgDownloadProgress = WM_APP + 31;
@@ -205,6 +206,8 @@ struct AboutDialog::Impl {
     std::function<bool(const std::wstring&)> onInstallUpdate;
     std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
         onCheckResult;
+    std::function<void()> onExportDiagnostics;
+    bool exportBusy = false;
     std::optional<update_service::ReleaseInfo> latestRelease;
     std::shared_ptr<std::atomic_bool> downloadCancel;
     // 当前窗口的存活令牌：后台检查与下载回调先确认窗口仍在，再分配载荷并投递，
@@ -242,6 +245,7 @@ struct AboutDialog::Impl {
     D2D1_RECT_F updateSourceLabelRect{};
     D2D1_RECT_F githubSourceRect{};
     D2D1_RECT_F giteeSourceRect{};
+    D2D1_RECT_F exportDiagnosticsRect{};
     D2D1_RECT_F checkRect{};
     D2D1_RECT_F releaseRect{};
     D2D1_RECT_F closeRect{};
@@ -284,6 +288,8 @@ struct AboutDialog::Impl {
     }
 
     bool isEnabled(int id) const {
+        if (id == kIdExportDiagnosticsButton)
+            return !exportBusy && static_cast<bool>(onExportDiagnostics);
         if (id == kIdCheckButton)
             return !checking && !downloading && !installingUpdate && downloadedInstallerPath.empty();
         if (id == kIdReleaseButton)
@@ -469,6 +475,8 @@ struct AboutDialog::Impl {
         painter.drawText(statusText, painter.textFormat(fluent::font_sizes::label, 400), statusRect, p.textSecondary);
         painter.drawText(latestText, painter.textFormat(fluent::font_sizes::label, 400), latestRect, p.textSecondary);
 
+        drawButton(painter, exportDiagnosticsRect, exportBusy ? L"正在导出…" : L"导出诊断包",
+                   false, kIdExportDiagnosticsButton);
         drawButton(painter, checkRect, L"检查更新", true, kIdCheckButton);
         drawButton(painter, releaseRect, releaseButtonText, releaseButtonAccent, kIdReleaseButton);
         drawButton(painter, closeRect, L"关闭", false, kIdCloseButton);
@@ -496,6 +504,8 @@ struct AboutDialog::Impl {
             return kIdGithubSourceButton;
         if (contains(giteeSourceRect, x, y))
             return kIdGiteeSourceButton;
+        if (contains(exportDiagnosticsRect, x, y))
+            return kIdExportDiagnosticsButton;
         if (contains(checkRect, x, y))
             return kIdCheckButton;
         if (contains(releaseRect, x, y))
@@ -508,13 +518,13 @@ struct AboutDialog::Impl {
     }
 
     std::vector<int> focusOrder() const {
-        std::vector<int> order{kIdProjectButton,      kIdGiteeProjectButton,
-                               kIdAutoCheckSwitch,    kIdDialogNotifyButton,
-                               kIdSystemNotifyButton, kIdPreviewNotifyButton,
-                               kIdReleaseNotesTab,    kIdDisclaimerTab,
-                               kIdGithubSourceButton, kIdGiteeSourceButton,
-                               kIdCheckButton,        kIdReleaseButton,
-                               kIdCloseButton};
+        std::vector<int> order{kIdProjectButton,           kIdGiteeProjectButton,
+                               kIdAutoCheckSwitch,         kIdDialogNotifyButton,
+                               kIdSystemNotifyButton,      kIdPreviewNotifyButton,
+                               kIdReleaseNotesTab,         kIdDisclaimerTab,
+                               kIdGithubSourceButton,      kIdGiteeSourceButton,
+                               kIdExportDiagnosticsButton, kIdCheckButton,
+                               kIdReleaseButton,           kIdCloseButton};
         order.erase(std::remove_if(order.begin(), order.end(),
                                    [this](int id) { return !isEnabled(id); }),
                     order.end());
@@ -608,6 +618,10 @@ struct AboutDialog::Impl {
                                 useSystemUpdateNotification ? L"system" : L"dialog");
             if (onPreviewNotification)
                 onPreviewNotification(useSystemUpdateNotification);
+            break;
+        case kIdExportDiagnosticsButton:
+            if (!exportBusy && onExportDiagnostics)
+                onExportDiagnostics();
             break;
         case kIdCheckButton:
             releaseNotes.setActiveTab(AboutPanelTab::ReleaseNotes);
@@ -1052,15 +1066,19 @@ struct AboutDialog::Impl {
         infoCardRect = D2D1::RectF(pad, cardY, std::max(pad, w - pad), cardY + cardH);
 
         const float btnH = fluent::metrics::controlHeight;
-        const float closeW = 88.0f;
-        const float releaseW = 116.0f;
-        const float checkW = 116.0f;
+        const bool narrow = w < 500.0f;
+        const float closeW = narrow ? 70.0f : 84.0f;
+        const float releaseW = narrow ? 96.0f : 112.0f;
+        const float checkW = narrow ? 88.0f : 108.0f;
+        const float exportW = narrow ? 96.0f : 112.0f;
         const float btnY = h - pad - btnH;
         closeRect = D2D1::RectF(w - pad - closeW, btnY, w - pad, btnY + btnH);
         releaseRect = D2D1::RectF(w - pad - closeW - gap - releaseW, btnY,
                                   w - pad - closeW - gap, btnY + btnH);
         checkRect = D2D1::RectF(w - pad - closeW - gap - releaseW - gap - checkW, btnY,
                                 w - pad - closeW - gap - releaseW - gap, btnY + btnH);
+        exportDiagnosticsRect = D2D1::RectF(
+            pad, btnY, std::max(pad, std::min(pad + exportW, checkRect.left - gap)), btnY + btnH);
 
         const float releaseTitleY = cardY + cardH + fluent::metrics::sectionGap;
         const float tabH = 26.0f;
@@ -1101,8 +1119,8 @@ struct AboutDialog::Impl {
             &versionRect, &autoCheckLabelRect, &notifyModeLabelRect, &dialogNotifyRect,
             &systemNotifyRect, &previewNotifyRect, &systemNotifyHintRect, &releaseNotesTabRect,
             &disclaimerTabRect, &statusRect, &latestRect, &projectRect, &giteeProjectRect,
-            &updateSourceLabelRect, &githubSourceRect, &giteeSourceRect, &checkRect,
-            &releaseRect, &closeRect, &notesRect});
+            &updateSourceLabelRect, &githubSourceRect, &giteeSourceRect, &exportDiagnosticsRect,
+            &checkRect, &releaseRect, &closeRect, &notesRect});
     }
 
     void clearDownloadedInstaller() {
@@ -1258,7 +1276,8 @@ bool AboutDialog::create(
     std::function<void(bool)> onPreviewNotification,
     std::function<bool(const std::wstring&)> onInstallUpdate, StartupUpdateCheck* startupCheck,
     std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
-        onCheckResult) {
+        onCheckResult,
+    std::function<void()> onExportDiagnostics, bool exportBusy) {
     impl_->notifyHwnd = parent; // 仅用于关闭通知；托盘窗口不能作为普通窗口的可见所有者。
     impl_->inst = inst;
     impl_->autoCheckOnStartup = autoCheckOnStartup;
@@ -1271,6 +1290,8 @@ bool AboutDialog::create(
     impl_->onPreviewNotification = std::move(onPreviewNotification);
     impl_->onInstallUpdate = std::move(onInstallUpdate);
     impl_->onCheckResult = std::move(onCheckResult);
+    impl_->onExportDiagnostics = std::move(onExportDiagnostics);
+    impl_->exportBusy = exportBusy;
     impl_->downloadAfterCheck = false;
     impl_->checking = false;
     impl_->downloading = false;
@@ -1324,6 +1345,20 @@ bool AboutDialog::create(
         }
     }
     return true;
+}
+
+void AboutDialog::setExportBusy(bool busy) {
+    if (!impl_ || impl_->exportBusy == busy)
+        return;
+    impl_->exportBusy = busy;
+    if (busy) {
+        if (impl_->hoverId == kIdExportDiagnosticsButton)
+            impl_->hoverId = 0;
+        if (impl_->pressedId == kIdExportDiagnosticsButton)
+            impl_->pressedId = 0;
+    }
+    if (impl_->hwnd)
+        impl_->surface.invalidate();
 }
 
 void AboutDialog::show(bool downloadUpdate) {

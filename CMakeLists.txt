@@ -75,6 +75,10 @@ set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/resource.rc
 
 set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/app/presentation_model.cpp
+    src/diagnostics/diagnostic_bundle.cpp
+    src/diagnostics/redaction.cpp
+    src/diagnostics/self_healing.cpp
+    src/diagnostics/zip_writer.cpp
     src/graphics/gdiplus_runtime.cpp
     src/graphics/pixel_luminance.cpp
     src/idle/holiday_festival.cpp
@@ -204,6 +208,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/lyric_typesetter.cpp
     src/ui/taskbar/ai_marker_inline.cpp
     src/app/application_dialogs.cpp
+    src/app/application_diagnostics.cpp
     src/app/application_cache_cleanup.cpp
     src/app/application_lifecycle.cpp
     src/app/application_plugins.cpp
@@ -338,6 +343,7 @@ if(BUILD_TESTING)
     add_executable(WindowsTaskbarLyricsParserTests
         tests/test_main.cpp
         tests/cache_cleanup_tests.cpp
+        tests/diagnostics_tests.cpp
         tests/lrc_parser_tests.cpp
         tests/lyric_sources_and_local_tests.cpp
         tests/settings_logic_tests.cpp

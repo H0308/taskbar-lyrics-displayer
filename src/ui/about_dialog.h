@@ -29,7 +29,9 @@ public:
         std::function<bool(const std::wstring&)> onInstallUpdate = {},
         StartupUpdateCheck* startupCheck = nullptr,
         std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
-            onCheckResult = {});
+            onCheckResult = {},
+        std::function<void()> onExportDiagnostics = {}, bool exportBusy = false);
+    void setExportBusy(bool busy);
     void show(bool downloadUpdate = false);
     void focusWindow();
     void destroy();

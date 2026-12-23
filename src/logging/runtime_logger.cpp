@@ -807,6 +807,28 @@ RuntimeLogSnapshot RuntimeLogger::snapshot() const {
     return result;
 }
 
+std::string RuntimeLogger::pendingUtf8TailCopy(size_t maxBytes) const {
+    if (!impl_ || maxBytes == 0)
+        return {};
+    std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
+    if (impl_->pending.empty())
+        return {};
+    size_t startIndex = impl_->pending.size();
+    size_t total = 0;
+    while (startIndex > 0) {
+        const size_t entrySize = impl_->pending[startIndex - 1].utf8.size();
+        if (total + entrySize > maxBytes && total > 0)
+            break;
+        total += entrySize;
+        --startIndex;
+    }
+    std::string out;
+    out.reserve(total);
+    for (size_t i = startIndex; i < impl_->pending.size(); ++i)
+        out.append(impl_->pending[i].utf8);
+    return out;
+}
+
 void recordTaskbarFrame(uintptr_t window, const std::wstring& display, unsigned displayHz) {
     std::lock_guard<std::mutex> lock(frameSamplesMutex);
     auto& sample = frameSamples[window];

@@ -1,9 +1,11 @@
 #include "app/application_internal.h"
 #include "app/application.h"
+#include "diagnostics/self_healing.h"
 #include "graphics/gdiplus_runtime.h"
 #include "logging/ui_timing.h"
 #include "media/smtc_host.h"
 #include "ui/dock_backdrop.h"
+#include "util/text_encoding.h"
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -45,6 +47,7 @@ DWORD launchRestartProcess(const std::wstring& executable, bool afterUiHang) {
 App::~App() {
     // 初始化失败时不会经过 requestQuit；析构阶段的卡死同样只结束进程、不重启。
     shutdownRequested_ = true;
+    diagnosticExportThreads_.stopAndJoin();
     joinCacheThreads();
     startupUpdateCheck_.reset();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
@@ -92,20 +95,36 @@ void App::onUiThreadHung(const ui_watchdog::UiHangInfo& info) {
         return;
     }
     if (startedAfterUiHang_ && GetTickCount64() - startedTickMs_ < kRepeatedUiHangWindowMs) {
+        diagnostics::LastHangRecord record;
+        record.role = info.role ? text_encoding::toUtf8(info.role) : "unknown";
+        record.threadId = info.threadId;
+        record.hungMs = info.hungMs;
+        record.restartLaunched = false;
+        record.suppressed = true;
+        diagnostics::writeLastHangRecord(std::filesystem::path(recoveryRecordPath_), record);
         runtimeLogger_.write(L"[watchdog] restart suppressed: repeated hang within 5m");
         runtimeLogger_.flushSync();
         TerminateProcess(GetCurrentProcess(), 1);
         return;
     }
     const std::wstring executable = currentExecutablePath();
+    bool restartLaunched = false;
     if (executable.empty()) {
         runtimeLogger_.write(L"[watchdog] restart failed: executable path unavailable");
     } else if (const DWORD error = launchRestartProcess(executable, true);
                error != ERROR_SUCCESS) {
         runtimeLogger_.writef(L"[watchdog] restart failed error=%lu", error);
     } else {
+        restartLaunched = true;
         runtimeLogger_.write(L"[watchdog] restart launched");
     }
+    diagnostics::LastHangRecord record;
+    record.role = info.role ? text_encoding::toUtf8(info.role) : "unknown";
+    record.threadId = info.threadId;
+    record.hungMs = info.hungMs;
+    record.restartLaunched = restartLaunched;
+    record.suppressed = false;
+    diagnostics::writeLastHangRecord(std::filesystem::path(recoveryRecordPath_), record);
     runtimeLogger_.flushSync();
     TerminateProcess(GetCurrentProcess(), 1);
 }
@@ -196,6 +215,12 @@ void App::dispatchAppMessage(const MSG& msg) {
         logDirectoryPickerOpen_ = false;
         if (payload && !payload->path.empty())
             setLogDirectory(payload->path);
+    } else if (msg.message == kMsgDiagnosticExportPathReady) {
+        onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayload>(
+            reinterpret_cast<DiagnosticExportPathPayload*>(msg.lParam)));
+    } else if (msg.message == kMsgDiagnosticExportFinished) {
+        onDiagnosticExportFinished(std::unique_ptr<DiagnosticExportFinishedPayload>(
+            reinterpret_cast<DiagnosticExportFinishedPayload*>(msg.lParam)));
     } else if (msg.message == kMsgPlayerRuleExeReady) {
         auto payload =
             std::unique_ptr<IdleAppPayload>(reinterpret_cast<IdleAppPayload*>(msg.lParam));
@@ -268,6 +293,7 @@ bool App::translateDialogMessage(MSG& msg) {
 }
 
 void App::finish() {
+    diagnosticExportThreads_.stopAndJoin();
     joinCacheThreads();
     closeUpdatePrompt();
     destroyTray();
@@ -366,10 +392,35 @@ LRESULT CALLBACK App::appMessageWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) 
 bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) {
     startedAfterUiHang_ = startedAfterUiHang;
     startedTickMs_ = GetTickCount64();
+    if (const std::wstring dir = configDir(); !dir.empty())
+        recoveryRecordPath_ = dir + L"\\last_recovery.json";
     loadSettings();
     applyUiFont();
     idle_.prepareIdleApps();
     initializeRuntimeLogger();
+    if (const auto lastHang =
+            diagnostics::consumeLastHangRecord(std::filesystem::path(recoveryRecordPath_))) {
+        const std::string summary =
+            "time=" + lastHang->timestamp + " role=" + lastHang->role +
+            " tid=" + std::to_string(lastHang->threadId) +
+            " hung=" + std::to_string(lastHang->hungMs) + "ms" +
+            (lastHang->suppressed ? " suppressed=1" : "") +
+            (lastHang->restartLaunched ? " restarted=1" : "");
+        diagnostics::self_healing::setStartupRecoveryContext(startedAfterUiHang_, summary);
+        diagnostics::self_healing::record(
+            diagnostics::HealingCategory::UiHang,
+            lastHang->suppressed
+                ? diagnostics::HealingOutcome::Suppressed
+                : (lastHang->restartLaunched ? diagnostics::HealingOutcome::Recovered
+                                             : diagnostics::HealingOutcome::Failed),
+            startedAfterUiHang_ ? "restarted_after_ui_hang" : "previous_ui_hang_record", summary);
+    } else if (startedAfterUiHang_) {
+        diagnostics::self_healing::setStartupRecoveryContext(true, "started_with_after_ui_hang_flag");
+        diagnostics::self_healing::record(diagnostics::HealingCategory::UiHang,
+                                          diagnostics::HealingOutcome::Recovered,
+                                          "restarted_after_ui_hang",
+                                          "recovery_record_missing");
+    }
     if (startedAfterUiHang_)
         runtime_log::writef(L"[watchdog] started after ui-thread hang restart");
     // 先于任何显示线程创建启动，宿主创建阶段的卡死同样纳入判定。

@@ -11,6 +11,7 @@
 
 #include <memory>
 #include <cstdint>
+#include <string>
 
 struct CompositionSharedDevice;
 
@@ -25,8 +26,25 @@ struct Selection {
     RenderBackend backend = RenderBackend::Hardware;
     uint64_t generation = 0;
 };
+struct Diagnostics {
+    RenderBackend preferredBackend = RenderBackend::Hardware;
+    uint64_t backendGeneration = 0;
+    unsigned liveSharedDevices = 0;
+    uint64_t totalDevicesCreated = 0;
+    uint64_t totalDeviceLost = 0;
+    uint64_t totalCreateFailures = 0;
+    uint64_t throttleCount = 0;
+    HRESULT lastDeviceLostHr = S_OK;
+    HRESULT lastCreateFailHr = S_OK;
+    std::wstring adapterDescription;
+    uint32_t adapterVendorId = 0;
+    uint32_t adapterDeviceId = 0;
+    uint64_t adapterDedicatedVideoMemoryMB = 0;
+    std::wstring adapterDriverVersion;
+};
 void setPreferred(RenderBackend backend);
 Selection current();
+Diagnostics diagnostics();
 } // namespace render_backend
 
 // 窗口的 GPU 渲染与合成基础设施：D2D 画到 DXGI 组合交换链或合成表面，

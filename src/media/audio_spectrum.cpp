@@ -1,7 +1,9 @@
 #include "audio_spectrum.h"
 
+#include "diagnostics/self_healing.h"
 #include "logging/runtime_logger.h"
 #include "util/com_release.h"
+#include "util/text_encoding.h"
 
 #include <windows.h>
 #include <appmodel.h>
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -496,6 +499,11 @@ std::array<float, AudioSpectrum::kBandCount> AudioSpectrum::bands() const {
     return r;
 }
 
+AudioSpectrumDiagnostics AudioSpectrum::diagnostics() const {
+    std::lock_guard<std::mutex> lock(diagMutex_);
+    return diag_;
+}
+
 void AudioSpectrum::run() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
@@ -530,6 +538,14 @@ void AudioSpectrum::run() {
                 sourceTag = L"process-root";
         }
         if (!pid) {
+            {
+                std::lock_guard<std::mutex> lock(diagMutex_);
+                diag_.targetDescription = targetDesc;
+                diag_.attachedPid = 0;
+                diag_.attachedExe.clear();
+                diag_.attachSource = L"none";
+                diag_.audioActive = false;
+            }
             if (loggedTarget != targetDesc || loggedPid != 0 || loggedSource != L"none") {
                 runtime_log::writef(L"[spectrum] no-target-pid target=%s", targetDesc.c_str());
                 loggedTarget = targetDesc;
@@ -544,6 +560,14 @@ void AudioSpectrum::run() {
         }
         if (loggedTarget != targetDesc || loggedPid != pid || loggedSource != sourceTag) {
             const std::wstring exe = processExeName(pid);
+            {
+                std::lock_guard<std::mutex> lock(diagMutex_);
+                diag_.targetDescription = targetDesc;
+                diag_.attachedPid = pid;
+                diag_.attachedExe = exe;
+                diag_.attachSource = sourceTag;
+                diag_.audioActive = false;
+            }
             runtime_log::writef(L"[spectrum] attach pid=%lu source=%s exe=%s target=%s",
                                 static_cast<unsigned long>(pid), sourceTag, exe.c_str(),
                                 targetDesc.c_str());
@@ -580,7 +604,19 @@ void AudioSpectrum::run() {
         handler->Release();
         releaseCom(op);
         if (FAILED(hr) || !client) {
+            {
+                std::lock_guard<std::mutex> lock(diagMutex_);
+                diag_.lastErrorStage = L"activate";
+                diag_.lastErrorHr = hr;
+                diag_.audioActive = false;
+            }
             if (loggedErrorPid != pid || loggedErrorHr != hr) {
+                char detail[128]{};
+                std::snprintf(detail, sizeof(detail), "stage=activate pid=%lu hr=0x%08lX",
+                              static_cast<unsigned long>(pid), static_cast<unsigned long>(hr));
+                diagnostics::self_healing::record(diagnostics::HealingCategory::WasapiRebuild,
+                                                  diagnostics::HealingOutcome::Failed,
+                                                  "activate_loopback_failed", detail);
                 runtime_log::writef(L"[spectrum] activate-failed pid=%lu hr=0x%08lX",
                                     static_cast<unsigned long>(pid),
                                     static_cast<unsigned long>(hr));
@@ -618,7 +654,19 @@ void AudioSpectrum::run() {
 
         Analyzer analyzer(&bands_);
         bool sessionOk = SUCCEEDED(hr);
+        if (!sessionOk) {
+            std::lock_guard<std::mutex> lock(diagMutex_);
+            diag_.lastErrorStage = L"initialize";
+            diag_.lastErrorHr = hr;
+            diag_.audioActive = false;
+        }
         if (!sessionOk && (loggedErrorPid != pid || loggedErrorHr != hr)) {
+            char detail[128]{};
+            std::snprintf(detail, sizeof(detail), "stage=initialize pid=%lu hr=0x%08lX",
+                          static_cast<unsigned long>(pid), static_cast<unsigned long>(hr));
+            diagnostics::self_healing::record(diagnostics::HealingCategory::WasapiRebuild,
+                                              diagnostics::HealingOutcome::Failed,
+                                              "init_loopback_failed", detail);
             runtime_log::writef(L"[spectrum] init-failed pid=%lu hr=0x%08lX",
                                 static_cast<unsigned long>(pid), static_cast<unsigned long>(hr));
             loggedErrorPid = pid;
@@ -627,6 +675,8 @@ void AudioSpectrum::run() {
 
         // ---- 捕获循环：事件驱动取包；静音/暂停时不投递有效包，用等量静音推进分析让频段自然回落 ----
         ULONGLONG lastPacketTick = GetTickCount64();
+        bool rebuildForNoData = false;
+        bool hadAudioInSession = false;
         while (sessionOk && !stop_.load() && !reconnectRequested_.load(std::memory_order_acquire)) {
             DWORD wr = WaitForSingleObject(dataReady, 200);
             if (wr == WAIT_FAILED) {
@@ -637,6 +687,7 @@ void AudioSpectrum::run() {
                 analyzer.pushSilence(kSampleRate / 5); // 0.2s 静音 -> 按 release 节奏回落
                 // 退出/重启或音频会话重建时，进程回环可能不再来有效数据。
                 if (GetTickCount64() - lastPacketTick >= kNoDataRebuildMs) {
+                    rebuildForNoData = true;
                     break;
                 }
                 continue;
@@ -659,6 +710,13 @@ void AudioSpectrum::run() {
                 capture->ReleaseBuffer(frames);
                 if (frames > 0 && !silent) {
                     lastPacketTick = GetTickCount64();
+                    if (!hadAudioInSession) {
+                        hadAudioInSession = true;
+                        std::lock_guard<std::mutex> lock(diagMutex_);
+                        diag_.audioActive = true;
+                        diag_.lastErrorStage.clear();
+                        diag_.lastErrorHr = S_OK;
+                    }
                     if (loggedAudioPid != pid) {
                         runtime_log::writef(L"[spectrum] audio-active pid=%lu",
                                             static_cast<unsigned long>(pid));
@@ -667,10 +725,32 @@ void AudioSpectrum::run() {
                 }
                 hr = capture->GetNextPacketSize(&packet);
             }
-            if (FAILED(hr))
+            if (FAILED(hr)) {
                 sessionOk = false;
-            else if (GetTickCount64() - lastPacketTick >= kNoDataRebuildMs)
+                std::lock_guard<std::mutex> lock(diagMutex_);
+                diag_.lastErrorStage = L"capture";
+                diag_.lastErrorHr = hr;
+                diag_.audioActive = false;
+            } else if (GetTickCount64() - lastPacketTick >= kNoDataRebuildMs) {
+                rebuildForNoData = true;
                 break;
+            }
+        }
+
+        if (rebuildForNoData && !stop_.load()) {
+            uint64_t rebuilds = 0;
+            {
+                std::lock_guard<std::mutex> lock(diagMutex_);
+                diag_.audioActive = false;
+                rebuilds = ++diag_.noDataRebuildCount;
+            }
+            if (hadAudioInSession) {
+                diagnostics::self_healing::record(
+                    diagnostics::HealingCategory::WasapiRebuild,
+                    diagnostics::HealingOutcome::Recovered, "no_data_rebuild",
+                    "pid=" + std::to_string(pid) + " target=" + text_encoding::toUtf8(targetDesc) +
+                        " count=" + std::to_string(rebuilds));
+            }
         }
 
         client->Stop();

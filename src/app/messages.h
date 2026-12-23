@@ -34,5 +34,8 @@ constexpr UINT kMsgKugouPluginUninstallRequested = WM_APP + 28;
 constexpr UINT kMsgPlayerOpenProgramReady = WM_APP + 29;
 // 运行日志窗口选好了日志保存目录（选择窗口在独立线程中运行）。
 constexpr UINT kMsgLogDirectoryReady = WM_APP + 30;
+// 导出脱敏诊断包：保存对话框路径已返回 / 后台打包线程已完成。
+constexpr UINT kMsgDiagnosticExportPathReady = WM_APP + 31;
+constexpr UINT kMsgDiagnosticExportFinished = WM_APP + 32;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

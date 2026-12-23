@@ -9,9 +9,39 @@
 #include "ui/ui_dispatcher.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
+
+// 供诊断包无阻塞读取的任务栏宿主只读快照：由宿主线程在布局与状态变化时发布，
+// 主线程读取时不经 UiThread::invoke 同步等待宿主线程。
+struct TaskbarHostDiagnostics {
+    std::wstring monitorDeviceName;
+    TaskbarViewMode viewMode = TaskbarViewMode::Embedded;
+    RenderMode renderMode = RenderMode::Normal;
+    bool displayed = false;
+    bool verticalTaskbar = false;
+    bool verticalSystemTaskbar = false;
+    bool compactTaskbar = false;
+    TaskbarPlacementStatus placementStatus = TaskbarPlacementStatus::Unavailable;
+    TaskbarPlacementStatus spectrumPlacementStatus = TaskbarPlacementStatus::Unavailable;
+    bool allowOverlap = false;
+    bool visibilitySuppressed = false;
+    bool displaySuspended = false;
+    bool powerSaving = false;
+    UINT dpi = 96;
+    RECT windowRect{};
+    int availableMajor = 0;
+    bool probeReady = false;
+    size_t uiaButtonCount = 0;
+    size_t kugouWindowCount = 0;
+    bool hasTrafficMonitor = false;
+    std::vector<std::pair<int, int>> occupiedIntervals;
+    uint64_t deviceGeneration = 0;
+    uint64_t lastUpdateTickMs = 0;
+};
 
 // 当前桌面显示器及对应的 Explorer 任务栏。deviceName 用于跨进程重建时重新定位，
 // monitor 仅在本次显示拓扑有效。
@@ -109,6 +139,8 @@ public:
     bool isCompactTaskbar() const;
     // 仅主线程调用；返回创建时确定的目标显示器设备名，不同步等待宿主线程。
     std::wstring monitorDeviceName() const;
+    // 无阻塞读取最近发布的宿主诊断快照（直接读短锁缓存，不等待宿主 UI 线程）。
+    TaskbarHostDiagnostics diagnosticsSnapshot() const;
     int currentLine() const override;
     std::wstring statusText() const override;
 

@@ -1,5 +1,8 @@
 #include "taskbar_host.h"
+#include "diagnostics/self_healing.h"
+#include "util/text_encoding.h"
 #include "ui/font_sizes.h"
+#include <mutex>
 #include "lyric/lyric_provider.h"
 #include "lyric/simulated_karaoke.h"
 #include "media/player_source.h"
@@ -560,6 +563,61 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // 当前空间下显示频谱后的放置结果；当前已无法放置时为 Unavailable。仅由 calculateWindowPlacement 写入。
     TaskbarPlacementStatus spectrumPlacementStatus_ = TaskbarPlacementStatus::Unavailable;
     std::function<void(TaskbarPlacementStatus)> onPlacementStatusChanged_;
+    std::vector<std::pair<int, int>> diagOccupiedIntervals_;
+    WindowPlacement diagLastPlacement_{};
+    mutable std::mutex diagMutex_;
+    TaskbarHostDiagnostics diagSnapshot_;
+
+    static const char* placementStatusDiagName(TaskbarPlacementStatus status) noexcept {
+        switch (status) {
+        case TaskbarPlacementStatus::Safe:
+            return "Safe";
+        case TaskbarPlacementStatus::Compressed:
+            return "Compressed";
+        case TaskbarPlacementStatus::Relocated:
+            return "Relocated";
+        case TaskbarPlacementStatus::ForcedOverlap:
+            return "ForcedOverlap";
+        case TaskbarPlacementStatus::NoSpace:
+            return "NoSpace";
+        default:
+            return "Unavailable";
+        }
+    }
+
+    void publishDiagnosticsSnapshot() {
+        TaskbarHostDiagnostics snap;
+        snap.monitorDeviceName = targetMonitorDeviceName_;
+        snap.viewMode = viewMode_;
+        snap.renderMode = renderState_.mode();
+        snap.displayed = isWindowVisible();
+        snap.verticalTaskbar = isVerticalTaskbar();
+        snap.verticalSystemTaskbar = isVerticalSystemTaskbar();
+        snap.compactTaskbar = compactTaskbarHeight_ > 0.0f;
+        snap.placementStatus = placementStatus_;
+        snap.spectrumPlacementStatus = spectrumPlacementStatus();
+        snap.allowOverlap = allowOverlap_;
+        snap.visibilitySuppressed = renderState_.visibilitySuppressed();
+        snap.displaySuspended = displaySuspended_;
+        snap.powerSaving = powerSaving_;
+        snap.dpi = dpi_;
+        if (hwnd && IsWindow(hwnd))
+            GetWindowRect(hwnd, &snap.windowRect);
+        else
+            snap.windowRect = RECT{diagLastPlacement_.x, diagLastPlacement_.y,
+                                   diagLastPlacement_.x + diagLastPlacement_.width,
+                                   diagLastPlacement_.y + diagLastPlacement_.height};
+        snap.availableMajor = diagLastPlacement_.availableMajor;
+        snap.probeReady = probeReady_;
+        snap.uiaButtonCount = uiaButtons_.size();
+        snap.kugouWindowCount = kugouTaskbarWindows_.size();
+        snap.hasTrafficMonitor = !IsRectEmpty(&rcTrafficMonitor_);
+        snap.occupiedIntervals = diagOccupiedIntervals_;
+        snap.deviceGeneration = renderer.deviceGeneration();
+        snap.lastUpdateTickMs = GetTickCount64();
+        std::lock_guard<std::mutex> lock(diagMutex_);
+        diagSnapshot_ = std::move(snap);
+    }
 
     // 任务栏句柄与子部件
     HWND taskbar_ = nullptr;
@@ -1650,6 +1708,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const TaskbarPlacementStatus previous = placementStatus_;
         placementStatus_ = status;
         if (status == TaskbarPlacementStatus::NoSpace ||
+            status == TaskbarPlacementStatus::ForcedOverlap ||
+            status == TaskbarPlacementStatus::Relocated) {
+            diagnostics::self_healing::record(
+                diagnostics::HealingCategory::PlacementFallback,
+                status == TaskbarPlacementStatus::NoSpace ? diagnostics::HealingOutcome::Degraded
+                                                          : diagnostics::HealingOutcome::Recovered,
+                std::string("placement_") + placementStatusDiagName(status),
+                "monitor=" + text_encoding::toUtf8(targetMonitorDeviceName_) +
+                    " prev=" + placementStatusDiagName(previous) +
+                    " uia_buttons=" + std::to_string(uiaButtons_.size()));
+        }
+        if (status == TaskbarPlacementStatus::NoSpace ||
             status == TaskbarPlacementStatus::Unavailable) {
             placementProbe_.setFast(status == TaskbarPlacementStatus::NoSpace);
             startPlacementTimer();
@@ -1659,6 +1729,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                    previous == TaskbarPlacementStatus::Unavailable) {
             resumeAfterPlacementAvailable();
         }
+        publishDiagnosticsSnapshot();
         if (onPlacementStatusChanged_)
             onPlacementStatusChanged_(status);
         return status;
@@ -2877,8 +2948,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         auto finishStatus = [&](TaskbarPlacementStatus status) {
             if (!updateStatus)
                 return status;
+            diagLastPlacement_ = placement;
             updateSpectrumPlacementStatus(status, status);
-            return setPlacementStatus(status);
+            const TaskbarPlacementStatus out = setPlacementStatus(status);
+            publishDiagnosticsSnapshot();
+            return out;
         };
         if (isFloatingView()) {
             if (!hwnd || !calculateFloatingPlacement(placement))
@@ -2909,11 +2983,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         taskbar_detail::PlacementInput input;
         if (!buildEmbeddedPlacementInput(input, anchor_)) {
+            diagOccupiedIntervals_.clear();
             setEmbeddedPetSeat(false);
             if (updateStatus && (probeReady_ || allowOverlap_))
                 syncAvailableAnchorOptions(input, placement, TaskbarPlacementStatus::Unavailable);
             return finishStatus(TaskbarPlacementStatus::Unavailable);
         }
+        diagOccupiedIntervals_ = input.occupied;
         TaskbarPlacementStatus status = taskbar_detail::calculatePlacement(input, placement);
         const WindowPlacement basePlacement = placement;
         const TaskbarPlacementStatus baseStatus = status;
@@ -2937,8 +3013,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             syncAvailableAnchorOptions(input, basePlacement, baseStatus);
         if (!updateStatus)
             return status;
+        diagLastPlacement_ = placement;
         updateSpectrumPlacementStatus(status, spectrumPlacementFor(input, status));
-        return setPlacementStatus(status);
+        const TaskbarPlacementStatus out = setPlacementStatus(status);
+        publishDiagnosticsSnapshot();
+        return out;
     }
 
     static bool placementAvailable(TaskbarPlacementStatus status) {
@@ -3033,6 +3112,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             ensureFloatingFallbackZOrder(true);
         if (updatePopupAnchor)
             mediaPopup.setAnchor(hwnd);
+        diagLastPlacement_ = placement;
+        publishDiagnosticsSnapshot();
         return true;
     }
 
@@ -5590,6 +5671,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // 此时只剩野句柄，必须整体重建；若幸存（崩溃非正常退出）则重新附着即可。
     // 歌词/媒体/字体等状态都保存在 Impl 成员里，重建窗口后原样恢复
     void onTaskbarCreated() {
+        diagnostics::self_healing::record(
+            diagnostics::HealingCategory::TaskbarReattach,
+            diagnostics::HealingOutcome::Recovered, "taskbar_created_reattach",
+            "monitor=" + text_encoding::toUtf8(targetMonitorDeviceName_) +
+                " alive=" + std::string((hwnd && IsWindow(hwnd)) ? "1" : "0"));
         runtime_log::writef(L"[taskbar] TaskbarCreated: hwnd=%p alive=%d visible=%d timer=%d", hwnd,
                             (hwnd && IsWindow(hwnd)) ? 1 : 0, isWindowVisible() ? 1 : 0,
                             timerRunning_ ? 1 : 0);
@@ -6029,6 +6115,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (deviceGeneration_ != 0)
                 releaseDeviceResources();
             deviceGeneration_ = renderer.deviceGeneration();
+            publishDiagnosticsSnapshot();
             if (viewMode_ == TaskbarViewMode::Immersive || isFloatingView()) {
                 const ULONGLONG now = GetTickCount64();
                 const float opacity = immersivePresenceOpacity(now);
@@ -10373,6 +10460,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         refreshFrameTimer();
         if (isWindowVisible() && !displaySuspended_)
             requestFrameAndFlush();
+        publishDiagnosticsSnapshot();
     }
 
     void setDisplaySuspended(bool suspended) {
@@ -10396,6 +10484,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             hideProgressPopup();
             mediaPopup.onAnchorLeave();
             mediaPopup.hideImmediate();
+            publishDiagnosticsSnapshot();
             return;
         }
         // 亮屏或解锁恢复：重置各动画时钟基线，避免跨越息屏时长造成跳变或误报帧间隔告警。
@@ -10421,6 +10510,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         } else if (!isDetachedView() && renderState_.visibilitySuppressed()) {
             startPlacementTimer();
         }
+        publishDiagnosticsSnapshot();
     }
 
     void setRenderMode(RenderMode mode) {
@@ -10494,6 +10584,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             stopPlacementTimer();
             stopResourceMonitoring();
             releaseAll();
+            publishDiagnosticsSnapshot();
             return;
         }
         if (lyricColorTransition_.active() && !allowLyricColorAnimation()) {
@@ -11430,6 +11521,8 @@ bool TaskbarHost::create(HINSTANCE inst, const std::wstring& monitorDeviceName,
     return thread_->invoke([=, this]() mutable {
         const bool created = impl_->createWindow(inst, monitorDeviceName, initialViewMode);
         monitorDeviceName_ = impl_->targetMonitorDeviceName_;
+        if (created)
+            impl_->publishDiagnosticsSnapshot();
         return created;
     });
 }
@@ -11787,6 +11880,13 @@ std::wstring TaskbarHost::monitorDeviceName() const {
     return monitorDeviceName_;
 }
 
+TaskbarHostDiagnostics TaskbarHost::diagnosticsSnapshot() const {
+    if (!impl_)
+        return {};
+    std::lock_guard<std::mutex> lock(impl_->diagMutex_);
+    return impl_->diagSnapshot_;
+}
+
 int TaskbarHost::currentLine() const {
     return thread_->invoke([=, this]() mutable {
         return impl_->currentLine;
@@ -11826,6 +11926,7 @@ void TaskbarHost::refreshTheme() {
 void TaskbarHost::setRenderMode(RenderMode mode) {
     thread_->invoke([=, this]() mutable {
         impl_->setRenderMode(mode);
+        impl_->publishDiagnosticsSnapshot();
     });
 }
 
@@ -11862,6 +11963,7 @@ void TaskbarHost::setSpectrumReader(std::function<std::array<float, kSpectrumBan
 void TaskbarHost::setViewMode(TaskbarViewMode mode) {
     thread_->invoke([=, this]() mutable {
         impl_->setViewMode(mode);
+        impl_->publishDiagnosticsSnapshot();
     });
 }
 

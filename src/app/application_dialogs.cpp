@@ -1013,7 +1013,9 @@ void App::showRuntimeLog() {
         if (!runtimeLogDialog->create(
                 GetModuleHandleW(nullptr), trayHwnd, &runtimeLogger_,
                 [this] { pickLogDirectory(); },
-                [this](int days) { setLogRetentionDays(days); })) {
+                [this](int days) { setLogRetentionDays(days); },
+                [this] { exportDiagnosticBundle(); },
+                diagnosticSavePickerOpen_ || diagnosticExporting_)) {
             runtimeLogDialog.reset();
             return;
         }
@@ -1738,7 +1740,9 @@ void App::showAbout(bool downloadUpdate) {
                    const update_service::UpdateCheckResult& result) {
                 if (startupUpdateCheck_)
                     startupUpdateCheck_->recordManualCheckResult(source, result);
-            })) {
+            },
+            [this] { exportDiagnosticBundle(); },
+            diagnosticSavePickerOpen_ || diagnosticExporting_)) {
         aboutDialog.reset();
         return;
     }

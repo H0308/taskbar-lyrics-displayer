@@ -1,4 +1,5 @@
 #include "app/application_internal.h"
+#include "diagnostics/self_healing.h"
 #include "graphics/composition_renderer.h"
 #include "plugins/kugou/kugou_timeline_protocol.h"
 #include "idle/holiday_festival.h"
@@ -2332,6 +2333,9 @@ void App::loadSettings() {
             return;
         }
         if (loaded.status == settings_store::LoadStatus::OpenError) {
+            diagnostics::self_healing::record(diagnostics::HealingCategory::SettingsFallback,
+                                              diagnostics::HealingOutcome::Degraded,
+                                              "load_settings_open_error", "fallback_to_defaults");
             showSettingsError(L"load-open",
                               L"无法打开设置文件，可能是权限不足或文件正被其他程序占用。\n\n"
                               L"程序将继续使用当前可用设置。\n\n"
@@ -2341,6 +2345,9 @@ void App::loadSettings() {
             return;
         }
         if (loaded.status == settings_store::LoadStatus::ReadError) {
+            diagnostics::self_healing::record(diagnostics::HealingCategory::SettingsFallback,
+                                              diagnostics::HealingOutcome::Degraded,
+                                              "load_settings_read_error", "fallback_to_defaults");
             showSettingsError(L"load-read", L"读取设置文件时发生磁盘或文件系统错误。\n\n"
                                             L"程序将继续使用当前可用设置。\n\n"
                                             L"设置文件路径：\n" +
@@ -2348,6 +2355,9 @@ void App::loadSettings() {
             return;
         }
         if (loaded.status == settings_store::LoadStatus::ParseError) {
+            diagnostics::self_healing::record(diagnostics::HealingCategory::SettingsFallback,
+                                              diagnostics::HealingOutcome::Degraded,
+                                              "load_settings_parse_error", "fallback_to_defaults");
             showSettingsError(L"load-parse", L"设置文件内容无法解析，文件可能已经损坏。\n\n"
                                              L"程序将继续使用当前默认设置。\n\n"
                                              L"请修复或删除 settings.json 后重新启动。\n\n"

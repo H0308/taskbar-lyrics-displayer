@@ -45,6 +45,7 @@ constexpr int kHitOpenDirectory = 2;
 constexpr int kHitRetention = 3;
 constexpr int kHitCoverToggle = 4;
 constexpr int kHitDiagnostics = 5;
+constexpr int kHitExportDiagnostics = 6;
 
 const std::array<int, 4> kRetentionDays{0, 7, 30, 90};
 
@@ -171,6 +172,8 @@ struct RuntimeLogDialog::Impl {
     runtime_log::RuntimeLogger* logger = nullptr;
     PickDirectoryCallback onPickDirectory;
     RetentionCallback onRetentionChanged;
+    ExportDiagnosticsCallback onExportDiagnostics;
+    bool exportBusy = false;
     fluent::FluentDialogSurface surface;
     fluent::CaptionBar caption;
     // 启用自定义标题栏时滚动视口从标题栏下方开始。
@@ -201,6 +204,7 @@ struct RuntimeLogDialog::Impl {
     D2D1_RECT_F scrollTrack{};
     D2D1_RECT_F chooseRect{};
     D2D1_RECT_F openRect{};
+    D2D1_RECT_F exportRect{};
     D2D1_RECT_F retentionRect{};
     D2D1_RECT_F coverToggleRect{};
     D2D1_RECT_F diagnosticsRect{};
@@ -279,6 +283,8 @@ struct RuntimeLogDialog::Impl {
             return kHitChooseDirectory;
         if (contains(openRect, x, y))
             return kHitOpenDirectory;
+        if (!exportBusy && contains(exportRect, x, y))
+            return kHitExportDiagnostics;
         if (contains(retentionRect, x, y))
             return kHitRetention;
         return 0;
@@ -319,19 +325,23 @@ struct RuntimeLogDialog::Impl {
         const float buttonTop = settingsTop + 118.0f;
         const float buttonH = 32.0f;
         const float buttonInset = 14.0f;
-        const float chooseW = 124.0f;
-        const float openW = 124.0f;
-        const float retentionW = 180.0f;
+        const float chooseW = 96.0f;
+        const float openW = 96.0f;
+        const float exportW = 116.0f;
+        const float retentionW = 168.0f;
         const float buttonLeft = kPagePadding + buttonInset;
         chooseRect = D2D1::RectF(buttonLeft, buttonTop, buttonLeft + chooseW,
                                  buttonTop + buttonH);
         openRect = D2D1::RectF(chooseRect.right + 8.0f, buttonTop,
                                chooseRect.right + 8.0f + openW, buttonTop + buttonH);
+        exportRect = D2D1::RectF(openRect.right + 8.0f, buttonTop,
+                                 openRect.right + 8.0f + exportW, buttonTop + buttonH);
         const float buttonRight = width - kPagePadding - buttonInset;
         retentionRect = D2D1::RectF(buttonRight - retentionW, buttonTop, buttonRight,
                                     buttonTop + buttonH);
         fluent::offsetDialogRects(content.offsetX,
-            {&chooseRect, &openRect, &retentionRect, &coverToggleRect, &diagnosticsRect});
+            {&chooseRect, &openRect, &exportRect, &retentionRect, &coverToggleRect,
+             &diagnosticsRect});
     }
 
     void layout() {
@@ -347,14 +357,15 @@ struct RuntimeLogDialog::Impl {
 
     void drawButton(fluent::FluentDialogSurface::Painter& painter,
                     const D2D1_RECT_F& rect, const std::wstring& text, int id,
-                    bool accent = false) {
+                    bool accent = false, bool enabled = true) {
         const auto& p = painter.colors();
         // 按钮画在滚动合成层内，悬停直接切换，不为淡入淡出逐帧重绘整层内容。
         const D2D1_COLOR_F textColor = fluent::drawButtonFace(
-            painter, rect, accent, true, hoverId == id ? 1.0f : 0.0f, pressedId == id, false);
+            painter, rect, accent, enabled, enabled && hoverId == id ? 1.0f : 0.0f,
+            enabled && pressedId == id, false);
         painter.drawText(text, painter.textFormat(fluent::font_sizes::label, 600, true, true), rect,
                          textColor);
-        if (focusVisible && focusedId == id)
+        if (enabled && focusVisible && focusedId == id)
             painter.strokeRoundRect(p.accent,
                                     D2D1::RectF(rect.left + 1.5f, rect.top + 1.5f,
                                                 rect.right - 1.5f, rect.bottom - 1.5f),
@@ -589,6 +600,8 @@ struct RuntimeLogDialog::Impl {
                                 p.textSecondary);
         drawButton(painter, chooseRect, L"选择位置", kHitChooseDirectory, true);
         drawButton(painter, openRect, L"打开位置", kHitOpenDirectory);
+        drawButton(painter, exportRect, exportBusy ? L"正在导出…" : L"导出诊断包",
+                   kHitExportDiagnostics, false, !exportBusy && static_cast<bool>(onExportDiagnostics));
         drawButton(painter, retentionRect, retentionLabel(snapshot.retentionDays), kHitRetention);
         painter.target()->SetTransform(previousTransform);
     }
@@ -637,6 +650,9 @@ struct RuntimeLogDialog::Impl {
         } else if (id == kHitOpenDirectory) {
             if (logger)
                 logger->openDirectory();
+        } else if (id == kHitExportDiagnostics) {
+            if (!exportBusy && onExportDiagnostics)
+                onExportDiagnostics();
         } else if (id == kHitRetention) {
             const int current = logger ? logger->retentionDays() : 30;
             auto it = std::find(kRetentionDays.begin(), kRetentionDays.end(), current);
@@ -651,8 +667,9 @@ struct RuntimeLogDialog::Impl {
     }
 
     void focusStep(int direction) {
-        constexpr std::array<int, 5> ids{kHitChooseDirectory, kHitOpenDirectory,
-                                         kHitRetention, kHitCoverToggle, kHitDiagnostics};
+        constexpr std::array<int, 6> ids{kHitChooseDirectory, kHitOpenDirectory,
+                                         kHitExportDiagnostics, kHitRetention,
+                                         kHitCoverToggle, kHitDiagnostics};
         auto it = std::find(ids.begin(), ids.end(), focusedId);
         int index = it == ids.end() ? 0 : static_cast<int>(it - ids.begin());
         index = (index + direction + static_cast<int>(ids.size())) % static_cast<int>(ids.size());
@@ -661,7 +678,8 @@ struct RuntimeLogDialog::Impl {
         const auto rect = focusedId == kHitDiagnostics ? diagnosticsRect
             : focusedId == kHitCoverToggle ? coverToggleRect
             : focusedId == kHitChooseDirectory ? chooseRect
-            : focusedId == kHitOpenDirectory ? openRect : retentionRect;
+            : focusedId == kHitOpenDirectory ? openRect
+            : focusedId == kHitExportDiagnostics ? exportRect : retentionRect;
         scrollY = scrollView.offset();
         const float height = viewHeight;
         if (rect.top < scrollY)
@@ -931,7 +949,8 @@ RuntimeLogDialog::~RuntimeLogDialog() {
 
 bool RuntimeLogDialog::create(HINSTANCE inst, HWND parent, runtime_log::RuntimeLogger* logger,
                               PickDirectoryCallback onPickDirectory,
-                              RetentionCallback onRetentionChanged) {
+                              RetentionCallback onRetentionChanged,
+                              ExportDiagnosticsCallback onExportDiagnostics, bool exportBusy) {
     if (!impl_ || impl_->hwnd)
         return impl_ && impl_->hwnd != nullptr;
     impl_->showCover = false;
@@ -940,6 +959,8 @@ bool RuntimeLogDialog::create(HINSTANCE inst, HWND parent, runtime_log::RuntimeL
     impl_->logger = logger;
     impl_->onPickDirectory = std::move(onPickDirectory);
     impl_->onRetentionChanged = std::move(onRetentionChanged);
+    impl_->onExportDiagnostics = std::move(onExportDiagnostics);
+    impl_->exportBusy = exportBusy;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -970,6 +991,20 @@ bool RuntimeLogDialog::create(HINSTANCE inst, HWND parent, runtime_log::RuntimeL
         app_icon::applyWindowIcon(impl_->hwnd);
     }
     return impl_->hwnd != nullptr;
+}
+
+void RuntimeLogDialog::setExportBusy(bool busy) {
+    if (!impl_ || impl_->exportBusy == busy)
+        return;
+    impl_->exportBusy = busy;
+    if (busy) {
+        if (impl_->hoverId == kHitExportDiagnostics)
+            impl_->hoverId = 0;
+        if (impl_->pressedId == kHitExportDiagnostics)
+            impl_->pressedId = 0;
+    }
+    if (impl_->hwnd)
+        impl_->invalidateContent();
 }
 
 void RuntimeLogDialog::show() {

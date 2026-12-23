@@ -39,6 +39,7 @@
 #include "idle/idle_controller.h"
 #include "app/messages.h"
 #include "app/presentation_model.h"
+#include "util/background_threads.h"
 #include "util/cache_cleanup.h"
 
 #include <windows.h>
@@ -232,6 +233,18 @@ struct CacheCleanupPayload {
     cache_cleanup::RemovalResult files;
     size_t onlineLyrics = 0;
     bool idleData = false;
+};
+
+struct DiagnosticExportPathPayload {
+    std::wstring path;
+};
+
+struct DiagnosticExportFinishedPayload {
+    bool ok = false;
+    std::wstring outputPath;
+    uint64_t bytesWritten = 0;
+    size_t includedLogCount = 0;
+    std::wstring error;
 };
 
 class App {
@@ -447,9 +460,13 @@ private:
     int updatePromptFocusedId_ = kUpdatePromptAbout;
     bool updatePromptFocusVisible_ = false;
     std::wstring settingsPath_;
+    std::wstring recoveryRecordPath_;
     bool qqLocalLyricsPickerOpen_ = false;
     bool customLocalLyricsPickerOpen_ = false;
     bool logDirectoryPickerOpen_ = false;
+    bool diagnosticSavePickerOpen_ = false;
+    bool diagnosticExporting_ = false;
+    BackgroundThreads diagnosticExportThreads_;
     // 可在设置中增删的播放器规则列表，共用同一套添加菜单和 EXE 选择流程。
     // OpenProgram 为点击封面时的打开方式列表，选好播放器后还需选择要运行的程序。
     enum class PlayerRuleList { CustomLocalLyrics, AiTrackMatchFirst, OpenProgram };
@@ -1063,6 +1080,10 @@ private:
     void launchIdleApp(const std::wstring& path);
     void onMenuCommand(int cmd, const wchar_t* source);
     void showRuntimeLog();
+    void exportDiagnosticBundle();
+    void onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayload> payload);
+    void onDiagnosticExportFinished(std::unique_ptr<DiagnosticExportFinishedPayload> payload);
+    void syncDiagnosticExportBusy();
     void initializeRuntimeLogger();
     void setLogDirectory(const std::wstring& path);
     void setLogRetentionDays(int days);

@@ -1,6 +1,7 @@
 #include "graphics/composition_renderer.h"
 #include "graphics/text_rendering.h"
 
+#include "diagnostics/self_healing.h"
 #include "logging/runtime_logger.h"
 #include "logging/ui_timing.h"
 
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace {
@@ -22,6 +24,71 @@ std::atomic<unsigned> liveSharedDeviceWrappers{0};
 // 进程级后端偏好与代次：最低位为后端，其余位为代次，保证读取时二者一致。
 constexpr uint64_t kBackendBit = 1;
 std::atomic<uint64_t> backendState{static_cast<uint64_t>(RenderBackend::Hardware)};
+
+struct RenderDiagState {
+    std::mutex mutex;
+    uint64_t totalDevicesCreated = 0;
+    uint64_t totalDeviceLost = 0;
+    uint64_t totalCreateFailures = 0;
+    uint64_t throttleCount = 0;
+    HRESULT lastDeviceLostHr = S_OK;
+    HRESULT lastCreateFailHr = S_OK;
+    std::wstring adapterDescription;
+    uint32_t adapterVendorId = 0;
+    uint32_t adapterDeviceId = 0;
+    uint64_t adapterDedicatedVideoMemoryMB = 0;
+    std::wstring adapterDriverVersion;
+};
+
+RenderDiagState& renderDiagState() {
+    static RenderDiagState state;
+    return state;
+}
+
+void recordAdapterInfo(IDXGIDevice* dxgiDevice) {
+    if (!dxgiDevice)
+        return;
+    IDXGIAdapter* adapter = nullptr;
+    if (FAILED(dxgiDevice->GetAdapter(&adapter)) || !adapter)
+        return;
+    IDXGIAdapter1* adapter1 = nullptr;
+    DXGI_ADAPTER_DESC1 desc{};
+    bool hasDesc = false;
+    if (SUCCEEDED(adapter->QueryInterface(__uuidof(IDXGIAdapter1),
+                                          reinterpret_cast<void**>(&adapter1))) &&
+        adapter1) {
+        hasDesc = SUCCEEDED(adapter1->GetDesc1(&desc));
+        adapter1->Release();
+    }
+    LARGE_INTEGER umdVersion{};
+    std::wstring driverText;
+    if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umdVersion))) {
+        const uint64_t v = static_cast<uint64_t>(umdVersion.QuadPart);
+        wchar_t buf[64]{};
+        swprintf_s(buf, L"%u.%u.%u.%u", static_cast<unsigned>((v >> 48) & 0xFFFFu),
+                   static_cast<unsigned>((v >> 32) & 0xFFFFu),
+                   static_cast<unsigned>((v >> 16) & 0xFFFFu),
+                   static_cast<unsigned>(v & 0xFFFFu));
+        driverText = buf;
+    }
+    adapter->Release();
+    if (!hasDesc)
+        return;
+    auto& state = renderDiagState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.adapterDescription = desc.Description;
+    state.adapterVendorId = desc.VendorId;
+    state.adapterDeviceId = desc.DeviceId;
+    state.adapterDedicatedVideoMemoryMB =
+        static_cast<uint64_t>(desc.DedicatedVideoMemory) / (1024ull * 1024ull);
+    state.adapterDriverVersion = std::move(driverText);
+}
+
+std::string formatHrHex(HRESULT hr) {
+    char buf[16]{};
+    std::snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned>(hr));
+    return buf;
+}
 } // namespace
 
 namespace render_backend {
@@ -37,6 +104,28 @@ void setPreferred(RenderBackend backend) {
 Selection current() {
     const uint64_t state = backendState.load(std::memory_order_relaxed);
     return {static_cast<RenderBackend>(state & kBackendBit), state >> 1};
+}
+
+Diagnostics diagnostics() {
+    const Selection sel = current();
+    Diagnostics out;
+    out.preferredBackend = sel.backend;
+    out.backendGeneration = sel.generation;
+    out.liveSharedDevices = liveSharedDeviceWrappers.load(std::memory_order_relaxed);
+    auto& state = renderDiagState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    out.totalDevicesCreated = state.totalDevicesCreated;
+    out.totalDeviceLost = state.totalDeviceLost;
+    out.totalCreateFailures = state.totalCreateFailures;
+    out.throttleCount = state.throttleCount;
+    out.lastDeviceLostHr = state.lastDeviceLostHr;
+    out.lastCreateFailHr = state.lastCreateFailHr;
+    out.adapterDescription = state.adapterDescription;
+    out.adapterVendorId = state.adapterVendorId;
+    out.adapterDeviceId = state.adapterDeviceId;
+    out.adapterDedicatedVideoMemoryMB = state.adapterDedicatedVideoMemoryMB;
+    out.adapterDriverVersion = state.adapterDriverVersion;
+    return out;
 }
 } // namespace render_backend
 
@@ -74,6 +163,21 @@ struct CompositionSharedDevice {
         if (id != 0) {
             const unsigned remaining =
                 liveSharedDeviceWrappers.fetch_sub(1, std::memory_order_relaxed) - 1;
+            if (!healthy) {
+                auto& state = renderDiagState();
+                {
+                    std::lock_guard<std::mutex> lock(state.mutex);
+                    ++state.totalDeviceLost;
+                    if (FAILED(removed))
+                        state.lastDeviceLostHr = removed;
+                }
+                diagnostics::self_healing::record(
+                    diagnostics::HealingCategory::D3dDeviceLost,
+                    diagnostics::HealingOutcome::Recovered, "device_retired_unhealthy",
+                    "backend=" +
+                        std::string(backend == RenderBackend::Software ? "software" : "hardware") +
+                        " removed=" + formatHrHex(removed));
+            }
             // wrappers 只统计本程序共享持有者；Release 的返回值仅用于诊断，
             // 不把它当作驱动资源或工作线程已经同步销毁的保证。
             runtime_log::writef(
@@ -118,6 +222,15 @@ std::shared_ptr<CompositionSharedDevice> acquireSharedDevice() {
         now - lastAttempt < kDeviceRecreateInterval) {
         if (!throttleLogged) {
             throttleLogged = true;
+            {
+                auto& state = renderDiagState();
+                std::lock_guard<std::mutex> lock(state.mutex);
+                ++state.throttleCount;
+            }
+            diagnostics::self_healing::record(
+                diagnostics::HealingCategory::D3dDeviceLost,
+                diagnostics::HealingOutcome::Degraded, "recreate_throttled",
+                "retry_after=" + std::to_string(kDeviceRecreateInterval.count()) + "s");
             runtime_log::writef(L"[dcomp] device recreate throttled, retry after %ds",
                                 static_cast<int>(kDeviceRecreateInterval.count()));
         }
@@ -143,6 +256,18 @@ std::shared_ptr<CompositionSharedDevice> acquireSharedDevice() {
     if (SUCCEEDED(hr))
         hr = shared->d3d->QueryInterface(&shared->dxgi);
     if (FAILED(hr)) {
+        {
+            auto& state = renderDiagState();
+            std::lock_guard<std::mutex> lock(state.mutex);
+            ++state.totalCreateFailures;
+            state.lastCreateFailHr = hr;
+        }
+        diagnostics::self_healing::record(
+            diagnostics::HealingCategory::D3dDeviceLost,
+            diagnostics::HealingOutcome::Failed, "device_create_failed",
+            "backend=" +
+                std::string(driverType == D3D_DRIVER_TYPE_WARP ? "software" : "hardware") +
+                " hr=" + formatHrHex(hr));
         runtime_log::writef(L"[dcomp] shared device create failed backend=%s hr=0x%08X",
                             driverType == D3D_DRIVER_TYPE_WARP ? L"software" : L"hardware",
                             static_cast<unsigned>(hr));
@@ -153,6 +278,12 @@ std::shared_ptr<CompositionSharedDevice> acquireSharedDevice() {
     shared->releasedNormally = releasedNormally;
     shared->id = nextSharedDeviceId.fetch_add(1, std::memory_order_relaxed) + 1;
     const unsigned live = liveSharedDeviceWrappers.fetch_add(1, std::memory_order_relaxed) + 1;
+    {
+        auto& state = renderDiagState();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        ++state.totalDevicesCreated;
+    }
+    recordAdapterInfo(shared->dxgi);
     runtime_log::writef(L"[dcomp] thread device created thread=%lu id=%llu backend=%s wrappers=%u",
                         GetCurrentThreadId(), static_cast<unsigned long long>(shared->id),
                         shared->backend == RenderBackend::Software ? L"software" : L"hardware", live);

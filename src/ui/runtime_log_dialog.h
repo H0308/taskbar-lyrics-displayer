@@ -14,6 +14,7 @@ public:
     // 选择日志目录由应用负责：文件夹选择窗口在应用的独立 STA 中运行，结果投递到主消息窗。
     using PickDirectoryCallback = std::function<void()>;
     using RetentionCallback = std::function<void(int)>;
+    using ExportDiagnosticsCallback = std::function<void()>;
 
     RuntimeLogDialog();
     ~RuntimeLogDialog();
@@ -22,7 +23,9 @@ public:
     RuntimeLogDialog& operator=(const RuntimeLogDialog&) = delete;
 
     bool create(HINSTANCE inst, HWND parent, runtime_log::RuntimeLogger* logger,
-                PickDirectoryCallback onPickDirectory, RetentionCallback onRetentionChanged);
+                PickDirectoryCallback onPickDirectory, RetentionCallback onRetentionChanged,
+                ExportDiagnosticsCallback onExportDiagnostics = {}, bool exportBusy = false);
+    void setExportBusy(bool busy);
     void show();
     void destroy();
     bool isOpen() const;
