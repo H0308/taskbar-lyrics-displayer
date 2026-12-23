@@ -42,6 +42,13 @@ public:
     D2D1_RECT_F idleQuickTriggerLocalRect(float w, float headerTop,
                                           const IdlePresentation& content) const;
     IdleLayout idleLayout(const IdlePresentation& content, float quoteHeight) const;
+    // 没有播放会话时的卡片高度。取收起与展开、各个 Tab 中最高的一种，
+    // 展开、收起和切换 Tab 时卡片高度不变。
+    static float contentHeight(const IdlePresentation& content, float quoteHeight);
+    // 没有播放会话时的卡片宽度。快捷启动按实际列数收窄；每日一言按文字宽度，
+    // 超出上限后仍用原来的 416，长句继续滚动。
+    static float contentWidth(const IdlePresentation& content, float quoteWidth,
+                              float sourceWidth);
 
     IdleListLayout list(float width, float top, const IdlePresentation& content,
                         float offset) const;

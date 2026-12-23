@@ -149,6 +149,92 @@ TEST_CASE("media_popup_layout.idle_and_media_geometry_and_scroll_bounds") {
     EXPECT_NEAR(media.artist.right, media.title.right, 1e-4);
 }
 
+TEST_CASE("media_popup_layout.idle_card_height_follows_content") {
+    using media_popup_detail::kIdlePopupHeightDip;
+    auto listBottom = [](const IdlePresentation& content, float progress, IdleQuickTab tab) {
+        const IdlePageLayout page(progress, tab, false);
+        const float top = page.idleLayout(content, 18.0f).listTop;
+        return page.list(media_popup_detail::kPopupWidthDip, top, content, 0.0f).rect.bottom;
+    };
+
+    // 只有一排应用时明显矮于固定高度，且列表完整落在卡片内
+    IdlePresentation quickOnly;
+    quickOnly.showText = false;
+    quickOnly.quickStartEnabled = true;
+    quickOnly.todayTasksEnabled = false;
+    quickOnly.apps.resize(3);
+    const float oneRow = IdlePageLayout::contentHeight(quickOnly, 18.0f);
+    EXPECT_TRUE(oneRow < kIdlePopupHeightDip - 60.0f);
+    EXPECT_TRUE(listBottom(quickOnly, 1.0f, IdleQuickTab::QuickStart) < oneRow);
+
+    // 应用增多时逐排变高，放不下后停在固定高度并改为列表内滚动
+    quickOnly.apps.resize(8);
+    EXPECT_TRUE(IdlePageLayout::contentHeight(quickOnly, 18.0f) > oneRow);
+    quickOnly.apps.resize(40);
+    EXPECT_NEAR(IdlePageLayout::contentHeight(quickOnly, 18.0f), kIdlePopupHeightDip, 1e-4);
+
+    // 同一高度容得下展开、收起与两个 Tab 的列表
+    IdlePresentation combined;
+    combined.showText = true;
+    combined.quickStartEnabled = true;
+    combined.todayTasksEnabled = true;
+    combined.apps.resize(2);
+    combined.todayTasks.resize(3);
+    const float combinedHeight = IdlePageLayout::contentHeight(combined, 18.0f);
+    EXPECT_TRUE(combinedHeight <= kIdlePopupHeightDip);
+    for (const float progress : {0.0f, 1.0f}) {
+        EXPECT_TRUE(listBottom(combined, progress, IdleQuickTab::QuickStart) < combinedHeight);
+        EXPECT_TRUE(listBottom(combined, progress, IdleQuickTab::TodayTasks) < combinedHeight);
+    }
+
+    // 每日一言始终预留来源行，来源晚到时高度不变
+    IdlePresentation quote;
+    quote.showText = true;
+    quote.showQuote = true;
+    quote.quickStartEnabled = false;
+    quote.todayTasksEnabled = false;
+    const float quoteHeight = IdlePageLayout::contentHeight(quote, 18.0f);
+    EXPECT_TRUE(quoteHeight < kIdlePopupHeightDip);
+    quote.source = L"source";
+    EXPECT_NEAR(IdlePageLayout::contentHeight(quote, 18.0f), quoteHeight, 1e-4);
+}
+
+TEST_CASE("media_popup_layout.idle_card_width_follows_content") {
+    using media_popup_detail::kPopupWidthDip;
+    using media_popup_detail::kIdleMinWidthDip;
+    using media_popup_detail::kIdleTaskMinWidthDip;
+
+    IdlePresentation twoApps;
+    twoApps.showText = false;
+    twoApps.quickStartEnabled = true;
+    twoApps.todayTasksEnabled = false;
+    twoApps.apps.resize(2);
+    const float twoAppWidth = IdlePageLayout::contentWidth(twoApps, 0.0f, 0.0f);
+    EXPECT_TRUE(twoAppWidth >= kIdleMinWidthDip);
+    EXPECT_TRUE(twoAppWidth < kPopupWidthDip);
+
+    twoApps.apps.resize(5);
+    const float fiveAppWidth = IdlePageLayout::contentWidth(twoApps, 0.0f, 0.0f);
+    EXPECT_TRUE(fiveAppWidth > twoAppWidth);
+    EXPECT_TRUE(fiveAppWidth <= kPopupWidthDip);
+    twoApps.apps.resize(8);
+    EXPECT_NEAR(IdlePageLayout::contentWidth(twoApps, 0.0f, 0.0f), fiveAppWidth, 1e-4);
+
+    IdlePresentation shortQuote;
+    shortQuote.showText = true;
+    shortQuote.showQuote = true;
+    shortQuote.quickStartEnabled = false;
+    shortQuote.todayTasksEnabled = false;
+    EXPECT_NEAR(IdlePageLayout::contentWidth(shortQuote, 40.0f, 20.0f), kIdleMinWidthDip, 1e-4);
+    EXPECT_NEAR(IdlePageLayout::contentWidth(shortQuote, 800.0f, 20.0f), kPopupWidthDip, 1e-4);
+
+    IdlePresentation tasks;
+    tasks.showText = false;
+    tasks.quickStartEnabled = false;
+    tasks.todayTasksEnabled = true;
+    EXPECT_NEAR(IdlePageLayout::contentWidth(tasks, 0.0f, 0.0f), kIdleTaskMinWidthDip, 1e-4);
+}
+
 TEST_CASE("settings_sections.resource_monitor_toggle_preserves_idle_text_preferences") {
     SettingsSections sections;
     sections.state.taskbarViewMode = 0;

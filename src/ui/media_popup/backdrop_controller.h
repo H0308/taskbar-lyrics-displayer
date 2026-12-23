@@ -30,7 +30,8 @@ public:
     void releaseDynamicBackground();
     void releaseAll();
 
-    bool createGeometryAndLayer(ID2D1Factory* factory, ID2D1DeviceContext* rt,
+    /// 卡片宽高变化时重建圆角裁剪，尺寸不变时沿用已有资源。
+    bool ensureGeometryAndLayer(ID2D1Factory* factory, ID2D1DeviceContext* rt,
                                 float widthDip, float heightDip, float cornerDip);
     bool ensureDynamicTintBrush(ID2D1DeviceContext* rt, D2D1_COLOR_F tintColor);
 
@@ -47,6 +48,8 @@ private:
     bool dirty_ = true;
     bool dynamicBackgroundDirty_ = true;
     float lastLuminance_ = -1.0f;
+    float clipWidthDip_ = 0.0f;
+    float clipHeightDip_ = 0.0f;
     D2D1_RECT_F sourceRect_{};
 
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bmp_;

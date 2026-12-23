@@ -569,5 +569,41 @@ TEST_CASE("playback_controller.salt_player_debounce_duration_update_and_transien
         model.frameForView(closedSnap, controller.state(), embeddedEmptyIdle);
     EXPECT_EQ(embeddedQuick.scene, DisplayScene::Idle);
     EXPECT_TRUE(embeddedQuick.visible);
-    EXPECT_EQ(embeddedQuick.statusText, std::wstring(L"快捷启动"));
+    EXPECT_TRUE(embeddedQuick.statusText.empty());
+    EXPECT_TRUE(embeddedQuick.idleMusicNote);
+
+    // 10. 关闭空闲文字后，快捷启动和今日任务都用音符图标；空闲文字、资源监视和沉浸常驻栏除外
+    IdleFrameInput iconWithText = embeddedEmptyIdle;
+    iconWithText.presentation.showText = true;
+    iconWithText.presentation.sentence = L"sentence";
+    const auto& textFrame = model.update(closedSnap, settings, controller.state(), iconWithText, {});
+    EXPECT_FALSE(textFrame.idleMusicNote);
+    EXPECT_EQ(textFrame.statusText, std::wstring(L"sentence"));
+
+    IdleFrameInput iconTasksOnly = embeddedEmptyIdle;
+    iconTasksOnly.presentation.quickStartEnabled = false;
+    iconTasksOnly.presentation.todayTasksEnabled = true;
+    const auto tasksFrame = model.frameForView(closedSnap, controller.state(), iconTasksOnly);
+    EXPECT_EQ(tasksFrame.scene, DisplayScene::Idle);
+    EXPECT_TRUE(tasksFrame.idleMusicNote);
+    EXPECT_TRUE(tasksFrame.statusText.empty());
+
+    IdleFrameInput iconResources = embeddedEmptyIdle;
+    iconResources.resourcesVisible = true;
+    const auto resourcesFrame =
+        model.frameForView(closedSnap, controller.state(), iconResources);
+    EXPECT_FALSE(resourcesFrame.idleMusicNote);
+    EXPECT_TRUE(resourcesFrame.statusText.empty());
+
+    IdleFrameInput iconKeepIdle = embeddedEmptyIdle;
+    iconKeepIdle.keepIdleVisible = true;
+    EXPECT_FALSE(
+        model.frameForView(closedSnap, controller.state(), iconKeepIdle).idleMusicNote);
+
+    IdleFrameInput iconSummary = embeddedEmptyIdle;
+    iconSummary.summaryActive = true;
+    iconSummary.summaryText = L"今日 2 项任务";
+    const auto summaryFrame = model.frameForView(closedSnap, controller.state(), iconSummary);
+    EXPECT_FALSE(summaryFrame.idleMusicNote);
+    EXPECT_EQ(summaryFrame.statusText, std::wstring(L"今日 2 项任务"));
 }

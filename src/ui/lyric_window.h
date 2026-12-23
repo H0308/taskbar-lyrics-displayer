@@ -93,6 +93,8 @@ struct PresentationFrame {
     std::vector<LyricLine> lyrics;
     std::wstring statusText;
     bool statusTextIsTrackInfo = false;
+    // 空闲时以音符图标代替快捷启动和今日任务的占位文字；为 true 时 statusText 为空。
+    bool idleMusicNote = false;
 
     // 真实播放位置用于逐字高亮；行选择位置单独包含提前量。
     int64_t actualPositionMs = 0;

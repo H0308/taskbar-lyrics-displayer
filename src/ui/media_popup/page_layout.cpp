@@ -121,6 +121,53 @@ IdleLayout IdlePageLayout::idleLayout(const IdlePresentation& content, float quo
     return layout;
 }
 
+float IdlePageLayout::contentHeight(const IdlePresentation& content, float quoteHeight) {
+    float bottom = 0.0f;
+    if (content.showText) {
+        bottom = kIdleQuoteTopDip + quoteHeight;
+        // 每日一言的来源可能晚于正文到达，始终预留来源行，避免加载完成时卡片变高。
+        if (content.showQuote || !content.source.empty())
+            bottom += kIdleQuoteSourceGapDip + kIdleQuoteSourceHeightDip;
+    }
+    auto includeTab = [&](IdleQuickTab tab, float progress) {
+        const IdlePageLayout page(progress, tab, false);
+        const float listTop = page.idleLayout(content, quoteHeight).listTop;
+        bottom = std::max(bottom, page.list(kPopupWidthDip, listTop, content, 0.0f).rect.bottom);
+    };
+    for (const float progress : {0.0f, 1.0f}) {
+        if (content.quickStartEnabled)
+            includeTab(IdleQuickTab::QuickStart, progress);
+        if (content.todayTasksEnabled)
+            includeTab(IdleQuickTab::TodayTasks, progress);
+    }
+    return bottom > 0.0f ? std::min(kIdlePopupHeightDip, bottom + kIdleContentBottomPaddingDip)
+                         : kIdlePopupHeightDip;
+}
+
+float IdlePageLayout::contentWidth(const IdlePresentation& content, float quoteWidth,
+                                   float sourceWidth) {
+    float width = kIdleMinWidthDip;
+    if (content.showText)
+        width = std::max(width, std::max(quoteWidth, sourceWidth) + 2.0f * kIdleListSideInsetDip);
+    if (content.quickStartEnabled) {
+        const std::size_t columns =
+            content.apps.empty()
+                ? 1
+                : std::min(content.apps.size(), kIdleQuickColumnCount);
+        const float grid = kIdleQuickCellSizeDip * static_cast<float>(columns) +
+                           kIdleQuickCellGapDip * static_cast<float>(columns - 1);
+        width = std::max(width, kIdleListSideInsetDip + grid + kIdleListRightReserveDip);
+    }
+    if (content.todayTasksEnabled)
+        width = std::max(width, kIdleTaskMinWidthDip);
+    if (content.quickStartEnabled && content.todayTasksEnabled) {
+        const float tabs = 22.0f + kIdleQuickTabWidthDip * 2.0f + kIdleQuickTabGapDip +
+                           kIdleListSideInsetDip;
+        width = std::max(width, tabs);
+    }
+    return std::min(kPopupWidthDip, width);
+}
+
 IdleListLayout IdlePageLayout::list(float w, float top, const IdlePresentation& listContent,
                                     float offset) const {
     // 收起时只展示第一排；展开时尽量扩大网格可视区，内容超出后在

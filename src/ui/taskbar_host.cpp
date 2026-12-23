@@ -148,6 +148,9 @@ constexpr wchar_t kWndClassName[] = L"QQMusicLyricTaskbar";
 constexpr float kMinWidthDip = 160.0f;
 constexpr float kMaxWidthDip = 280.0f;
 constexpr float kCompressedMinWidthRatio = 0.5f;
+// 只显示音符图标时，窗口沿任务栏方向比厚度略长：悬浮卡片按锚点窗口的长宽比判断任务栏方向。
+constexpr float kQuickStartIconExtraLengthDip = 4.0f;
+constexpr float kQuickStartIconMaxSizeDip = 20.0f;
 
 constexpr wchar_t kDragPreviewText[] = L"松手固定到这里";
 constexpr float kLyricDragThresholdDip = 6.0f;
@@ -654,6 +657,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     std::vector<LyricLine> lines;
     std::wstring statusText = L"等待播放…";
     bool statusTextIsTrackInfo = false;
+    bool idleMusicNote_ = false; // 来自展示帧；是否实际显示由 idleMusicNoteVisible 判定
     std::function<void()> onStatusTextCycleCompleted_;
     int currentLine = -1;
     int64_t positionMs_ = 0; // 播放进度（每帧更新），驱动逐字高亮
@@ -1153,6 +1157,38 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     bool verticalResourceOnly() const {
         return verticalResourceVisible() && scene_ == DisplayScene::Idle && statusText.empty();
+    }
+
+    // 播放器未启动、且没有空闲文字或资源监视时，空闲入口收成一小段。
+    // 沉浸模式常驻横栏已有控件和时钟，不走这段。
+    bool idleCompactEntry() const {
+        return idleMusicNote_ && scene_ == DisplayScene::Idle && statusText.empty() &&
+               viewMode_ != TaskbarViewMode::Immersive && !embeddedResourceVisible() &&
+               !verticalResourceVisible();
+    }
+
+    // 宠物已经出现在空闲入口上时，音符不再重复占位。
+    bool idleMusicNoteVisible() const {
+        if (!idleCompactEntry())
+            return false;
+        if (embeddedPetSeatW() > 0.0f)
+            return false;
+        if (isAppBarView() && dockPetMode() != DockPetMode::Hidden)
+            return false;
+        return true;
+    }
+
+    // 内嵌窗口在空闲入口收窄：有宠物座位时按宠物宽度，否则按图标大小。
+    bool idleMusicNoteOnly() const {
+        return idleCompactEntry() && viewMode_ == TaskbarViewMode::Embedded;
+    }
+
+    float idleCompactLengthDip(int crossPx) const {
+        const float iconLength = dip(crossPx) + kQuickStartIconExtraLengthDip;
+        if (!embeddedPetAllowed())
+            return iconLength;
+        // 宠物窗口也要比任务栏厚度略长，悬浮卡片才能按长宽比判断横向任务栏。
+        return std::max(iconLength, kEmbeddedPetSeatW);
     }
 
     float resourceZoneWidth() const { return resourcePanel_.width(); }
@@ -1863,6 +1899,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             minWidthDip = 0.0f;
             compressedMinWidthDip = 0.0f;
             maxWidthDip = 0.0f;
+        } else if (idleMusicNoteOnly()) {
+            minWidthDip = idleCompactLengthDip(crossPx);
+            compressedMinWidthDip = minWidthDip;
+            maxWidthDip = minWidthDip;
         } else if (vertical) {
             if (verticalResourceOnly()) {
                 if (!typesetter_.resources().fmtResource_)
@@ -2424,8 +2464,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 lyricOnly.lyricY = areaX;
                 lyricOnly.lyricBottom = areaX + areaW;
                 drawVerticalLyrics(lyricOnly);
+                drawIdleMusicNote(rt, 0.0f, areaX, w, areaX + areaW);
             } else {
                 drawFloatingIslandLine(h, areaX, areaW, primaryBrush, outline, glow);
+                drawIdleMusicNote(rt, areaX, 0.0f, areaX + areaW, h);
             }
             rt->PopLayer();
         }
@@ -2614,6 +2656,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                                    centerY + lyricHeight_ * 0.5f),
                                        alignment, false, primaryBrush, interlude);
             }
+            drawIdleMusicNote(rt, layout.lyricX, layout.lyricTop,
+                              layout.lyricX + layout.lyricWidth,
+                              layout.lyricTop + layout.lyricHeight);
             panelRows_.popEdgeFade(rt, edgeFade);
             return;
         }
@@ -2995,8 +3040,26 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const TaskbarPlacementStatus baseStatus = status;
         // 宠物座位只追加到最大长度：原有布局放满后仍有余量才显示，否则保持原有宽度并隐藏宠物。
         bool petSeat = false;
-        if (embeddedPetAllowed() && placementAvailable(status) &&
-            placement.width >= input.maxMajor) {
+        if (idleMusicNoteOnly() && embeddedPetAllowed()) {
+            // 空闲入口本身已经按宠物宽度收窄，放得下就由宠物代替音符，不再额外加宽。
+            petSeat = placementAvailable(status) && placement.width >= input.maxMajor;
+            if (!petSeat) {
+                taskbar_detail::PlacementInput iconInput = input;
+                const int iconMajor = (int)std::lround(
+                    (dip(input.crossPixels) + kQuickStartIconExtraLengthDip) * scale());
+                iconInput.minMajor = iconMajor;
+                iconInput.compressedMinMajor = iconMajor;
+                iconInput.maxMajor = iconMajor;
+                WindowPlacement iconPlacement;
+                const TaskbarPlacementStatus iconStatus =
+                    taskbar_detail::calculatePlacement(iconInput, iconPlacement);
+                if (placementAvailable(iconStatus)) {
+                    placement = iconPlacement;
+                    status = iconStatus;
+                }
+            }
+        } else if (embeddedPetAllowed() && placementAvailable(status) &&
+                   placement.width >= input.maxMajor) {
             taskbar_detail::PlacementInput seatInput = input;
             seatInput.maxMajor += (int)std::lround(kEmbeddedPetSeatW * scale());
             WindowPlacement seatPlacement;
@@ -4898,12 +4961,20 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             (embeddedResourceVisible() || verticalResourceVisible()) &&
             ((previousScene == DisplayScene::Idle && statusText.empty()) !=
              (frame.scene == DisplayScene::Idle && frame.statusText.empty()));
+        const bool wasIdleMusicNoteOnly = idleMusicNoteOnly();
+        const bool idleMusicNoteChanged = idleMusicNote_ != frame.idleMusicNote;
         scene_ = frame.scene;
         // 窗口目标宽度依赖空闲文案是否为空，必须用新帧的状态计算转场终点。
         statusText = frame.statusText;
         statusTextIsTrackInfo = frame.statusTextIsTrackInfo;
+        idleMusicNote_ = frame.idleMusicNote;
+        const bool idleMusicNoteOnlyChanged = idleMusicNoteOnly() != wasIdleMusicNoteOnly;
+        // 音符图标没有可参与翻页的文字布局，进入或离开时直接定位，不做宽度动画。
+        if (idleMusicNoteOnlyChanged)
+            cancelSceneWindowResize();
         if (sceneWidthChanged) {
-            if (shouldAnimateScene && !embeddedResourceOnly() && !verticalResourceOnly()) {
+            if (shouldAnimateScene && !embeddedResourceOnly() && !verticalResourceOnly() &&
+                !idleMusicNoteOnlyChanged) {
                 // 与内容转场使用同一段平滑时间曲线，窗口宽度/锚点连续变化，避免
                 // 在转场开始或结束时一次性收窄/撑开并触发位图重绑闪烁。
                 if (beginSceneWindowResize()) {
@@ -4925,9 +4996,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             scroll_.resetLyric();
             scroll_.resetClock();
         }
-        if (resourceOnlyChanged)
+        if (resourceOnlyChanged || idleMusicNoteOnlyChanged)
             requestInvalidation(RenderInvalidation::Layout);
-        if (drag_.dragging() && (sceneWidthChanged || resourceOnlyChanged))
+        if (drag_.dragging() &&
+            (sceneWidthChanged || resourceOnlyChanged || idleMusicNoteOnlyChanged))
             adjustPosition();
 
         // 只对已有曲目之间的切换做入场动画；首次显示、同曲刷新和会话关闭保持即时提交。
@@ -5018,7 +5090,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         if (isWindowVisible() &&
             (trackChanged || mediaChanged || lyricsChanged || lineChanged || statusChanged ||
-             statusOneShotChanged || sceneChanged || idleChanged))
+             statusOneShotChanged || sceneChanged || idleChanged || idleMusicNoteChanged ||
+             idleMusicNoteOnlyChanged))
             requestFrameAndFlush();
     }
 
@@ -5527,6 +5600,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     bool taskbarDynamicBackgroundAnimating() const {
         return !powerSaving_ && taskbarDynamicBackgroundVisible() && clientAnimations_;
+    }
+
+    // 音符图标在给定区域内居中，颜色与空闲文字一致。
+    void drawIdleMusicNote(ID2D1DeviceContext* rt, float left, float top, float right,
+                           float bottom) const {
+        if (!rt || !idleMusicNoteVisible())
+            return;
+        const float size = std::min(kQuickStartIconMaxSizeDip,
+                                    std::min(right - left, bottom - top) * 0.55f);
+        media_control::drawMusicNote(
+            rt, controlGeometry, D2D1::Point2F((left + right) * 0.5f, (top + bottom) * 0.5f), size,
+            brushText_.Get());
     }
 
     void drawFallbackCover(ID2D1DeviceContext* rt, const D2D1_RECT_F& rect, float radius) const {
@@ -9589,6 +9674,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 drawSwitchSourceButton(layout.controlCenters[4], layout.controlRadius);
         } else {
             drawVerticalLyrics(layout);
+            drawIdleMusicNote(rt, 0.0f, layout.lyricY, w, layout.lyricBottom);
         }
         if (layout.resources.bottom > layout.resources.top && ensureResourceFormat())
             resourcePanel_.drawVertical(rt, typesetter_.resources().fmtResource_.Get(),
@@ -10117,6 +10203,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         if (contentTransitionActive)
             rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (isExpandedView() || isFloatingView())
+            drawIdleMusicNote(rt, lyricAreaX, 0.0f, lyricAreaX + lyricAreaW, h);
+        else
+            drawIdleMusicNote(rt, songContentLeft, 0.0f, songContentRight, h);
         if (clipSongContent)
             rt->PopAxisAlignedClip();
         // Idle 内容先绘制每日一言，再把宠物放到内容层上方，保证两者同时可见；

@@ -72,17 +72,27 @@ void drawText(ID2D1DeviceContext* rt, const std::wstring& text, IDWriteTextForma
 void drawScrollingText(const PagePaintContext& context, ID2D1DeviceContext* rt,
                        IDWriteTextLayout* layout, float textWidth, float textHeight,
                        const D2D1_RECT_F& rect, float offset, ID2D1Brush* brush,
-                       ID2D1Brush* edgeFadeBrush) {
+                       ID2D1Brush* edgeFadeBrush, bool antialiasClip) {
     auto& textEdgeFadeLayer = context.resources.textEdgeFadeLayer;
 
     if (!rt || !layout || !brush)
         return;
     const float areaWidth = std::max(0.0f, rect.right - rect.left);
-    const float y = rect.top + std::max(0.0f, (rect.bottom - rect.top - textHeight) * 0.5f);
+    float y = rect.top + std::max(0.0f, (rect.bottom - rect.top - textHeight) * 0.5f);
     const bool scrolling = textWidth > areaWidth;
     const float loopWidth = textWidth + kPopupTextPaddingDip * 2.0f;
-    const float bases[2] = {rect.left - offset, rect.left - offset + loopWidth};
+    float bases[2] = {rect.left - offset, rect.left - offset + loopWidth};
     const int count = scrolling ? 2 : 1;
+    // 任务标题在透明滚动层上移动。落在非整像素上时，灰度字形每帧重采样，看起来会闪。
+    if (antialiasClip) {
+        float dpiX = 96.0f;
+        float dpiY = 96.0f;
+        rt->GetDpi(&dpiX, &dpiY);
+        (void)dpiY;
+        const float scaleX = std::max(0.01f, dpiX / 96.0f);
+        bases[0] = std::round(bases[0] * scaleX) / scaleX;
+        bases[1] = std::round(bases[1] * scaleX) / scaleX;
+    }
 
     const bool useEdgeFade = scrolling && edgeFadeBrush && textEdgeFadeLayer;
     if (useEdgeFade) {
@@ -91,7 +101,8 @@ void drawScrollingText(const PagePaintContext& context, ID2D1DeviceContext* rt,
                                              D2D1::Matrix3x2F::Identity(), 1.0f, edgeFadeBrush),
                       textEdgeFadeLayer);
     }
-    rt->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
+    rt->PushAxisAlignedClip(rect, antialiasClip ? D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
+                                                : D2D1_ANTIALIAS_MODE_ALIASED);
     for (int i = 0; i < count; ++i) {
         const float x = scrolling ? bases[i] : rect.left;
         // 活页与转场表面共用连续基线，避免默认垂直像素吸附在交接时改变文字位置。

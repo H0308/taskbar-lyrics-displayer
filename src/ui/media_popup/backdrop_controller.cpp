@@ -46,13 +46,14 @@ void MediaPopupBackdrop::releaseAll() {
     releaseDynamicBackground();
 }
 
-bool MediaPopupBackdrop::createGeometryAndLayer(ID2D1Factory* factory, ID2D1DeviceContext* rt,
+bool MediaPopupBackdrop::ensureGeometryAndLayer(ID2D1Factory* factory, ID2D1DeviceContext* rt,
                                                 float widthDip, float heightDip,
                                                 float cornerDip) {
     if (!factory || !rt)
         return false;
-    clip_.Reset();
-    layer_.Reset();
+    if (clip_ && layer_ && clipWidthDip_ == widthDip && clipHeightDip_ == heightDip)
+        return true;
+    releaseGeometryAndLayer();
     if (FAILED(factory->CreateRoundedRectangleGeometry(
             D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, widthDip, heightDip),
                               cornerDip, cornerDip),
@@ -61,6 +62,8 @@ bool MediaPopupBackdrop::createGeometryAndLayer(ID2D1Factory* factory, ID2D1Devi
         releaseGeometryAndLayer();
         return false;
     }
+    clipWidthDip_ = widthDip;
+    clipHeightDip_ = heightDip;
     return true;
 }
 

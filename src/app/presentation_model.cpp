@@ -109,20 +109,22 @@ void applyIdleViewState(PresentationFrame& frame, const SmtcSnapshot& snap,
                                         !snap.sessionAlive && frame.scene == DisplayScene::Idle;
     frame.statusTextOneShot = showStartupTaskSummary;
     frame.statusTextIsTrackInfo = false;
+    frame.idleMusicNote = false;
     if (showStartupTaskSummary) {
         frame.statusText = idle.summaryText;
         frame.statusTextOneShot = true;
     } else if (showStartupTaskLoading) {
         frame.statusText = L"正在同步今日任务…";
     } else if (frame.scene == DisplayScene::Idle) {
-        if (idle.presentation.showText)
+        if (idle.presentation.showText) {
             frame.statusText = frame.idle.sentence;
-        else if (!alwaysIdleBar && idle.presentation.quickStartEnabled)
-            frame.statusText = L"快捷启动";
-        else if (!alwaysIdleBar && idle.presentation.todayTasksEnabled)
-            frame.statusText = L"今日任务";
-        else
+        } else if (!alwaysIdleBar && idle.presentation.hasQuickPanel()) {
+            // 快捷启动与今日任务共用音符入口，不再显示“快捷启动”“今日任务”占位文字。
+            frame.idleMusicNote = true;
             frame.statusText.clear();
+        } else {
+            frame.statusText.clear();
+        }
     } else {
         frame.statusText = notRunningStatus(playback);
     }
@@ -158,6 +160,7 @@ void fillPresentationFrame(PresentationFrame& frame, const SmtcSnapshot& snap,
     }
     frame.statusTextOneShot = false;
     frame.statusTextIsTrackInfo = false;
+    frame.idleMusicNote = false;
     if (playback.lyricLoading_ && !player_source::usesMetadataLyricPath(snap.player) &&
         snap.player != SmtcPlayerType::QQMusic && snap.player != SmtcPlayerType::NetEase)
         frame.statusText = L"歌词加载中…";
