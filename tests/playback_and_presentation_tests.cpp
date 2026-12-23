@@ -218,7 +218,8 @@ TEST_CASE("presentation_model.scene_resolution_lead_time_and_transition_retentio
                                       {.animateTransition = true, .lyricsChanged = true});
     EXPECT_EQ(frame1.scene, DisplayScene::Lyrics);
     EXPECT_EQ(frame1.currentLine, 1);
-    EXPECT_EQ(frame1.media.artist, std::wstring(L"F.I.R. · 爱‧歌姬"));
+    EXPECT_EQ(frame1.media.artist, std::wstring(L"F.I.R."));
+    EXPECT_EQ(frame1.media.album, std::wstring(L"爱‧歌姬"));
     EXPECT_TRUE(frame1.media.canRepeat);
     EXPECT_EQ(frame1.media.repeatMode, 2);
     EXPECT_EQ(SmtcSnapshot::nextPlayMode(0), 2);
@@ -233,7 +234,8 @@ TEST_CASE("presentation_model.scene_resolution_lead_time_and_transition_retentio
     transient.album.clear();
     const auto& frame2 = model.update(transient, settings, playback, idle, {});
     EXPECT_EQ(frame2.media.title, std::wstring(L"月牙湾"));
-    EXPECT_EQ(frame2.media.artist, std::wstring(L"F.I.R. · 爱‧歌姬"));
+    EXPECT_EQ(frame2.media.artist, std::wstring(L"F.I.R."));
+    EXPECT_EQ(frame2.media.album, std::wstring(L"爱‧歌姬"));
     EXPECT_TRUE(frame2.media.canRepeat);
     EXPECT_EQ(frame2.media.repeatMode, 2);
 
