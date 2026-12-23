@@ -31,6 +31,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -125,6 +126,7 @@ struct MediaPopup::Impl {
     bool anchorHover = false;
     bool popupHover = false;
     PopupVisibility visibility;
+    std::atomic<bool> onScreen{false}; // visibility 的跨线程只读结果，随显示与隐藏同步写入
     bool deferredRender = false;
     int presentationUpdateDepth = 0;
     bool presentationUpdatePending = false;
@@ -4094,6 +4096,7 @@ struct MediaPopup::Impl {
         renderer.commit();
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         visibility.markVisible();
+        onScreen = true;
         runtime_log::writef(L"[action][media-popup] shown trigger=%s",
                             opensOnHover() ? L"hover" : L"click");
         if (!wasVisible && onPanelOpened)
@@ -4211,6 +4214,7 @@ struct MediaPopup::Impl {
             idleMode = false;
         idlePanelManual = false;
         visibility.hide();
+        onScreen = false;
         stopCategoryTransition();
         stopQuickExpandTransition();
         stopVolumePanelTransition();
@@ -5649,3 +5653,5 @@ void MediaPopup::hideImmediate() {
         impl_->hideImmediate();
     });
 }
+
+bool MediaPopup::isVisible() const { return impl_ && impl_->onScreen; }

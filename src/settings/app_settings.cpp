@@ -754,6 +754,9 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     }
     albumCoverVisible_ = j.value("albumCoverVisible", true);
     platformIconVisible_ = j.value("platformIconVisible", false);
+    pauseHideLyrics_ = j.value("pauseHideLyrics", false);
+    pauseHideCover_ = j.value("pauseHideCover", false);
+    pauseHideSongInfo_ = j.value("pauseHideSongInfo", false);
     {
         const std::string effect = j.value("albumCoverEffect", std::string("default"));
         albumCoverEffect_ = effect == "vinyl"      ? AlbumCoverEffect::Vinyl
@@ -1164,6 +1167,9 @@ nlohmann::json AppSettings::toJson() const {
                                                                                   : "center";
     j["albumCoverVisible"] = albumCoverVisible_;
     j["platformIconVisible"] = platformIconVisible_;
+    j["pauseHideLyrics"] = pauseHideLyrics_;
+    j["pauseHideCover"] = pauseHideCover_;
+    j["pauseHideSongInfo"] = pauseHideSongInfo_;
     j["albumCoverEffect"] = albumCoverEffect_ == AlbumCoverEffect::Vinyl      ? "vinyl"
                             : albumCoverEffect_ == AlbumCoverEffect::Glow     ? "glow"
                             : albumCoverEffect_ == AlbumCoverEffect::Stack    ? "stack"

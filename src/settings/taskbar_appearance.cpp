@@ -121,6 +121,8 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                              kEmbeddedVerticalLengthPercentMin, kEmbeddedVerticalLengthPercentMax)
                 : kEmbeddedLengthPercentDefault;
     result.albumCoverVisible = !floatingBar && settings.albumCoverVisible_;
+    result.pauseHiddenContent = {settings.pauseHideLyrics_, settings.pauseHideCover_,
+                                 settings.pauseHideSongInfo_};
     result.songTransitionEnabled = settings.songTransitionEnabled_;
     result.songTransitionStyle = settings.songTransitionStyle_;
     result.platformIconVisible = settings.platformIconVisible_;

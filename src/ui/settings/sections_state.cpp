@@ -116,6 +116,13 @@ void SettingsSections::updateCoverBackgroundRowsEnabled() {
         row->enabled = songInfo && coverOn;
     if (auto* row = findRow(kIdCoverEffect))
         row->enabled = songInfo && coverOn && !minimal;
+    const bool pauseContent = state.editingMonitorPauseContentEditable;
+    if (auto* row = findRow(kIdPauseHideLyrics))
+        row->enabled = pauseContent;
+    if (auto* row = findRow(kIdPauseHideCover))
+        row->enabled = pauseContent && coverOn;
+    if (auto* row = findRow(kIdPauseHideSongInfo))
+        row->enabled = pauseContent && songInfoOn;
     // 沉浸与 Dock 模式只绘制动态凝光与动态背景，封面模糊、纯色和进度背景需要内嵌或悬浮模式。
     const bool contentBackground = !minimal && state.editingMonitorInlineLayout;
     const bool progressAvailable = contentBackground && !backgroundWaveActive();
@@ -534,6 +541,12 @@ void SettingsSections::syncDisplayRows(const SettingsState& s) {
         row->checked = s.albumCoverVisible;
     if (auto* row = findRow(kIdPlatformIcon))
         row->checked = s.platformIconVisible;
+    if (auto* row = findRow(kIdPauseHideLyrics))
+        row->checked = s.pauseHideLyrics;
+    if (auto* row = findRow(kIdPauseHideCover))
+        row->checked = s.pauseHideCover;
+    if (auto* row = findRow(kIdPauseHideSongInfo))
+        row->checked = s.pauseHideSongInfo;
     if (auto* row = findRow(kIdCoverEffect))
         row->selected = minimal ? 0 : static_cast<int>(s.coverEffect);
     if (auto* row = findRow(kIdTaskbarContextMenu))

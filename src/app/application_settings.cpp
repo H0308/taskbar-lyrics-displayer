@@ -79,6 +79,30 @@ void App::applyPlatformIconVisible(bool on) {
     commitAppearanceSettings();
 }
 
+void App::applyPauseHideLyrics(bool on) {
+    if (!editingMonitorScope().pauseContentEditable)
+        return;
+    settings_.pauseHideLyrics_ = on;
+    logSettingBool(L"pause-hide-lyrics", on);
+    commitAppearanceSettings();
+}
+
+void App::applyPauseHideCover(bool on) {
+    if (!editingMonitorScope().pauseContentEditable)
+        return;
+    settings_.pauseHideCover_ = on;
+    logSettingBool(L"pause-hide-cover", on);
+    commitAppearanceSettings();
+}
+
+void App::applyPauseHideSongInfo(bool on) {
+    if (!editingMonitorScope().pauseContentEditable)
+        return;
+    settings_.pauseHideSongInfo_ = on;
+    logSettingBool(L"pause-hide-song-info", on);
+    commitAppearanceSettings();
+}
+
 void App::applyCoverEffect(AlbumCoverEffect effect) {
     if (!editingMonitorScope().songInfoEditable)
         return;
@@ -152,6 +176,8 @@ App::EditingMonitorScope App::editingMonitorScope() const {
     // 悬浮窗口固定按分栏显示；竖排布局（竖向任务栏、竖向胶囊）的歌曲信息不使用对齐设置。
     scope.songInfoPositionEditable = scope.songInfoEditable && !floatingMode;
     scope.songInfoAlignmentEditable = scope.songInfoEditable && !scope.layoutVertical;
+    scope.pauseContentEditable =
+        scope.enabled && mode == TaskbarViewMode::Embedded && scope.hasTaskbar;
     // 与宿主一致：小任务栏退回分栏，不算歌词上方。竖向任务栏宽度不足的退回由宿主运行期判定。
     scope.songInfoAbove = scope.songInfoPositionEditable && settings_.songInfoVisible_ &&
                           settings_.songInfoPosition_ == SongInfoPosition::AboveLyrics &&
@@ -2746,6 +2772,7 @@ SettingsState App::currentSettingsState() const {
     st.editingMonitorSongInfoEditable = scope.songInfoEditable;
     st.editingMonitorSongInfoPositionEditable = scope.songInfoPositionEditable;
     st.editingMonitorSongInfoAlignmentEditable = scope.songInfoAlignmentEditable;
+    st.editingMonitorPauseContentEditable = scope.pauseContentEditable;
     st.editingMonitorSongInfoAbove = scope.songInfoAbove;
     st.editingMonitorDoubleLineEditable = scope.doubleLineEditable;
     st.editingMonitorIdleQuoteAlignmentEditable = scope.idleQuoteAlignmentEditable;
@@ -2809,6 +2836,9 @@ SettingsState App::currentSettingsState() const {
     st.songInfoAlignment = static_cast<int>(settings_.songInfoAlignment_);
     st.albumCoverVisible = settings_.albumCoverVisible_;
     st.platformIconVisible = settings_.platformIconVisible_;
+    st.pauseHideLyrics = settings_.pauseHideLyrics_;
+    st.pauseHideCover = settings_.pauseHideCover_;
+    st.pauseHideSongInfo = settings_.pauseHideSongInfo_;
     st.coverEffect = settings_.albumCoverEffect_;
     st.spectrumOn = settings_.spectrumOn_;
     st.spectrumStyle = spectrumStyleIndex(settings_.spectrumStyle_);
@@ -2982,6 +3012,9 @@ SettingsActions App::buildSettingsActions() {
     act.onSongInfoAlignment = [this](int alignment) { applySongInfoAlignment(alignment); };
     act.onAlbumCoverVisible = [this](bool on) { applyAlbumCoverVisible(on); };
     act.onPlatformIconVisible = [this](bool on) { applyPlatformIconVisible(on); };
+    act.onPauseHideLyrics = [this](bool on) { applyPauseHideLyrics(on); };
+    act.onPauseHideCover = [this](bool on) { applyPauseHideCover(on); };
+    act.onPauseHideSongInfo = [this](bool on) { applyPauseHideSongInfo(on); };
     act.onCoverEffect = [this](AlbumCoverEffect effect) { applyCoverEffect(effect); };
     act.onTaskbarViewMode = [this](int mode) { applyTaskbarViewMode(mode); };
     act.onSongTransitionEnabled = [this](bool on) { applySongTransitionEnabled(on); };

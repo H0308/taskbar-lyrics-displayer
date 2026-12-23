@@ -91,6 +91,12 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::AppBadge;
     case kIdCoverEffect:
         return Kind::Vinyl;
+    case kIdPauseHideLyrics:
+        return Kind::MusicNote;
+    case kIdPauseHideCover:
+        return Kind::AlbumCover;
+    case kIdPauseHideSongInfo:
+        return Kind::SongInfo;
     case kIdTaskbarContextMenu:
         return Kind::ContextMenu;
     case kIdPetVisible:

@@ -115,6 +115,34 @@ TEST_CASE("taskbar_layout.horizontal_vertical_and_dynamic_background_merging") {
     EXPECT_TRUE(sideDock.spectrumWidth > 0.0f);
 }
 
+TEST_CASE("taskbar_layout.paused_length_fits_controls_and_resources") {
+    using taskbar_detail::verticalPausedLength;
+    // 歌词隐藏后按所需长度排布，竖向控件与资源区都能完整放下
+    const float length = verticalPausedLength(48.0f, true, true, true, 60.0f, true);
+    const auto layout = verticalLayout(48.0f, length, DisplayScene::Lyrics, true, true, true, 60.0f,
+                                       false, ResourcePlacement::End, false, true, length, false);
+    EXPECT_TRUE(layout.showControls);
+    EXPECT_TRUE(layout.showProgressControl);
+    EXPECT_TRUE(layout.resources.bottom > layout.resources.top);
+
+    const float coverAndResource = verticalPausedLength(48.0f, true, false, false, 60.0f, false);
+    const auto compact =
+        verticalLayout(48.0f, coverAndResource, DisplayScene::Lyrics, true, false, false, 60.0f,
+                       false, ResourcePlacement::End, false, false, coverAndResource, false);
+    EXPECT_TRUE(compact.resources.top >= compact.coverY + compact.coverSize);
+
+    // 悬停控件在理想宽度内取最大按钮，两侧边距对称
+    const float width = taskbar_detail::inlineHoverControlsIdealWidth(48.0f, true, false, true);
+    float centers[taskbar_detail::kInlineControlCount]{};
+    float cy = 0.0f;
+    float radius = 0.0f;
+    taskbar_detail::layoutInlineHoverControls(0.0f, width, 48.0f, true, false, centers, cy, radius,
+                                              true);
+    EXPECT_NEAR(radius, 48.0f * 0.26f, 1e-3);
+    EXPECT_NEAR(centers[0] - radius, taskbar_detail::kInlineHoverMargin, 1e-2);
+    EXPECT_NEAR(width - centers[4] - radius, taskbar_detail::kInlineHoverMargin, 1e-2);
+}
+
 TEST_CASE("media_popup_layout.idle_and_media_geometry_and_scroll_bounds") {
     IdlePresentation content;
     content.showText = true;

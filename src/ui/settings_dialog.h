@@ -44,6 +44,9 @@ struct SettingsState {
     int songInfoAlignment = 2; // 0 跟随歌词 1 左对齐 2 居中 3 右对齐
     bool albumCoverVisible = true;
     bool platformIconVisible = false;
+    bool pauseHideLyrics = false;
+    bool pauseHideCover = false;
+    bool pauseHideSongInfo = false;
     AlbumCoverEffect coverEffect = AlbumCoverEffect::Default;
     int taskbarViewMode = 0; // 0 内嵌 1 沉浸 2 AppBar 3 悬浮
     bool songTransitionEnabled = true;
@@ -65,6 +68,7 @@ struct SettingsState {
     bool editingMonitorSongInfoEditable = true;  // 不是透明歌词条，显示封面与歌曲信息
     bool editingMonitorSongInfoPositionEditable = true;  // 非悬浮模式，可选择歌曲信息位置
     bool editingMonitorSongInfoAlignmentEditable = true; // 横排布局，可调整歌曲信息对齐
+    bool editingMonitorPauseContentEditable = true; // 内嵌模式，可在暂停时隐藏内容
     bool editingMonitorSongInfoAbove = false; // 歌曲信息位于歌词上方，双行、翻译与星尘暂停
     bool editingMonitorDoubleLineEditable = true; // 横排、非歌词面板且不是小任务栏
     bool editingMonitorIdleQuoteAlignmentEditable = true; // 横排、非透明歌词条与歌词面板
@@ -232,6 +236,9 @@ struct SettingsActions {
     std::function<void(int)> onSongInfoAlignment;
     std::function<void(bool)> onAlbumCoverVisible;
     std::function<void(bool)> onPlatformIconVisible;
+    std::function<void(bool)> onPauseHideLyrics;
+    std::function<void(bool)> onPauseHideCover;
+    std::function<void(bool)> onPauseHideSongInfo;
     std::function<void(AlbumCoverEffect)> onCoverEffect;
     std::function<void(int)> onTaskbarViewMode;
     std::function<void(bool)> onSongTransitionEnabled;

@@ -370,6 +370,21 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onPlatformIconVisible)
             actions.onPlatformIconVisible(row->checked);
         break;
+    case kIdPauseHideLyrics:
+        row->checked = !row->checked;
+        if (actions.onPauseHideLyrics)
+            actions.onPauseHideLyrics(row->checked);
+        break;
+    case kIdPauseHideCover:
+        row->checked = !row->checked;
+        if (actions.onPauseHideCover)
+            actions.onPauseHideCover(row->checked);
+        break;
+    case kIdPauseHideSongInfo:
+        row->checked = !row->checked;
+        if (actions.onPauseHideSongInfo)
+            actions.onPauseHideSongInfo(row->checked);
+        break;
     case kIdGenericSmtcEnabled:
         row->checked = !row->checked;
         state.genericSmtcEnabled = row->checked;

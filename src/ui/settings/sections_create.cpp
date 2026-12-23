@@ -394,6 +394,17 @@ void SettingsSections::createCoverBackgroundRows() {
     addRadio(kCoverBackgroundPage, kIdCoverEffect, L"专辑封面效果", nullptr,
              {L"默认", L"黑胶唱片", L"呼吸光晕", L"叠放卡片", L"进度环"},
              minimal ? 0 : static_cast<int>(state.coverEffect), true, kCoverEffectRowH);
+    addHeader(kCoverBackgroundPage, L"暂停时隐藏");
+    Row& pauseHideLyrics = addRow(
+        kCoverBackgroundPage, kIdPauseHideLyrics, ControlKind::Toggle, L"暂停时隐藏歌词",
+        L"歌词与频谱一并隐藏，窗口按剩余内容收窄；封面和歌曲信息也不显示时改为音乐图标，"
+        L"内嵌控件为悬浮显示时，鼠标停在窗口上展开播放控件。",
+        40.0f, kRowTallH);
+    pauseHideLyrics.checked = state.pauseHideLyrics;
+    addToggle(kCoverBackgroundPage, kIdPauseHideCover, L"暂停时隐藏专辑封面",
+              state.pauseHideCover);
+    addToggle(kCoverBackgroundPage, kIdPauseHideSongInfo, L"暂停时隐藏歌曲信息",
+              state.pauseHideSongInfo);
     addHeader(kCoverBackgroundPage, L"背景效果");
     Row& progressBackground = addRow(
         kCoverBackgroundPage, kIdProgressBackground, ControlKind::Toggle, L"播放进度背景",

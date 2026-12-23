@@ -77,6 +77,8 @@ public:
     // 点击锚点（任务栏歌词区域任意位置）：立即展开，不走悬浮延迟
     void onAnchorClick();
     void hideImmediate();
+    // 供宿主线程判断卡片是否仍在屏幕上（含退场动画），只读取窗口线程写入的原子标志。
+    bool isVisible() const;
 
 private:
     struct Impl;

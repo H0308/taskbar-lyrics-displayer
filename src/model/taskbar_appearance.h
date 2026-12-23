@@ -3,6 +3,15 @@
 #include "model/display_types.h"
 #include <cstdint>
 
+// 暂停时隐藏的内容；只在内嵌模式生效，是否处于收起状态由宿主运行期判定。
+struct PauseHiddenContent {
+    bool lyrics = false;
+    bool cover = false;
+    bool songInfo = false;
+    bool any() const { return lyrics || cover || songInfo; }
+    bool operator==(const PauseHiddenContent&) const = default;
+};
+
 // 每次提交包含完整的低频外观；播放进度、频谱采样与窗口生命周期独立更新。
 struct TaskbarAppearance {
     int frameRate = 1;
@@ -73,6 +82,7 @@ struct TaskbarAppearance {
     bool songTransitionEnabled = true;
     SongTransitionStyle songTransitionStyle = SongTransitionStyle::Slide;
     bool platformIconVisible{};
+    PauseHiddenContent pauseHiddenContent;
     bool contextMenuEnabled{};
     bool petVisible = true;
     bool petEmbeddedVisible = false;

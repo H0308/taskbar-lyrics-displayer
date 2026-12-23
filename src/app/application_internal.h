@@ -533,6 +533,7 @@ private:
         bool songInfoEditable = false;           // 透明歌词条以外显示封面与歌曲信息
         bool songInfoPositionEditable = false;   // 非悬浮模式可选择歌曲信息位置
         bool songInfoAlignmentEditable = false;  // 横排且显示歌曲信息时可调整对齐
+        bool pauseContentEditable = false;       // 内嵌模式可在暂停时隐藏内容
         // 歌曲信息位于歌词上方：双行歌词、翻译与罗马音、星尘跟唱暂停，偏好保留
         bool songInfoAbove = false;
         bool doubleLineEditable = false;         // 横排、非歌词面板且不是小任务栏
@@ -589,6 +590,12 @@ private:
     void applyAlbumCoverVisible(bool on);
 
     void applyPlatformIconVisible(bool on);
+
+    void applyPauseHideLyrics(bool on);
+
+    void applyPauseHideCover(bool on);
+
+    void applyPauseHideSongInfo(bool on);
 
     void applyCoverEffect(AlbumCoverEffect effect);
 

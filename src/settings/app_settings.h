@@ -179,6 +179,10 @@ struct AppSettings {
     SongInfoAlignment songInfoAlignment_ = SongInfoAlignment::Center;
     bool albumCoverVisible_ = true;
     bool platformIconVisible_ = false;
+    // 暂停时隐藏的内容，仅内嵌模式生效
+    bool pauseHideLyrics_ = false;
+    bool pauseHideCover_ = false;
+    bool pauseHideSongInfo_ = false;
     AlbumCoverEffect albumCoverEffect_ = AlbumCoverEffect::Default;
     bool qqLocalLyricsEnabled_ = false;
     bool qqLocalLyricsPersistOrder_ = false;

@@ -3,6 +3,7 @@
 #include "ui/taskbar/interaction.h"
 #include "ui/taskbar/karaoke_tracker.h"
 #include "ui/taskbar/lyric_transition.h"
+#include "ui/taskbar/paused_content.h"
 #include "ui/taskbar/render_state.h"
 #include "ui/taskbar/scene_transition.h"
 #include "ui/taskbar/text_scroll.h"
@@ -100,6 +101,82 @@ TEST_CASE("scene_transition.resize_timeline_and_deduplication") {
     EXPECT_EQ(end->x, to.x);
     EXPECT_EQ(end->width, to.width);
     EXPECT_FALSE(scene.resizing());
+}
+
+TEST_CASE("scene_transition.independent_resize_ignores_content_start") {
+    SceneTransition scene;
+    const WindowPlacement from{100, 0, 220, 48, 220};
+    const WindowPlacement to{60, 0, 340, 48, 340};
+    EXPECT_TRUE(scene.beginResize(from, to, 1000, false));
+    EXPECT_FALSE(scene.resizeFollowsContent());
+    EXPECT_TRUE(scene.independentResizeOrigin() != nullptr);
+    EXPECT_EQ(scene.independentResizeOrigin()->width, 220);
+    EXPECT_TRUE(scene.independentResizeTarget() != nullptr);
+    EXPECT_EQ(scene.independentResizeTarget()->width, 340);
+    EXPECT_TRUE(scene.resizeCanvas() != nullptr);
+    EXPECT_EQ(scene.resizeCanvas()->x, 60);
+    EXPECT_EQ(scene.resizeCanvas()->width, 340);
+    EXPECT_TRUE(scene.resizeViewport() == nullptr);
+    scene.markResizeCanvasApplied();
+    EXPECT_TRUE(scene.resizeViewport() != nullptr);
+    EXPECT_EQ(scene.resizeViewport()->width, 220);
+
+    // 歌词转场的布局就绪时刻不重置独立动画的起点
+    scene.synchronizeResizeStart(1100);
+    EXPECT_TRUE(scene.advanceResize(1240).has_value());
+    EXPECT_FALSE(scene.resizing());
+    EXPECT_TRUE(scene.independentResizeOrigin() == nullptr);
+    EXPECT_TRUE(scene.independentResizeTarget() == nullptr);
+    EXPECT_TRUE(scene.resizeCanvas() == nullptr);
+    EXPECT_TRUE(scene.resizeViewport() == nullptr);
+
+    // 右对齐收起期间固定右边缘不能因 x 与 width 独立取整产生 ±1px 抖动
+    const WindowPlacement rightFrom{1140, 0, 460, 48, 460};
+    const WindowPlacement rightTo{1287, 0, 313, 48, 313};
+    EXPECT_TRUE(scene.beginResize(rightFrom, rightTo, 2000, false));
+    EXPECT_EQ(scene.resizeCanvas()->x, 1140);
+    EXPECT_EQ(scene.resizeCanvas()->width, 460);
+    const auto half = scene.advanceResize(2120);
+    EXPECT_TRUE(half.has_value());
+    EXPECT_EQ(half->x + half->width, 1600);
+}
+
+TEST_CASE("paused_content.collapse_delay_interaction_and_resume") {
+    using taskbar_detail::PausedContent;
+    using taskbar_detail::PausedContentInput;
+    PausedContent content;
+    content.setHiddenContent({true, false, true});
+    PausedContentInput input;
+    input.eligible = true;
+
+    // 切歌期间的短暂暂停不收起，持续超过延迟才收起，且只隐藏所选内容
+    content.update(input, 1000);
+    content.update(input, 1000 + PausedContent::kCollapseDelayMs - 1);
+    EXPECT_FALSE(content.hidesLyrics());
+    content.update(input, 1000 + PausedContent::kCollapseDelayMs);
+    EXPECT_TRUE(content.hidesLyrics());
+    EXPECT_FALSE(content.hidesCover());
+    EXPECT_TRUE(content.hidesSongInfo());
+
+    // 恢复播放时立即展开，指针停在窗口上或浮窗打开时也不例外
+    input.playing = true;
+    input.interacting = true;
+    content.update(input, 5000);
+    EXPECT_FALSE(content.hidesLyrics());
+    EXPECT_FALSE(content.hidesSongInfo());
+
+    // 指针停在窗口上时不收起，离开后立即收起；离开适用场景时立即恢复
+    input.playing = false;
+    input.interacting = true;
+    content.update(input, 6000);
+    content.update(input, 9000);
+    EXPECT_FALSE(content.hidesLyrics());
+    input.interacting = false;
+    content.update(input, 9100);
+    EXPECT_TRUE(content.hidesLyrics());
+    input.eligible = false;
+    content.update(input, 9200);
+    EXPECT_FALSE(content.hidesLyrics());
 }
 
 TEST_CASE("text_scroll.marquee_karaoke_follow_and_oneshot_completion") {

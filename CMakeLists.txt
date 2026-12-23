@@ -134,6 +134,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/karaoke_tracker.cpp
     src/ui/taskbar/layout.cpp
     src/ui/taskbar/lyric_panel_layout.cpp
+    src/ui/taskbar/paused_content.cpp
     src/ui/taskbar/placement.cpp
     src/ui/taskbar/scene_transition.cpp
     src/ui/taskbar/text_scroll.cpp

@@ -248,6 +248,17 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
         if (!state.albumCoverVisible)
             return requireOn(kIdAlbumCover);
         return minimal ? minimalMode() : NoticeParts{};
+    case kIdPauseHideLyrics:
+    case kIdPauseHideCover:
+    case kIdPauseHideSongInfo:
+        if (!monitorActive)
+            return requireOn(kIdMonitorEnabled);
+        if (!state.editingMonitorPauseContentEditable)
+            return say(multi ? L"当前配置的显示器不是内嵌模式，暂停时保持完整内容；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                             : L"仅内嵌模式支持暂停时隐藏内容，切换到内嵌模式后可调整");
+        if (id == kIdPauseHideCover)
+            return requireOn(kIdAlbumCover);
+        return id == kIdPauseHideSongInfo ? requireOn(kIdSongInfo) : NoticeParts{};
     case kIdTaskbarBackground:
     case kIdIdleQuoteBackground:
         if (minimal)
