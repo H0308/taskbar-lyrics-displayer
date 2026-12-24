@@ -89,6 +89,8 @@ public:
     // 所有异步接口均在工作线程回调，调用前已释放内部锁；UI 更新由调用方投递。
     using ReadyCallback = std::function<void(LyricResult)>;
     using SearchCallback = std::function<void(const std::vector<SearchCandidate>&)>;
+    using SearchBatchCallback =
+        std::function<void(const std::vector<SearchCandidate>& batch, bool done)>;
     using FetchCallback = std::function<void(bool ok, const std::vector<LyricLine>& lines,
                                              const SongInfo& info)>;
     using SongInfoCallback = std::function<void(const SongInfo& info)>;
@@ -159,6 +161,14 @@ public:
     void searchCandidatesAsync(const std::wstring& title, const std::wstring& artist,
                                SearchCallback cb, SmtcPlayerType player,
                                const std::wstring& sourceAppUserModelId = {});
+
+    // 流式并发手动搜索：本地和各在线源返回一批即回调一次，全部完成时以 done=true 收尾。
+    void searchCandidatesStreamAsync(const std::wstring& title, const std::wstring& artist,
+                                     SearchBatchCallback cb, SmtcPlayerType player,
+                                     const std::wstring& sourceAppUserModelId = {});
+
+    // 取消进行中的手动搜索候选请求。
+    void cancelSearchCandidates();
 
     // 按候选歌曲异步取歌词，不修改当前播放内容。
     void fetchLyricAsync(const SearchCandidate& cand, FetchCallback cb,

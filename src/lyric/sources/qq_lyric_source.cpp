@@ -32,7 +32,8 @@ void deduplicateQqCandidates(std::vector<QqCandidate>& candidates) {
 
 } // namespace
 
-bool searchQqSongs(CURL* curl, const std::wstring& query, std::vector<QqCandidate>& out) {
+bool searchQqSongs(CURL* curl, const std::wstring& query, std::vector<QqCandidate>& out,
+                   const LyricRequest* request, const std::atomic<bool>* cancel, long timeoutMs) {
     out.clear();
     const std::string keyword = toUtf8(query);
     char* esc = curl_easy_escape(curl, keyword.c_str(), static_cast<int>(keyword.size()));
@@ -42,7 +43,8 @@ bool searchQqSongs(CURL* curl, const std::wstring& query, std::vector<QqCandidat
         curl_free(esc);
 
     std::string body;
-    if (!httpGet(curl, url, "https://y.qq.com/", body))
+    if (!httpGet(curl, url, "https://y.qq.com/", body, request, nullptr, nullptr, cancel,
+                 timeoutMs))
         return false;
     try {
         auto j = nlohmann::json::parse(body, nullptr, false);
@@ -84,10 +86,11 @@ bool searchQqSongs(CURL* curl, const std::wstring& query, std::vector<QqCandidat
 std::vector<std::pair<int, const QqCandidate*>> rankQqCandidates(
     const MatchQuery& q, std::vector<QqCandidate>& candidates) {
     deduplicateQqCandidates(candidates);
+    const PreparedMatchQuery prepared = prepareMatchQuery(q);
     std::vector<std::pair<int, const QqCandidate*>> ranked;
     for (const auto& candidate : candidates) {
         const int score =
-            scoreCandidate(q, candidate.name, candidate.singer, candidate.intervalMs);
+            scoreCandidate(prepared, candidate.name, candidate.singer, candidate.intervalMs);
         if (score >= kScoreThreshold)
             ranked.push_back({score, &candidate});
     }
@@ -96,13 +99,15 @@ std::vector<std::pair<int, const QqCandidate*>> rankQqCandidates(
     return ranked;
 }
 
-bool downloadQqQrc(CURL* curl, const std::string& songid, std::vector<LyricLine>& out) {
+bool downloadQqQrc(CURL* curl, const std::string& songid, std::vector<LyricLine>& out,
+                   const LyricRequest* request, const std::atomic<bool>* cancel, long timeoutMs) {
     if (songid.empty())
         return false;
     std::string body;
     const std::string url = "https://c.y.qq.com/qqmusic/fcgi-bin/lyric_download.fcg"
                             "?musicid=" + songid + "&version=15&miniversion=82&lrctype=4";
-    if (!httpGet(curl, url, "https://c.y.qq.com/", body))
+    if (!httpGet(curl, url, "https://c.y.qq.com/", body, request, nullptr, nullptr, cancel,
+                 timeoutMs))
         return false;
     const std::string encrypted = xmlInnerText(body, "content");
     if (encrypted.empty())
@@ -110,11 +115,13 @@ bool downloadQqQrc(CURL* curl, const std::string& songid, std::vector<LyricLine>
     return decodeQrcLyrics(encrypted, out);
 }
 
-bool downloadQqLrc(CURL* curl, const std::string& songmid, std::vector<LyricLine>& out) {
+bool downloadQqLrc(CURL* curl, const std::string& songmid, std::vector<LyricLine>& out,
+                   const LyricRequest* request, const std::atomic<bool>* cancel, long timeoutMs) {
     const std::string url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" +
                             songmid + "&g_tk=5381&format=json&nobase64=0";
     std::string body;
-    if (!httpGet(curl, url, "https://y.qq.com/portal/player.html", body))
+    if (!httpGet(curl, url, "https://y.qq.com/portal/player.html", body, request, nullptr, nullptr,
+                 cancel, timeoutMs))
         return false;
 
     std::string lrc;
@@ -140,11 +147,13 @@ bool downloadQqLrc(CURL* curl, const std::string& songmid, std::vector<LyricLine
     return !out.empty();
 }
 
-void attachQqSecondary(CURL* curl, const std::string& songmid, std::vector<LyricLine>& out) {
+void attachQqSecondary(CURL* curl, const std::string& songmid, std::vector<LyricLine>& out,
+                       const LyricRequest* request, const std::atomic<bool>* cancel,
+                       long timeoutMs) {
     if (songmid.empty() || out.empty())
         return;
     std::vector<LyricLine> qqLines;
-    if (!downloadQqLrc(curl, songmid, qqLines))
+    if (!downloadQqLrc(curl, songmid, qqLines, request, cancel, timeoutMs))
         return;
     std::vector<LyricLine> trans;
     std::vector<LyricLine> roma;
@@ -159,11 +168,22 @@ void attachQqSecondary(CURL* curl, const std::string& songmid, std::vector<Lyric
 }
 
 void fillQqSongInfo(CURL* curl, const std::wstring& title, const std::wstring& artist,
-                    int64_t durationMs, SongInfo& info) {
+                    int64_t durationMs, SongInfo& info, const LyricRequest* request,
+                    const std::atomic<bool>* cancel, long timeoutMs, size_t maxVariants) {
     const MatchQuery q{title, artist, durationMs, extractVersionTags(title)};
+    std::unordered_set<std::wstring> searched;
+    size_t tried = 0;
     for (const auto& variant : buildSearchVariants(q)) {
+        if ((request && request->cancelled()) || (cancel && cancel->load()))
+            return;
+        if (maxVariants > 0 && tried >= maxVariants)
+            return;
+        const std::wstring keyword = makeSearchQuery(variant);
+        if (!searched.insert(keyword).second)
+            continue;
+        ++tried;
         std::vector<QqCandidate> cands;
-        if (!searchQqSongs(curl, makeSearchQuery(variant), cands))
+        if (!searchQqSongs(curl, keyword, cands, request, cancel, timeoutMs))
             continue;
         const auto ranked = rankQqCandidates(q, cands);
         if (!ranked.empty()) {

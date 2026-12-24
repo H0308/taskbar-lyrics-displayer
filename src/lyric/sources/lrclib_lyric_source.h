@@ -6,6 +6,7 @@
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -13,15 +14,19 @@
 namespace lyric_detail {
 
 nlohmann::json getLrclib(CURL* curl, const std::string& resource,
-                       const LyricRequest* request = nullptr);
+                       const LyricRequest* request = nullptr,
+                       const std::atomic<bool>* cancel = nullptr, long timeoutMs = 0);
 
 std::vector<LyricLine> parseLrclibLyrics(const nlohmann::json& record);
 
 std::vector<LyricLine> fetchLrclib(const std::wstring& title, const std::wstring& artist,
                                    const std::wstring& album, int64_t durationMs,
-                                   const LyricRequest& request, SongInfo& info);
+                                   const LyricRequest& request, SongInfo& info,
+                                   const std::atomic<bool>* cancel = nullptr,
+                                   long timeoutMs = 0);
 
 void searchLrclib(CURL* curl, const std::wstring& title, const std::wstring& artist,
-                  std::vector<SearchCandidate>& out);
+                  std::vector<SearchCandidate>& out, const LyricRequest* request = nullptr,
+                  const std::atomic<bool>* cancel = nullptr, long timeoutMs = 0);
 
 } // namespace lyric_detail

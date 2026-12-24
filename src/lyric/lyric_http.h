@@ -8,6 +8,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,35 @@ struct LyricRequest {
     bool cancelled() const { return isLyricShuttingDown() || generation.load() != expected; }
 };
 
+struct DiagnosticsCollector {
+    std::mutex mutex;
+    std::vector<LyricRequestDiagnostic> records;
+
+    void push(LyricRequestDiagnostic item) {
+        std::lock_guard<std::mutex> lock(mutex);
+        records.push_back(std::move(item));
+    }
+
+    std::vector<LyricRequestDiagnostic> snapshot() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return records;
+    }
+};
+
+std::shared_ptr<DiagnosticsCollector> currentDiagnosticsCollector();
+
+class ScopedDiagnosticsCollector {
+public:
+    explicit ScopedDiagnosticsCollector(std::shared_ptr<DiagnosticsCollector> collector);
+    ~ScopedDiagnosticsCollector();
+
+    ScopedDiagnosticsCollector(const ScopedDiagnosticsCollector&) = delete;
+    ScopedDiagnosticsCollector& operator=(const ScopedDiagnosticsCollector&) = delete;
+
+private:
+    std::shared_ptr<DiagnosticsCollector> previous_;
+};
+
 class RequestDiagnosticsScope {
 public:
     explicit RequestDiagnosticsScope(LyricProvider::ReadyCallback& callback);
@@ -33,7 +64,8 @@ public:
     RequestDiagnosticsScope& operator=(const RequestDiagnosticsScope&) = delete;
 
 private:
-    std::vector<LyricRequestDiagnostic> records_;
+    std::shared_ptr<DiagnosticsCollector> collector_;
+    std::shared_ptr<DiagnosticsCollector> previous_;
 };
 
 using text_encoding::toUtf8;

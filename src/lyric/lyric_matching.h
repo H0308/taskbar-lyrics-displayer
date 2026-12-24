@@ -20,6 +20,26 @@ struct SearchVariant {
     std::wstring artist;
 };
 
+using ArtistAliases = std::vector<std::wstring>;
+
+struct PreparedArtistQuery {
+    std::wstring raw;
+    bool useful = false;
+    bool valid = false;
+    std::wstring normalized;
+    std::wstring normalizedWithSlashes;
+    std::vector<ArtistAliases> entries;
+    std::vector<std::wstring> flatAliases; // 排序去重，用于零交集快速剪枝
+};
+
+struct PreparedMatchQuery {
+    MatchQuery raw;
+    bool validTitle = false;
+    std::wstring normalizedTitle;
+    std::vector<std::wstring> sortedVersionTags;
+    PreparedArtistQuery artist;
+};
+
 std::wstring trimW(const std::wstring& s);
 std::wstring lowerW(std::wstring value);
 void replaceAllW(std::wstring& s, const std::wstring& from, const std::wstring& to);
@@ -34,7 +54,11 @@ bool titleEndsWithArtist(const std::wstring& title, const std::wstring& artist);
 
 double jaroWinkler(const std::wstring& a, const std::wstring& b);
 int titleSimilarity(const std::wstring& a, const std::wstring& b);
+int titleSimilarityNormalized(const std::wstring& na, const std::wstring& nb);
 int singerSimilarity(const std::wstring& a, const std::wstring& b);
+PreparedArtistQuery prepareArtistQuery(const std::wstring& artist);
+PreparedMatchQuery prepareMatchQuery(const MatchQuery& q);
+int singerSimilarityPrepared(const PreparedArtistQuery& left, const std::wstring& right);
 double durationSimilarity(int64_t queryMs, int64_t candMs);
 
 void addSearchVariant(std::vector<SearchVariant>& variants, std::wstring title,
@@ -45,5 +69,10 @@ std::wstring makeSearchQuery(const SearchVariant& variant);
 
 int scoreCandidate(const MatchQuery& q, const std::wstring& name, const std::wstring& singer,
                    int64_t candDurationMs);
+int scoreCandidate(const PreparedMatchQuery& q, const std::wstring& name,
+                   const std::wstring& singer, int64_t candDurationMs);
+int scoreCandidatePrepared(const PreparedMatchQuery& q, const std::wstring& candNormalizedTitle,
+                           const std::vector<std::wstring>& candSortedVersionTags,
+                           const std::wstring& singer, int64_t candDurationMs);
 
 } // namespace lyric_detail

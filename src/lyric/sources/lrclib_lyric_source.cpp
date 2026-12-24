@@ -41,19 +41,24 @@ std::wstring lrclibText(const nlohmann::json& record, const char* key) {
 } // namespace
 
 nlohmann::json getLrclib(CURL* curl, const std::string& resource,
-                       const LyricRequest* request) {
+                       const LyricRequest* request, const std::atomic<bool>* cancel,
+                       long timeoutMs) {
     using Clock = std::chrono::steady_clock;
     static std::mutex mutex;
     static Clock::time_point retryAt;
-    std::lock_guard<std::mutex> lock(mutex);
-    if (Clock::now() < retryAt || isLyricShuttingDown() || (request && request->cancelled()))
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (Clock::now() < retryAt)
+            return nullptr;
+    }
+    if (isLyricShuttingDown() || (request && request->cancelled()) || (cancel && cancel->load()))
         return nullptr;
 
     static const std::string userAgent = "QQMusicLyric/" + toUtf8(app_info::kVersion) +
         " (https://github.com/H0308/qq-music-lyrics-displayer)";
     std::string body;
     if (httpGet(curl, "https://lrclib.net/api/" + resource, nullptr, body,
-                request, nullptr, userAgent.c_str()))
+                request, nullptr, userAgent.c_str(), cancel, timeoutMs))
         return nlohmann::json::parse(body, nullptr, false);
 
     long status = 0;
@@ -61,6 +66,7 @@ nlohmann::json getLrclib(CURL* curl, const std::string& resource,
     if (status == 429 || status == 503) {
         curl_off_t retryAfter = 0;
         curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retryAfter);
+        std::lock_guard<std::mutex> lock(mutex);
         retryAt = Clock::now() + std::chrono::seconds(std::max<curl_off_t>(1, retryAfter));
     }
     return nullptr;
@@ -82,7 +88,8 @@ std::vector<LyricLine> parseLrclibLyrics(const nlohmann::json& record) {
 
 std::vector<LyricLine> fetchLrclib(const std::wstring& title, const std::wstring& artist,
                                    const std::wstring& album, int64_t durationMs,
-                                   const LyricRequest& request, SongInfo& info) {
+                                   const LyricRequest& request, SongInfo& info,
+                                   const std::atomic<bool>* cancel, long timeoutMs) {
     if (title.empty() || artist.empty() || durationMs < 1000 || durationMs > 3600000)
         return {};
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
@@ -93,7 +100,7 @@ std::vector<LyricLine> fetchLrclib(const std::wstring& title, const std::wstring
     const auto simpleAlbum = simplifiedChinese(album);
     const bool changed = simpleTitle != title || simpleArtist != artist || simpleAlbum != album;
     for (int attempt = 0; attempt < (changed ? 2 : 1); ++attempt) {
-        if (request.cancelled())
+        if (request.cancelled() || (cancel && cancel->load()))
             return {};
         const auto& queryAlbum = attempt == 0 ? album : simpleAlbum;
         std::string resource = "get" + lrclibQuery(curl.get(), attempt == 0 ? title : simpleTitle,
@@ -101,7 +108,7 @@ std::vector<LyricLine> fetchLrclib(const std::wstring& title, const std::wstring
                                "&duration=" + std::to_string((durationMs + 500) / 1000);
         if (!queryAlbum.empty())
             resource += "&album_name=" + lrclibEscape(curl.get(), queryAlbum);
-        const auto record = getLrclib(curl.get(), resource, &request);
+        const auto record = getLrclib(curl.get(), resource, &request, cancel, timeoutMs);
         auto lines = parseLrclibLyrics(record);
         if (!lines.empty()) {
             info.matchedTitle = lrclibText(record, "trackName");
@@ -118,8 +125,10 @@ std::vector<LyricLine> fetchLrclib(const std::wstring& title, const std::wstring
 }
 
 void searchLrclib(CURL* curl, const std::wstring& title, const std::wstring& artist,
-                  std::vector<SearchCandidate>& out) {
-    const auto records = getLrclib(curl, "search" + lrclibQuery(curl, title, artist));
+                  std::vector<SearchCandidate>& out, const LyricRequest* request,
+                  const std::atomic<bool>* cancel, long timeoutMs) {
+    const auto records = getLrclib(curl, "search" + lrclibQuery(curl, title, artist), request,
+                                   cancel, timeoutMs);
     if (!records.is_array())
         return;
     for (const auto& record : records) {

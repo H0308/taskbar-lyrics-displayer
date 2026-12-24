@@ -18,7 +18,7 @@ constexpr char kDefaultUserAgent[] =
 constexpr size_t kMaxLyricResponseBytes = 8 * 1024 * 1024;
 
 std::atomic<bool> g_shutdown{false};
-thread_local std::vector<LyricRequestDiagnostic>* g_requestDiagnostics = nullptr;
+thread_local std::shared_ptr<DiagnosticsCollector> g_requestDiagnostics;
 
 struct HttpAbortContext {
     const LyricRequest* request = nullptr;
@@ -54,20 +54,36 @@ bool isLyricShuttingDown() {
     return g_shutdown.load();
 }
 
-RequestDiagnosticsScope::RequestDiagnosticsScope(LyricProvider::ReadyCallback& callback) {
+std::shared_ptr<DiagnosticsCollector> currentDiagnosticsCollector() {
+    return g_requestDiagnostics;
+}
+
+ScopedDiagnosticsCollector::ScopedDiagnosticsCollector(
+    std::shared_ptr<DiagnosticsCollector> collector)
+    : previous_(std::move(g_requestDiagnostics)) {
+    g_requestDiagnostics = std::move(collector);
+}
+
+ScopedDiagnosticsCollector::~ScopedDiagnosticsCollector() {
+    g_requestDiagnostics = std::move(previous_);
+}
+
+RequestDiagnosticsScope::RequestDiagnosticsScope(LyricProvider::ReadyCallback& callback)
+    : collector_(std::make_shared<DiagnosticsCollector>()),
+      previous_(std::move(g_requestDiagnostics)) {
     callback = [callback = std::move(callback), started = std::chrono::steady_clock::now(),
-                records = &records_](LyricResult result) mutable {
+                collector = collector_](LyricResult result) mutable {
         result.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started).count();
-        result.diagnostics = *records;
+        result.diagnostics = collector->snapshot();
         if (callback)
             callback(std::move(result));
     };
-    g_requestDiagnostics = &records_;
+    g_requestDiagnostics = collector_;
 }
 
 RequestDiagnosticsScope::~RequestDiagnosticsScope() {
-    g_requestDiagnostics = nullptr;
+    g_requestDiagnostics = std::move(previous_);
 }
 
 std::string jsonString(const nlohmann::json& value) {
@@ -136,7 +152,7 @@ bool httpGet(CURL* curl, const std::string& url, const char* referer, std::strin
                 : url.find("kugou.com/") != std::string::npos ? L"酷狗音乐"
                 : url.find("qishui.com/") != std::string::npos ||
                   url.find("douyin.com/") != std::string::npos ? L"汽水音乐" : L"QQ 音乐";
-            g_requestDiagnostics->push_back({source,
+            g_requestDiagnostics->push({source,
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - started).count(), code, static_cast<int>(rc)});
         }

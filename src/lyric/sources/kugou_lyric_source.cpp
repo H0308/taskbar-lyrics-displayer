@@ -53,12 +53,14 @@ void deduplicateKugouCandidates(std::vector<KugouSong>& candidates) {
 }
 
 bool kugouSearchLyric(CURL* curl, const std::string& hash, int64_t durationMs,
-                      std::vector<std::pair<std::string, std::string>>& out) {
+                      std::vector<std::pair<std::string, std::string>>& out,
+                      const LyricRequest* request, const std::atomic<bool>* cancel,
+                      long timeoutMs) {
     out.clear();
     const std::string url = "http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=" + hash +
                             "&duration=" + std::to_string(durationMs);
     std::string body;
-    if (!httpGet(curl, url, nullptr, body))
+    if (!httpGet(curl, url, nullptr, body, request, nullptr, nullptr, cancel, timeoutMs))
         return false;
     try {
         auto j = nlohmann::json::parse(body, nullptr, false);
@@ -83,11 +85,12 @@ bool kugouSearchLyric(CURL* curl, const std::string& hash, int64_t durationMs,
 }
 
 bool kugouDownloadKrc(CURL* curl, const std::string& id, const std::string& accesskey,
-                      std::vector<LyricLine>& out) {
+                      std::vector<LyricLine>& out, const LyricRequest* request,
+                      const std::atomic<bool>* cancel, long timeoutMs) {
     const std::string url = "http://lyrics.kugou.com/download?ver=1&client=pc&id=" + id +
                             "&accesskey=" + accesskey + "&fmt=krc&charset=utf8";
     std::string body;
-    if (!httpGet(curl, url, nullptr, body))
+    if (!httpGet(curl, url, nullptr, body, request, nullptr, nullptr, cancel, timeoutMs))
         return false;
     std::string krcText;
     try {
@@ -271,7 +274,8 @@ bool parseKrc(std::string content, std::vector<LyricLine>& out) {
 }
 
 bool kugouSearchSongs(CURL* curl, const std::wstring& title, const std::wstring& artist, int maxN,
-                      std::vector<KugouSong>& out) {
+                      std::vector<KugouSong>& out, const LyricRequest* request,
+                      const std::atomic<bool>* cancel, long timeoutMs) {
     out.clear();
     std::wstring query = title;
     if (!artist.empty() && !titleEndsWithArtist(title, artist))
@@ -284,7 +288,7 @@ bool kugouSearchSongs(CURL* curl, const std::wstring& title, const std::wstring&
     if (esc)
         curl_free(esc);
     std::string body;
-    if (!httpGet(curl, url, nullptr, body))
+    if (!httpGet(curl, url, nullptr, body, request, nullptr, nullptr, cancel, timeoutMs))
         return false;
     try {
         auto j = nlohmann::json::parse(body, nullptr, false);
@@ -315,9 +319,11 @@ bool kugouSearchSongs(CURL* curl, const std::wstring& title, const std::wstring&
 std::vector<std::pair<int, const KugouSong*>> rankKugouCandidates(
     const MatchQuery& q, std::vector<KugouSong>& candidates) {
     deduplicateKugouCandidates(candidates);
+    const PreparedMatchQuery prepared = prepareMatchQuery(q);
     std::vector<std::pair<int, const KugouSong*>> ranked;
     for (const auto& candidate : candidates) {
-        const int score = scoreCandidate(q, candidate.name, candidate.singer, candidate.durationMs);
+        const int score =
+            scoreCandidate(prepared, candidate.name, candidate.singer, candidate.durationMs);
         if (score >= kScoreThreshold)
             ranked.push_back({score, &candidate});
     }
@@ -327,13 +333,16 @@ std::vector<std::pair<int, const KugouSong*>> rankKugouCandidates(
 }
 
 bool fetchKrcByHash(CURL* curl, const std::string& hash, int64_t durationMs,
-                    std::vector<LyricLine>& out) {
+                    std::vector<LyricLine>& out, const LyricRequest* request,
+                    const std::atomic<bool>* cancel, long timeoutMs) {
     std::vector<std::pair<std::string, std::string>> cands;
-    if (!kugouSearchLyric(curl, hash, durationMs, cands))
+    if (!kugouSearchLyric(curl, hash, durationMs, cands, request, cancel, timeoutMs))
         return false;
     for (const auto& [id, accesskey] : cands) {
+        if ((request && request->cancelled()) || (cancel && cancel->load()))
+            return false;
         out.clear();
-        if (kugouDownloadKrc(curl, id, accesskey, out) && !out.empty())
+        if (kugouDownloadKrc(curl, id, accesskey, out, request, cancel, timeoutMs) && !out.empty())
             return true;
     }
     return false;
