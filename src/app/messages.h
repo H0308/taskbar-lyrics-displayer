@@ -38,5 +38,6 @@ constexpr UINT kMsgLogDirectoryReady = WM_APP + 30;
 // 导出脱敏诊断包：保存对话框路径已返回 / 后台打包线程已完成。
 constexpr UINT kMsgDiagnosticExportPathReady = WM_APP + 31;
 constexpr UINT kMsgDiagnosticExportFinished = WM_APP + 32;
+constexpr UINT kMsgAiPetRemarksReady = WM_APP + 33;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

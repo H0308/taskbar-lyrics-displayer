@@ -147,6 +147,7 @@ void fillPresentationFrame(PresentationFrame& frame, const SmtcSnapshot& snap,
         if (settings.convertTraditionalChinese_)
             chinese_simplify::convertLines(frame.lyrics);
         frame.petChoreography = playback.petChoreography_;
+        frame.petRemarks = playback.petRemarks_;
     }
     frame.actualPositionMs = snap.positionMs;
     frame.lineSelectionPositionMs = lyricSelectionPosition(snap, frame.lyrics);

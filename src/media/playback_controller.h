@@ -8,6 +8,7 @@
 #include "lyric/ai_syllable_timing.h"
 #include "lyric/ai_easter_eggs.h"
 #include "lyric/ai_pet_choreography.h"
+#include "lyric/ai_pet_remarks.h"
 #include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
@@ -94,6 +95,21 @@ struct AiPetChoreographyTaskState {
     uint64_t generation = 0;
 };
 
+struct AiPetRemarksPayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    uint64_t aiGeneration = 0;
+    uint64_t contentHash = 0;
+    AiPetRemarksResult result;
+};
+
+// 当前歌曲的 AI 宠物评论状态；与编排相同，歌词加载结束后最多请求一次。
+struct AiPetRemarksTaskState {
+    bool pending = false;
+    bool attempted = false;
+    uint64_t generation = 0;
+};
+
 // 每个歌词请求代次最多识别一次；代次变化即视为未尝试，无需在各切歌路径单独清理。
 struct AiTrackMatchState {
     uint64_t requestGeneration = 0;
@@ -158,6 +174,9 @@ struct PlaybackState {
     AiPetChoreographyTaskState aiPetChoreography_;
     // 已接收的宠物编排，随完整展示帧发布；切歌、歌词内容变化或关闭功能时清空。
     PetChoreography petChoreography_;
+    AiPetRemarksTaskState aiPetRemarks_;
+    // 已接收的宠物评论候选，随完整展示帧发布；清空时机与编排相同。
+    PetRemarks petRemarks_;
     SecondaryVersion shownTranslation_;  // 当前显示的翻译版本
     SecondaryVersion shownRomanization_; // 当前显示的罗马音版本
     // 用户为本首歌在菜单或手动搜索中选择的版本，仅运行期有效，歌词内容变化时清除。
@@ -273,6 +292,15 @@ public:
     void onAiPetChoreographyReady(std::unique_ptr<AiPetChoreographyPayload> payload);
     // 作废在途请求并撤下已接收的编排，之后可重新请求。
     void clearAiPetChoreography();
+    // 与编排相同的请求条件。
+    bool aiPetRemarksRequestable() const;
+    // 以指定语气与时段请求一批评论；无歌词或纯音乐提示时只按歌名、歌手和专辑请求。
+    // tone 为空表示「随机」，一首歌混合多种语气。
+    bool requestAiPetRemarks(const AiServiceConfig& service, std::optional<PetRemarkTone> tone,
+                             const PetRemarkContext& context, const std::wstring& cacheDir);
+    void onAiPetRemarksReady(std::unique_ptr<AiPetRemarksPayload> payload);
+    // 作废在途请求并撤下已接收的评论，之后可重新请求。
+    void clearAiPetRemarks();
     // 清除 AI 翻译/罗马音/音节/彩蛋/宠物编排磁盘缓存前调用：取消在途请求防回写并重置尝试标记，
     // 保留当前正在显示的歌词内容不受影响。
     void invalidateAiSecondaryCacheState();
@@ -315,9 +343,11 @@ private:
     AiSyllableTimingProvider aiSyllableProvider_;
     AiEasterEggProvider aiEasterEggProvider_;
     AiPetChoreographyProvider aiPetChoreographyProvider_;
+    AiPetRemarksProvider aiPetRemarksProvider_;
     uint64_t activeAiSecondaryToken_[2]{};
     uint64_t activeAiTrackMatchToken_ = 0;
     uint64_t activeAiSyllablesToken_ = 0;
     uint64_t activeAiEasterEggsToken_ = 0;
     uint64_t activeAiPetChoreographyToken_ = 0;
+    uint64_t activeAiPetRemarksToken_ = 0;
 };

@@ -21,6 +21,9 @@ constexpr const wchar_t* kAiEasterEggsHint =
 constexpr const wchar_t* kAiPetChoreographyHint =
     L"按歌曲情绪切换宠物的动作，在关键歌词处做出表演；没有歌词时按曲风挑选动作。会发送歌名、歌手、专辑和歌词原文。";
 
+constexpr const wchar_t* kAiPetRemarksHint =
+    L"宠物偶尔在头顶气泡里点评正在播放的歌，点击气泡可关闭。会发送歌名、歌手、专辑、歌词原文和当前时段（如深夜、周一、节日），不发送具体时间和位置。";
+
 // 当前配置的显示器为悬浮胶囊或歌词面板时显示专门提示：胶囊高度放不下，歌词面板自行排布
 // 多行歌词。可用性由应用层按当前配置显示器统一计算，开关置灰并保留偏好。
 bool editingFloatingWithoutEasterEggs(const SettingsState& state) {
@@ -72,6 +75,15 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addHeader(L"伴听宠物");
     builder.addRow(kIdAiPetChoreographyEnabled, ControlKind::Toggle, L"AI 宠物随歌表演",
                    kAiPetChoreographyHint, 40.0f, kRowTallH);
+    builder.addRow(kIdAiPetRemarksEnabled, ControlKind::Toggle, L"AI 宠物评论",
+                   kAiPetRemarksHint, 40.0f, kRowTallH);
+    builder.addRadio(kIdPetRemarkTone, L"评论语气", L"选择「随机」时一首歌混合多种语气，出现顺序随机。",
+                     {L"随机", L"温柔", L"俏皮", L"毒舌", L"文艺", L"中二"},
+                     std::clamp(state.petRemarkTone, 0, 5), false, kRowTallH)
+        .nested = true;
+    builder.addRadio(kIdPetRemarkFrequency, L"评论频率", nullptr, {L"少", L"适中", L"多"},
+                     std::clamp(state.petRemarkFrequency, 0, 2), false, kRowH)
+        .nested = true;
     builder.addHeader(L"歌词匹配");
     builder.addRow(
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
@@ -153,6 +165,18 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->enabled =
             on && s.petVisible && (s.aiPetChoreographyEnabled || aiServiceConfigured(s));
     }
+    if (auto* row = findRow(kIdAiPetRemarksEnabled)) {
+        row->checked = s.aiPetRemarksEnabled;
+        row->enabled = on && s.petVisible && (s.aiPetRemarksEnabled || aiServiceConfigured(s));
+    }
+    if (auto* row = findRow(kIdPetRemarkTone)) {
+        row->selected = std::clamp(s.petRemarkTone, 0, 5);
+        row->enabled = on && s.petVisible && s.aiPetRemarksEnabled;
+    }
+    if (auto* row = findRow(kIdPetRemarkFrequency)) {
+        row->selected = std::clamp(s.petRemarkFrequency, 0, 2);
+        row->enabled = on && s.petVisible && s.aiPetRemarksEnabled;
+    }
     if (auto* row = findRow(kIdAiTrackMatchFirstPlayers)) {
         row->minHeight = playerListHeight(s.aiTrackMatchFirstPlayers.size());
         row->height = row->minHeight;
@@ -223,6 +247,23 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
         updateAiRows(rows, state);
         if (actions.onAiPetChoreographyEnabled)
             actions.onAiPetChoreographyEnabled(row->checked);
+        break;
+    case kIdAiPetRemarksEnabled:
+        row->checked = !row->checked;
+        state.aiPetRemarksEnabled = row->checked;
+        updateAiRows(rows, state);
+        if (actions.onAiPetRemarksEnabled)
+            actions.onAiPetRemarksEnabled(row->checked);
+        break;
+    case kIdPetRemarkTone:
+        state.petRemarkTone = std::clamp(row->selected, 0, 5);
+        if (actions.onPetRemarkTone)
+            actions.onPetRemarkTone(state.petRemarkTone);
+        break;
+    case kIdPetRemarkFrequency:
+        state.petRemarkFrequency = std::clamp(row->selected, 0, 2);
+        if (actions.onPetRemarkFrequency)
+            actions.onPetRemarkFrequency(state.petRemarkFrequency);
         break;
     case kIdAiTrackMatchFirstPlayers:
         if (option >= 0) {

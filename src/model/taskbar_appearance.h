@@ -86,6 +86,7 @@ struct TaskbarAppearance {
     bool contextMenuEnabled{};
     bool petVisible = true;
     bool petEmbeddedVisible = false;
+    int petRemarkFrequency = 1; // 0 少、1 适中、2 多
     struct FontColors {
         COLORREF played{};
         COLORREF unplayed{};

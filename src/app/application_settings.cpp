@@ -442,6 +442,7 @@ void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
     if (next.style != before.floating.style) {
         syncAiEasterEggs();
         syncAiPetChoreography();
+        syncAiPetRemarks();
     }
     if (next.ignoreFullscreenRenderMode != before.floating.ignoreFullscreenRenderMode)
         syncFullscreenRenderMode(true);
@@ -998,6 +999,7 @@ void App::applyEffectiveTaskbarSettings() {
     syncTaskbarView(monitor.snapshot());
     syncAiEasterEggs();
     syncAiPetChoreography();
+    syncAiPetRemarks();
 }
 
 bool App::hostIgnoresFullscreenRenderMode(const TaskbarHost* host) const {
@@ -1215,6 +1217,7 @@ void App::applyPetVisible(bool on) {
     logSettingBool(L"pet-visible", on);
     commitAppearanceSettings();
     syncAiPetChoreography();
+    syncAiPetRemarks();
 }
 
 void App::applyPetEmbeddedVisible(bool on) {
@@ -1224,6 +1227,7 @@ void App::applyPetEmbeddedVisible(bool on) {
     logSettingBool(L"pet-embedded-visible", on);
     commitAppearanceSettings();
     syncAiPetChoreography();
+    syncAiPetRemarks();
 }
 
 void App::applyHoverControlStyle(int style) {
@@ -1624,6 +1628,7 @@ void App::applyAiServiceEnabled(bool on) {
     syncAiSyllables();
     syncAiEasterEggs();
     syncAiPetChoreography();
+    syncAiPetRemarks();
     if (on)
         playback_.startAiTrackMatch();
     else
@@ -1787,6 +1792,103 @@ void App::syncAiPetChoreography() {
     playback_.requestAiPetChoreography(service, aiPetChoreographyCacheDir());
 }
 
+void App::applyAiPetRemarksEnabled(bool on) {
+    settings_.aiPetRemarksEnabled_ = on;
+    logSettingBool(L"ai-pet-remarks", on);
+    saveSettings();
+    syncAiPetRemarks();
+    refreshSettingsDialog(true);
+}
+
+void App::applyPetRemarkTone(int tone) {
+    tone = std::clamp(tone, 0, kPetRemarkToneCount);
+    if (tone == settings_.petRemarkTone_)
+        return;
+    settings_.petRemarkTone_ = tone;
+    logSettingInt(L"pet-remark-tone", tone);
+    saveSettings();
+    // 已收到的评论属于旧语气，撤下后按新语气重新请求。
+    playback_.clearAiPetRemarks();
+    syncAiPetRemarks();
+    refreshSettingsDialog(true);
+}
+
+void App::applyPetRemarkFrequency(int frequency) {
+    frequency = std::clamp(frequency, 0, 2);
+    if (frequency == settings_.petRemarkFrequency_)
+        return;
+    settings_.petRemarkFrequency_ = frequency;
+    logSettingInt(L"pet-remark-frequency", frequency);
+    commitAppearanceSettings();
+}
+
+PetRemarkContext App::petRemarkContext() const {
+    static constexpr const wchar_t* kWeekdays[] = {L"周日", L"周一", L"周二", L"周三",
+                                                   L"周四", L"周五", L"周六"};
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    PetRemarkContext context;
+    const int hour = local.tm_hour;
+    context.daypart = hour < 5    ? L"深夜"
+                      : hour < 8  ? L"清晨"
+                      : hour < 11 ? L"上午"
+                      : hour < 13 ? L"中午"
+                      : hour < 17 ? L"下午"
+                      : hour < 19 ? L"傍晚"
+                      : hour < 23 ? L"晚上"
+                                  : L"深夜";
+    context.weekday = kWeekdays[std::clamp(local.tm_wday, 0, 6)];
+    switch (lyricEggFestival_) {
+    case LyricEggFestival::NewYear:
+        context.festival = L"元旦";
+        break;
+    case LyricEggFestival::SpringFestival:
+        context.festival = L"春节";
+        break;
+    case LyricEggFestival::Qingming:
+        context.festival = L"清明节";
+        break;
+    case LyricEggFestival::LabourDay:
+        context.festival = L"劳动节";
+        break;
+    case LyricEggFestival::DragonBoat:
+        context.festival = L"端午节";
+        break;
+    case LyricEggFestival::MidAutumn:
+        context.festival = L"中秋节";
+        break;
+    case LyricEggFestival::NationalDay:
+        context.festival = L"国庆节";
+        break;
+    case LyricEggFestival::None:
+    default:
+        break;
+    }
+    return context;
+}
+
+void App::syncAiPetRemarks() {
+    if (!settings_.aiPetRemarksEnabled_ || !settings_.petVisible_ || !aiServiceActive()) {
+        playback_.clearAiPetRemarks();
+        return;
+    }
+    if (!playback_.aiPetRemarksRequestable() || !anyHostShowsPet())
+        return;
+    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
+    if (!ai_secondary::loadApiKey(service.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return;
+    }
+    // 「随机」时一首歌混合多种语气，由 AI 为每条评论标明语气。
+    std::optional<PetRemarkTone> tone;
+    if (settings_.petRemarkTone_ > 0)
+        tone = static_cast<PetRemarkTone>(
+            std::clamp(settings_.petRemarkTone_ - 1, 0, kPetRemarkToneCount - 1));
+    playback_.requestAiPetRemarks(service, tone, petRemarkContext(), aiPetRemarksCacheDir());
+}
+
 void App::applyOnboardingPreset(int preset) {
     struct Preset {
         bool spectrum;
@@ -1864,6 +1966,11 @@ std::wstring App::aiEasterEggsCacheDir() const {
 std::wstring App::aiPetChoreographyCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_pet_choreography";
+}
+
+std::wstring App::aiPetRemarksCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\ai_pet_remarks";
 }
 
 std::vector<fluent::FluentMenuItem> App::aiTranslationStyleMenuItems(int idBase) const {
@@ -2075,10 +2182,12 @@ void App::editAiServiceField(int field) {
         playback_.clearAiSyllables();
         playback_.clearAiEasterEggs();
         playback_.clearAiPetChoreography();
+        playback_.clearAiPetRemarks();
         syncAiSecondary(true);
         syncAiSyllables();
         syncAiEasterEggs();
         syncAiPetChoreography();
+        syncAiPetRemarks();
         syncManualSearchAi();
         refreshSettingsDialog(true);
     });
@@ -2212,10 +2321,12 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
                                  playback_.clearAiSyllables();
                                  playback_.clearAiEasterEggs();
                                  playback_.clearAiPetChoreography();
+                                 playback_.clearAiPetRemarks();
                                  syncAiSecondary(true);
                                  syncAiSyllables();
                                  syncAiEasterEggs();
                                  syncAiPetChoreography();
+                                 syncAiPetRemarks();
                                  refreshSettingsDialog(true);
                              });
 }
@@ -2979,6 +3090,9 @@ SettingsState App::currentSettingsState() const {
     st.aiSyllableTimingEnabled = settings_.aiSyllableTimingEnabled_;
     st.aiEasterEggsEnabled = settings_.aiEasterEggsEnabled_;
     st.aiPetChoreographyEnabled = settings_.aiPetChoreographyEnabled_;
+    st.aiPetRemarksEnabled = settings_.aiPetRemarksEnabled_;
+    st.petRemarkTone = settings_.petRemarkTone_;
+    st.petRemarkFrequency = settings_.petRemarkFrequency_;
     st.aiTrackMatchFirstPlayers = settings_.aiTrackMatchFirstPlayers_;
     prepareGenericSmtcRuleIcons(st.aiTrackMatchFirstPlayers);
     st.aiBaseUrl = settings_.aiBaseUrl_;
@@ -3244,6 +3358,9 @@ SettingsActions App::buildSettingsActions() {
     act.onAiSyllableTimingEnabled = [this](bool on) { applyAiSyllableTimingEnabled(on); };
     act.onAiEasterEggsEnabled = [this](bool on) { applyAiEasterEggsEnabled(on); };
     act.onAiPetChoreographyEnabled = [this](bool on) { applyAiPetChoreographyEnabled(on); };
+    act.onAiPetRemarksEnabled = [this](bool on) { applyAiPetRemarksEnabled(on); };
+    act.onPetRemarkTone = [this](int tone) { applyPetRemarkTone(tone); };
+    act.onPetRemarkFrequency = [this](int frequency) { applyPetRemarkFrequency(frequency); };
     act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
     act.onPickAiModel = [this] { fetchAiModels(); };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };

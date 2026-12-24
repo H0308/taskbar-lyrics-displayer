@@ -106,6 +106,24 @@ inline constexpr size_t kPetMaxMoments = 10;
 inline constexpr int64_t kPetMomentEarliestMs = 5000;
 inline constexpr int64_t kPetBowBeforeEndMs = 3000;
 
+enum class PetGapKind : uint8_t {
+    Prelude,
+    Interlude,
+    Outro,
+};
+
+// 没有演唱的空档：startMs 为上一句唱完（前奏为 0），endMs 为下一句开始或歌曲结束。
+struct PetGap {
+    int64_t startMs = 0;
+    int64_t endMs = 0;
+    PetGapKind kind = PetGapKind::Interlude;
+};
+
+// 前奏、间奏与尾奏只由本地按歌词空隙识别，编排与评论共用同一套规则。
+std::vector<PetGap> findPetGaps(const std::vector<LyricLine>& lines, int64_t durationMs);
+// 第 index 行唱完的时刻：有逐字时间轴取最后一个字的结束，否则取下一个空行标记或下一句开始。
+int64_t petLineEndMs(const std::vector<LyricLine>& lines, size_t index);
+
 // 把 AI 语义换算成按播放时间排列的姿态段与点缀动作。lines 使用未经模拟逐字处理的原始歌词，
 // 有逐字时间轴的行按最后一个字的结束时间判断间奏。durationMs 未知时为 0。
 // seed 只影响无歌词模式的时段划分与动作抽取，同一首歌每次结果相同。

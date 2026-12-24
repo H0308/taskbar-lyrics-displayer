@@ -162,6 +162,9 @@ struct AppSettings {
     bool aiSyllableTimingEnabled_ = false; // 逐行歌词模拟逐字时由 AI 估算音节数
     bool aiEasterEggsEnabled_ = false;     // 由 AI 结合歌词语境判定歌词彩蛋
     bool aiPetChoreographyEnabled_ = false; // 由 AI 分析歌曲情绪编排伴听宠物的动作
+    bool aiPetRemarksEnabled_ = false;      // 由 AI 生成伴听宠物的歌曲评论
+    int petRemarkTone_ = 0;      // 0 随机，1~5 依次为温柔、俏皮、毒舌、文艺、中二
+    int petRemarkFrequency_ = 1; // 0 少、1 适中、2 多
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers_; // 每首歌先由 AI 识别歌名的播放器
     AiTranslationStyle aiTranslationStyle_ = AiTranslationStyle::Standard;
     std::wstring aiBaseUrl_;

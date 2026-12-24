@@ -224,6 +224,17 @@ bool hasText(const LyricLine& line) {
                        [](wchar_t c) { return c != L' ' && c != L'\t' && c != L'\u3000'; });
 }
 
+// 一行唱完的时刻：有逐字时间轴取最后一个字的结束（second 为 true），否则取之后第一个空行标记。
+std::optional<std::pair<int64_t, bool>> singingEnd(const std::vector<LyricLine>& lines,
+                                                    size_t index, size_t nextIndex) {
+    if (!lines[index].chars.empty())
+        return std::make_pair(lines[index].chars.back().endMs, true);
+    for (size_t k = index + 1; k < nextIndex && k < lines.size(); ++k)
+        if (!hasText(lines[k]))
+            return std::make_pair(lines[k].ms, false);
+    return std::nullopt;
+}
+
 void addBow(PetTimeline& timeline, int64_t durationMs) {
     if (durationMs < kBowMinDurationMs)
         return;
@@ -250,37 +261,16 @@ void buildLyricTimeline(PetTimeline& timeline, const PetChoreography& choreograp
     if (content.empty())
         return;
 
-    // 一行唱完的时刻：有逐字时间轴取最后一个字的结束，否则取之后第一个空行标记。
-    auto singingEnd = [&](size_t index, size_t nextIndex) -> std::optional<std::pair<int64_t, bool>> {
-        if (!lines[index].chars.empty())
-            return std::make_pair(lines[index].chars.back().endMs, true);
-        for (size_t k = index + 1; k < nextIndex && k < lines.size(); ++k)
-            if (!hasText(lines[k]))
-                return std::make_pair(lines[k].ms, false);
-        return std::nullopt;
-    };
-
-    if (lines[content.front()].ms >= kPreludeMinMs)
-        addInterlude(timeline, -kInterludeLeadInMs, lines[content.front()].ms, gapState);
-    for (size_t c = 0; c + 1 < content.size(); ++c) {
-        const size_t index = content[c];
-        const size_t next = content[c + 1];
-        const auto end = singingEnd(index, next);
-        if (!end)
-            continue;
-        const int64_t gap = lines[next].ms - end->first;
-        if (gap >= (end->second ? kTimedGapMinMs : kMarkedGapMinMs))
-            addInterlude(timeline, end->first, lines[next].ms, gapState);
+    for (const auto& gap : findPetGaps(lines, durationMs)) {
+        // 前奏从播放开始就切入，不留切入延迟。
+        const int64_t start =
+            gap.kind == PetGapKind::Prelude ? gap.startMs - kInterludeLeadInMs : gap.startMs;
+        addInterlude(timeline, start, gap.endMs, gapState);
     }
+
     const size_t last = content.back();
-    if (durationMs > 0) {
-        const auto end = singingEnd(last, lines.size());
-        if (end && durationMs - end->first >= kOutroMinMs)
-            addInterlude(timeline, end->first, durationMs, gapState);
-    }
-
     const int64_t lastLineEnd = [&] {
-        const auto end = singingEnd(last, lines.size());
+        const auto end = singingEnd(lines, last, lines.size());
         if (end)
             return end->first;
         return lines[last].ms + kLastLineFallbackMs;
@@ -379,6 +369,45 @@ void buildInstrumentalTimeline(PetTimeline& timeline, const PetChoreography& cho
 }
 
 } // namespace
+
+std::vector<PetGap> findPetGaps(const std::vector<LyricLine>& lines, int64_t durationMs) {
+    std::vector<PetGap> gaps;
+    std::vector<size_t> content;
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (hasText(lines[i]))
+            content.push_back(i);
+    if (content.empty())
+        return gaps;
+    if (lines[content.front()].ms >= kPreludeMinMs)
+        gaps.push_back({0, lines[content.front()].ms, PetGapKind::Prelude});
+    for (size_t c = 0; c + 1 < content.size(); ++c) {
+        const size_t index = content[c];
+        const size_t next = content[c + 1];
+        const auto end = singingEnd(lines, index, next);
+        if (!end)
+            continue;
+        const int64_t gap = lines[next].ms - end->first;
+        if (gap >= (end->second ? kTimedGapMinMs : kMarkedGapMinMs))
+            gaps.push_back({end->first, lines[next].ms, PetGapKind::Interlude});
+    }
+    if (durationMs > 0) {
+        const auto end = singingEnd(lines, content.back(), lines.size());
+        if (end && durationMs - end->first >= kOutroMinMs)
+            gaps.push_back({end->first, durationMs, PetGapKind::Outro});
+    }
+    return gaps;
+}
+
+int64_t petLineEndMs(const std::vector<LyricLine>& lines, size_t index) {
+    if (index >= lines.size())
+        return 0;
+    size_t next = index + 1;
+    while (next < lines.size() && !hasText(lines[next]))
+        ++next;
+    if (const auto end = singingEnd(lines, index, next))
+        return end->first;
+    return next < lines.size() ? lines[next].ms : lines[index].ms + kLastLineFallbackMs;
+}
 
 PetPoseState PetTimeline::poseAt(int64_t ms) const {
     for (const auto& segment : segments)

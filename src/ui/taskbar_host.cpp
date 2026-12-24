@@ -87,6 +87,8 @@ using taskbar_detail::VerticalLayout;
 #include "util/dominant_color.h"
 #include "platform_icon.h"
 #include "progress_popup.h"
+#include "pet_bubble.h"
+#include "ui/taskbar/pet_remarks.h"
 #include "settings_icons.h"
 #include "song_transition.h"
 #include "volume_popup.h"
@@ -548,6 +550,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             setPetVisible(value.petVisible);
         if (!appearance_ || appearance_->petEmbeddedVisible != value.petEmbeddedVisible)
             setPetEmbeddedVisible(value.petEmbeddedVisible);
+        if (!appearance_ || appearance_->petRemarkFrequency != value.petRemarkFrequency) {
+            petRemarkFrequency_ = value.petRemarkFrequency;
+            petRemarkScheduleDirty_ = true;
+        }
         if (!appearance_ || appearance_->fontColors != value.fontColors)
             setFontColors(value.fontColors.played, value.fontColors.unplayed,
                           value.fontColors.unplayedAlphaPct, value.fontColors.secondary,
@@ -997,6 +1003,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     bool petTimelineDirty_ = true;
     // 上一次查询编排时的播放位置；-1 表示没有可比较的位置，不触发点缀动作。
     int64_t petLastPositionMs_ = -1;
+    // AI 宠物评论：完整帧写入，本次播放的说话安排在绘制宠物时按需重建；只在宿主线程读写。
+    PetRemarks petRemarks_;
+    std::vector<taskbar_detail::PetRemarkCue> petRemarkSchedule_;
+    bool petRemarkScheduleDirty_ = true;
+    int petRemarkFrequency_ = 1;
+    // 本次运行中当前曲目连续播放的次数，切歌时复位为 1，只用于挑选评论，不保存。
+    int petPlayCount_ = 1;
+    int64_t petRemarkLastPositionMs_ = -1;
+    // 说话期间暂停编排的点缀动作；气泡提前关闭时一并结束。
+    ULONGLONG petSpeakingUntilMs_ = 0;
+    PetBubble petBubble_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dragPreviewStroke_;
     bool spectrumVisible_ = false;
     Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> coverClip_;
@@ -2093,6 +2110,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             runtime_log::writef(L"[taskbar] volume popup creation failed");
         if (!progressPopup_.create(inst))
             runtime_log::writef(L"[taskbar] progress popup creation failed");
+        if (!petBubble_.create(inst))
+            runtime_log::writef(L"[taskbar] pet bubble creation failed");
         progressPopup_.setCallback([this](uint64_t generation, int64_t posMs) {
             if (onControl)
                 onControl(MediaControl::Seek, generation, posMs);
@@ -5386,6 +5405,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             petChoreography_ = frame.petChoreography;
             petTimelineDirty_ = true;
         }
+        if (trackChanged) {
+            petPlayCount_ = 1;
+            endPetSpeech(monotonicNowMs(), true);
+        }
+        if (trackChanged || lyricsChanged || previousDurationMs != media.durationMs ||
+            frame.petRemarks != petRemarks_) {
+            petRemarks_ = frame.petRemarks;
+            petRemarkScheduleDirty_ = true;
+        }
         if (sceneChanged || (loadedLyricsFromPrelude && shouldAnimateScene)) {
             // 类别切换拥有最高优先级：先结束可能正在进行的歌词行转场，
             // 再把旧场景布局交给新的内容块上下翻页。
@@ -5885,6 +5913,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const DockPetMode mode = dockPetMode();
         if (mode == DockPetMode::Hidden) {
             dockPet_.setMode(mode, now);
+            endPetSpeech(now, true);
             return;
         }
 
@@ -5902,6 +5931,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             const float minLaneWidth = mode == DockPetMode::Roaming ? kPetLaneMinWidthDip : 28.0f;
             if (laneRight <= laneLeft + minLaneWidth) {
                 dockPet_.setMode(DockPetMode::Hidden, now);
+                endPetSpeech(now, true);
                 return;
             }
             dockPet_.setLane(laneLeft, laneRight, h);
@@ -5924,6 +5954,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             }
         }
         syncDockPetChoreography(mode, now);
+        syncPetRemarks(mode, now, h);
         dockPet_.draw(drawTarget());
     }
 
@@ -5943,13 +5974,131 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         const int64_t position = positionMs_;
         dockPet_.setPose(petTimeline_.poseAt(position), now);
-        if (petLastPositionMs_ >= 0 && position > petLastPositionMs_ &&
+        // 说话期间不插入点缀动作，跨过的触发点不补播。
+        if (now >= petSpeakingUntilMs_ && petLastPositionMs_ >= 0 && position > petLastPositionMs_ &&
             position - petLastPositionMs_ <= taskbar_detail::kPetCueMaxStepMs) {
             if (const taskbar_detail::PetCue* cue =
                     petTimeline_.cueBetween(petLastPositionMs_, position))
                 dockPet_.playAction(cue->action, cue->particle, now);
         }
         petLastPositionMs_ = position;
+    }
+
+    // 单曲循环从结尾回到开头时计为再次播放，重新挑选要说的话；正常播放越过安排的时刻时说话。
+    void syncPetRemarks(DockPetMode mode, ULONGLONG now, float h) {
+        if (petSpeakingUntilMs_ != 0 && (now >= petSpeakingUntilMs_ || !petBubble_.isVisible()))
+            endPetSpeech(now, false);
+        if (mode != DockPetMode::Listening) {
+            petRemarkLastPositionMs_ = -1;
+            return;
+        }
+        const int64_t position = positionMs_;
+        const int64_t last = petRemarkLastPositionMs_;
+        constexpr int64_t kReplayTailMs = 15000;
+        constexpr int64_t kReplayHeadMs = 10000;
+        if (last >= 0 && media.durationMs > kReplayTailMs + kReplayHeadMs &&
+            last >= media.durationMs - kReplayTailMs && position < kReplayHeadMs) {
+            ++petPlayCount_;
+            petRemarkScheduleDirty_ = true;
+        }
+        if (!petRemarks_.valid) {
+            petRemarkLastPositionMs_ = position;
+            return;
+        }
+        if (petRemarkScheduleDirty_) {
+            const uint64_t seed = taskbar_detail::petTimelineSeed(trackKey_) ^
+                                  (static_cast<uint64_t>(petPlayCount_) * 0x9E3779B97F4A7C15ull);
+            petRemarkSchedule_ = taskbar_detail::buildPetRemarkSchedule(
+                petRemarks_, sourceLines_, media.durationMs, petRemarkFrequency_, petPlayCount_,
+                seed);
+            petRemarkScheduleDirty_ = false;
+            petRemarkLastPositionMs_ = position;
+            return;
+        }
+        if (last >= 0 && position > last && position - last <= taskbar_detail::kPetRemarkMaxStepMs) {
+            if (const taskbar_detail::PetRemarkCue* cue =
+                    taskbar_detail::petRemarkBetween(petRemarkSchedule_, last, position))
+                speakPetRemark(*cue, now, h);
+        }
+        petRemarkLastPositionMs_ = position;
+    }
+
+    void speakPetRemark(const taskbar_detail::PetRemarkCue& cue, ULONGLONG now, float h) {
+        if (!hwnd)
+            return;
+        const float x = dockPet_.anchorX();
+        POINT topLeft = logicalDipToClientPoint(x - 16.0f, 0.0f);
+        POINT bottomRight = logicalDipToClientPoint(x + 16.0f, h);
+        ClientToScreen(hwnd, &topLeft);
+        ClientToScreen(hwnd, &bottomRight);
+        const RECT anchor{std::min(topLeft.x, bottomRight.x), std::min(topLeft.y, bottomRight.y),
+                          std::max(topLeft.x, bottomRight.x), std::max(topLeft.y, bottomRight.y)};
+        petBubble_.show(cue.text, anchor, static_cast<UINT>(std::lround(scale() * 96.0f)),
+                        clientAnimations_, cue.durationMs);
+        if (!petBubble_.isVisible())
+            return;
+        petSpeakingUntilMs_ = now + cue.durationMs;
+        applyPetRemarkFace(cue.face, now);
+    }
+
+    void applyPetRemarkFace(PetRemarkFace face, ULONGLONG now) {
+        using taskbar_detail::PetAction;
+        using taskbar_detail::PetEyes;
+        using taskbar_detail::PetParticle;
+        using taskbar_detail::PetPose;
+        auto front = [&](PetEyes eyes) {
+            taskbar_detail::PetPoseState pose;
+            pose.pose = PetPose::FrontSway;
+            pose.eyes = eyes;
+            dockPet_.setSpeechPose(pose, now, petSpeakingUntilMs_);
+        };
+        switch (face) {
+        case PetRemarkFace::Smile:
+            front(PetEyes::Crescent);
+            break;
+        case PetRemarkFace::Cross:
+            front(PetEyes::Cross);
+            break;
+        case PetRemarkFace::Star:
+            front(PetEyes::Star);
+            break;
+        case PetRemarkFace::Teary:
+            front(PetEyes::Teary);
+            break;
+        case PetRemarkFace::Chin: {
+            taskbar_detail::PetPoseState pose;
+            pose.pose = PetPose::Chin;
+            dockPet_.setSpeechPose(pose, now, petSpeakingUntilMs_);
+            break;
+        }
+        case PetRemarkFace::Sigh:
+            dockPet_.playAction(PetAction::Sigh, PetParticle::None, now);
+            break;
+        case PetRemarkFace::Cheer:
+            dockPet_.playAction(PetAction::FistCheer, PetParticle::None, now);
+            break;
+        case PetRemarkFace::Laugh:
+            dockPet_.playAction(PetAction::Laugh, PetParticle::None, now);
+            break;
+        case PetRemarkFace::Heart:
+            dockPet_.playAction(PetAction::Heart, PetParticle::Heart, now);
+            break;
+        case PetRemarkFace::Surprised:
+            dockPet_.playAction(PetAction::Surprised, PetParticle::Exclaim, now);
+            break;
+        case PetRemarkFace::None:
+            break;
+        }
+    }
+
+    // 结束说话：撤下说话姿态；hideBubble 为 true 时同时收起气泡（切歌或宠物隐藏）。
+    void endPetSpeech(ULONGLONG now, bool hideBubble) {
+        if (hideBubble)
+            petBubble_.hide(clientAnimations_);
+        if (petSpeakingUntilMs_ == 0)
+            return;
+        petSpeakingUntilMs_ = 0;
+        dockPet_.setSpeechPose({}, now, 0);
     }
 
     void drawImmersiveRightSide(float w, float h, bool showSpectrum) {
@@ -6683,6 +6832,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         discardDeviceResources();
         volumePopup_.resetRenderDevice();
         progressPopup_.resetRenderDevice();
+        petBubble_.resetRenderDevice();
         requestInvalidation(RenderInvalidation::Paint);
         requestFrameAndFlush();
         mediaPopup.resetRenderDevice();
@@ -12222,6 +12372,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drag_.end();
             volumePopup_.destroy();
             progressPopup_.destroy();
+            petBubble_.destroy();
             mediaPopup.destroy();
             releaseAll();
             hwnd = nullptr;

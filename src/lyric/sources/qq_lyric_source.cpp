@@ -175,4 +175,67 @@ void fillQqSongInfo(CURL* curl, const std::wstring& title, const std::wstring& a
     }
 }
 
+bool fetchQqSongIntro(CURL* curl, const std::wstring& title, const std::wstring& artist,
+                      int64_t durationMs, QqSongIntro& out) {
+    out = {};
+    if (!curl || title.empty())
+        return false;
+    // 歌曲简介只在新版检索接口的结果中提供；GET 方式以 data 参数传入请求体。
+    nlohmann::json request;
+    request["comm"] = {{"ct", "19"}, {"cv", "1859"}, {"uin", "0"}};
+    request["req"] = {{"module", "music.search.SearchCgiService"},
+                      {"method", "DoSearchForQQMusicDesktop"},
+                      {"param",
+                       {{"query", toUtf8(artist.empty() ? title : title + L" " + artist)},
+                        {"num_per_page", 5},
+                        {"page_num", 1},
+                        {"search_type", 0}}}};
+    const std::string data = request.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    char* esc = curl_easy_escape(curl, data.c_str(), static_cast<int>(data.size()));
+    const std::string url =
+        "https://u.y.qq.com/cgi-bin/musicu.fcg?data=" + std::string(esc ? esc : "");
+    if (esc)
+        curl_free(esc);
+    std::string body;
+    if (!httpGet(curl, url, "https://y.qq.com/", body))
+        return false;
+    try {
+        const auto j = nlohmann::json::parse(body, nullptr, false);
+        if (j.is_discarded() || !j.contains("req") || j["req"].value("code", -1) != 0)
+            return false;
+        const auto& list = j["req"]["data"]["body"]["song"]["list"];
+        if (!list.is_array())
+            return false;
+        const MatchQuery q{title, artist, durationMs, extractVersionTags(title)};
+        int bestScore = kScoreThreshold - 1;
+        for (const auto& s : list) {
+            std::wstring singers;
+            if (s.contains("singer") && s["singer"].is_array()) {
+                for (const auto& sg : s["singer"]) {
+                    if (!singers.empty())
+                        singers += L'/';
+                    singers += toWide(sg.value("name", ""));
+                }
+            }
+            const int64_t intervalMs = static_cast<int64_t>(s.value("interval", 0)) * 1000;
+            const int score =
+                scoreCandidate(q, toWide(s.value("name", "")), singers, intervalMs);
+            if (score <= bestScore)
+                continue;
+            const auto album = s.value("album", nlohmann::json::object());
+            QqSongIntro intro;
+            intro.subtitle = toWide(s.value("subtitle", ""));
+            if (intro.subtitle.empty())
+                intro.subtitle = toWide(album.value("subtitle", ""));
+            intro.album = toWide(album.value("name", ""));
+            bestScore = score;
+            out = std::move(intro);
+        }
+        return bestScore >= kScoreThreshold;
+    } catch (const nlohmann::json::exception&) {
+        out = {};
+        return false;
+    }
+}
+
 } // namespace lyric_detail

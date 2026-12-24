@@ -167,6 +167,7 @@ void App::dispatchAppMessage(const MSG& msg) {
         syncAiSyllables();
         syncAiEasterEggs();
         syncAiPetChoreography();
+        syncAiPetRemarks();
     } else if (msg.message == kMsgAiTrackMatchReady) {
         playback_.onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload>(
             reinterpret_cast<AiTrackMatchPayload*>(msg.lParam)));
@@ -183,6 +184,9 @@ void App::dispatchAppMessage(const MSG& msg) {
     } else if (msg.message == kMsgAiPetChoreographyReady) {
         playback_.onAiPetChoreographyReady(std::unique_ptr<AiPetChoreographyPayload>(
             reinterpret_cast<AiPetChoreographyPayload*>(msg.lParam)));
+    } else if (msg.message == kMsgAiPetRemarksReady) {
+        playback_.onAiPetRemarksReady(std::unique_ptr<AiPetRemarksPayload>(
+            reinterpret_cast<AiPetRemarksPayload*>(msg.lParam)));
     } else if (msg.message == kMsgAiConnectionTestReady) {
         onAiConnectionTestReady(std::unique_ptr<AiConnectionTestPayload>(
             reinterpret_cast<AiConnectionTestPayload*>(msg.lParam)));

@@ -180,6 +180,9 @@ struct SettingsState {
     bool aiSyllableTimingEnabled = false;
     bool aiEasterEggsEnabled = false;
     bool aiPetChoreographyEnabled = false;
+    bool aiPetRemarksEnabled = false;
+    int petRemarkTone = 0;      // 0 随机，1~5 温柔、俏皮、毒舌、文艺、中二
+    int petRemarkFrequency = 1; // 0 少、1 适中、2 多
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers;
     std::wstring aiBaseUrl;
     std::wstring aiModel;
@@ -346,6 +349,9 @@ struct SettingsActions {
     std::function<void(bool)> onAiSyllableTimingEnabled;
     std::function<void(bool)> onAiEasterEggsEnabled;
     std::function<void(bool)> onAiPetChoreographyEnabled;
+    std::function<void(bool)> onAiPetRemarksEnabled;
+    std::function<void(int)> onPetRemarkTone;
+    std::function<void(int)> onPetRemarkFrequency;
     std::function<void()> onAddAiTrackMatchFirstPlayer;
     std::function<void(int)> onRemoveAiTrackMatchFirstPlayer;
     std::function<void()> onEditAiBaseUrl;

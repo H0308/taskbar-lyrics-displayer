@@ -86,6 +86,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/lyric/ai_chat_client.cpp
     src/lyric/ai_easter_eggs.cpp
     src/lyric/ai_pet_choreography.cpp
+    src/lyric/ai_pet_remarks.cpp
     src/lyric/ai_secondary_lyric.cpp
     src/lyric/ai_syllable_timing.cpp
     src/lyric/ai_track_match.cpp
@@ -137,6 +138,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/ui/taskbar/lyric_panel_layout.cpp
     src/ui/taskbar/paused_content.cpp
     src/ui/taskbar/pet_choreography.cpp
+    src/ui/taskbar/pet_remarks.cpp
     src/ui/taskbar/placement.cpp
     src/ui/taskbar/scene_transition.cpp
     src/ui/taskbar/text_scroll.cpp
@@ -249,6 +251,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/media_popup.cpp
     src/ui/anchored_popup.cpp
     src/ui/progress_popup.cpp
+    src/ui/pet_bubble.cpp
     src/ui/volume_popup.cpp
     src/ui/app_volume_list.cpp
     src/ui/dock_backdrop.cpp

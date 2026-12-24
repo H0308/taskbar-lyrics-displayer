@@ -621,6 +621,7 @@ void App::syncTaskbarOrientation() {
         if (compactChanged) {
             syncAiEasterEggs();
             syncAiPetChoreography();
+            syncAiPetRemarks();
             refreshSettingsDialog(true);
         }
         return;

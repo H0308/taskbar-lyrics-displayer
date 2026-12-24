@@ -5,10 +5,13 @@
 #include "ui/taskbar/lyric_transition.h"
 #include "ui/taskbar/paused_content.h"
 #include "ui/taskbar/pet_choreography.h"
+#include "ui/taskbar/pet_remarks.h"
 #include "ui/taskbar/render_state.h"
 #include "ui/taskbar/scene_transition.h"
 #include "ui/taskbar/text_scroll.h"
 #include "ui/taskbar/vinyl_animation.h"
+
+#include <algorithm>
 
 using taskbar_detail::InvalidationSnapshot;
 using taskbar_detail::RenderInvalidation;
@@ -119,6 +122,137 @@ TEST_CASE("pet_choreography.instrumental_timeline_is_reproducible") {
         EXPECT_EQ(first.cues[i].action, taskbar_detail::PetAction::Sigh);
         if (i > 0)
             EXPECT_TRUE(first.cues[i].atMs - first.cues[i - 1].atMs >= 40000);
+    }
+}
+
+TEST_CASE("pet_remarks.schedule_spacing_replay_and_frequency") {
+    using taskbar_detail::PetRemarkCue;
+    // 8 秒前奏，两段长间奏，47 秒尾奏
+    const std::vector<LyricLine> lines = {
+        timedLine(8000, 11000, L"一"),
+        timedLine(80000, 83000, L"二"),
+        timedLine(150000, 153000, L"三"),
+    };
+    PetRemarks remarks;
+    remarks.valid = true;
+    remarks.items = {
+        {L"开场", PetRemarkTiming::Opening, 0, PetRemarkFace::Cross},
+        {L"间奏", PetRemarkTiming::Interlude, 0, PetRemarkFace::Laugh},
+        {L"唱完", PetRemarkTiming::AfterLine, 1, PetRemarkFace::Sigh},
+        {L"结尾", PetRemarkTiming::Ending, 0, PetRemarkFace::Smile},
+        {L"第 {n} 遍了", PetRemarkTiming::Replay, 0, PetRemarkFace::Star},
+    };
+    const auto first = taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 2, 1, 7);
+    const auto again = taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 2, 1, 7);
+    // 「多」：开场、第二句前后与尾奏各一句，间隔不足 40 秒的候选让位
+    EXPECT_EQ(first.size(), 3u);
+    EXPECT_EQ(first.size(), again.size());
+    for (size_t i = 0; i < first.size(); ++i) {
+        EXPECT_EQ(first[i].atMs, again[i].atMs);
+        EXPECT_TRUE(first[i].text == again[i].text);
+        // 首次播放不说重播评论；相邻两句至少隔 40 秒
+        EXPECT_TRUE(first[i].text.find(L"遍") == std::wstring::npos);
+        EXPECT_TRUE(first[i].durationMs >= 5000u && first[i].durationMs <= 9000u);
+        if (i > 0)
+            EXPECT_TRUE(first[i].atMs - first[i - 1].atMs >= taskbar_detail::petRemarkSpacingMs(2));
+    }
+
+    // 第三遍播放时开场改说重播评论并替换次数
+    const auto replay = taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 2, 3, 7);
+    EXPECT_FALSE(replay.empty());
+    EXPECT_EQ(replay.front().atMs, 2000);
+    EXPECT_TRUE(replay.front().text == L"第 3 遍了");
+    EXPECT_EQ(replay.front().face, PetRemarkFace::Star);
+    for (const PetRemarkCue& cue : replay)
+        EXPECT_TRUE(cue.text != L"开场");
+
+    // 「少」每首一句，「适中」每首两句且相隔至少 60 秒
+    for (uint64_t seed = 1; seed <= 40; ++seed) {
+        const auto few = taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 0, 1, seed);
+        EXPECT_EQ(few.size(), 1u);
+        const auto some = taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 1, 1, seed);
+        EXPECT_EQ(some.size(), 2u);
+        if (some.size() == 2u)
+            EXPECT_TRUE(some[1].atMs - some[0].atMs >= taskbar_detail::petRemarkSpacingMs(1));
+    }
+
+    // 触发查询不含起点
+    const auto* cue = taskbar_detail::petRemarkBetween(replay, 1500, 2500);
+    EXPECT_TRUE(cue != nullptr);
+    EXPECT_TRUE(taskbar_detail::petRemarkBetween(replay, 2000, 2600) == nullptr);
+
+    remarks.valid = false;
+    EXPECT_TRUE(taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 2, 1, 7).empty());
+}
+
+TEST_CASE("pet_remarks.mixed_tones_prefer_variety") {
+    // 前奏开场、两段长间奏与尾奏；温柔有两条候选，毒舌与中二各一条
+    const std::vector<LyricLine> lines = {
+        timedLine(8000, 11000, L"一"),
+        timedLine(80000, 83000, L"二"),
+        timedLine(150000, 153000, L"三"),
+    };
+    PetRemarks remarks;
+    remarks.valid = true;
+    remarks.mixed = true;
+    remarks.items = {
+        {L"温柔开场", PetRemarkTiming::Opening, 0, PetRemarkFace::Smile, PetRemarkTone::Gentle},
+        {L"温柔间奏", PetRemarkTiming::Interlude, 0, PetRemarkFace::Smile, PetRemarkTone::Gentle},
+        {L"毒舌间奏", PetRemarkTiming::Interlude, 0, PetRemarkFace::Sigh, PetRemarkTone::Snarky},
+        {L"中二结尾", PetRemarkTiming::Ending, 0, PetRemarkFace::Cheer, PetRemarkTone::Chuuni},
+    };
+    auto toneOf = [&](const std::wstring& text) {
+        for (const auto& item : remarks.items)
+            if (item.text == text)
+                return item.tone;
+        return PetRemarkTone::Gentle;
+    };
+    bool orderVaries = false;
+    std::wstring firstText;
+    for (uint64_t seed = 1; seed <= 30; ++seed) {
+        const auto schedule =
+            taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 2, 1, seed);
+        EXPECT_EQ(schedule.size(), 3u);
+        // 先把三种语气各排一句，第二条温柔候选因间隔不足放不下，三句语气互不相同
+        std::vector<PetRemarkTone> tones;
+        for (const auto& cue : schedule) {
+            const PetRemarkTone tone = toneOf(cue.text);
+            EXPECT_TRUE(std::find(tones.begin(), tones.end(), tone) == tones.end());
+            tones.push_back(tone);
+        }
+        if (!schedule.empty()) {
+            if (firstText.empty())
+                firstText = schedule.front().text;
+            else if (schedule.front().text != firstText)
+                orderVaries = true;
+        }
+    }
+    // 不同播放的开场语气随种子变化
+    EXPECT_TRUE(orderVaries);
+}
+
+TEST_CASE("pet_remarks.work_remarks_first") {
+    const std::vector<LyricLine> lines = {
+        timedLine(8000, 11000, L"一"),
+        timedLine(80000, 83000, L"二"),
+        timedLine(150000, 153000, L"三"),
+    };
+    PetRemarks remarks;
+    remarks.valid = true;
+    remarks.items = {
+        {L"通用开场", PetRemarkTiming::Opening, 0, PetRemarkFace::Smile},
+        {L"通用结尾", PetRemarkTiming::Ending, 0, PetRemarkFace::Smile},
+        {L"作品间奏", PetRemarkTiming::Interlude, 0, PetRemarkFace::Teary, PetRemarkTone::Gentle,
+         true},
+        {L"作品结尾", PetRemarkTiming::Ending, 0, PetRemarkFace::Sigh, PetRemarkTone::Gentle, true},
+    };
+    // 「适中」只说两句时，无论种子如何都先说结合作品的两句
+    for (uint64_t seed = 1; seed <= 30; ++seed) {
+        const auto schedule =
+            taskbar_detail::buildPetRemarkSchedule(remarks, lines, 200000, 1, 1, seed);
+        EXPECT_EQ(schedule.size(), 2u);
+        for (const auto& cue : schedule)
+            EXPECT_TRUE(cue.text == L"作品间奏" || cue.text == L"作品结尾");
     }
 }
 

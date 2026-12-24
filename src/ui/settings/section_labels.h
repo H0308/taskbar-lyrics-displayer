@@ -314,6 +314,12 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Egg;
     case kIdAiPetChoreographyEnabled:
         return Kind::MusicNote;
+    case kIdAiPetRemarksEnabled:
+        return Kind::Toast;
+    case kIdPetRemarkTone:
+        return Kind::Stack;
+    case kIdPetRemarkFrequency:
+        return Kind::Duration;
     case kIdAiTrackMatchEnabled:
         return Kind::Search;
     // 切歌行为

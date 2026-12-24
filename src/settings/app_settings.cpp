@@ -704,6 +704,9 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     aiSyllableTimingEnabled_ = j.value("aiSyllableTimingEnabled", false);
     aiEasterEggsEnabled_ = j.value("aiEasterEggsEnabled", false);
     aiPetChoreographyEnabled_ = j.value("aiPetChoreographyEnabled", false);
+    aiPetRemarksEnabled_ = j.value("aiPetRemarksEnabled", false);
+    petRemarkTone_ = std::clamp(j.value("petRemarkTone", 0), 0, 5);
+    petRemarkFrequency_ = std::clamp(j.value("petRemarkFrequency", 1), 0, 2);
     {
         const std::string style = j.value("aiTranslationStyle", std::string("standard"));
         aiTranslationStyle_ = AiTranslationStyle::Standard;
@@ -1142,6 +1145,9 @@ nlohmann::json AppSettings::toJson() const {
     j["aiSyllableTimingEnabled"] = aiSyllableTimingEnabled_;
     j["aiEasterEggsEnabled"] = aiEasterEggsEnabled_;
     j["aiPetChoreographyEnabled"] = aiPetChoreographyEnabled_;
+    j["aiPetRemarksEnabled"] = aiPetRemarksEnabled_;
+    j["petRemarkTone"] = petRemarkTone_;
+    j["petRemarkFrequency"] = petRemarkFrequency_;
     j["aiTranslationStyle"] = aiTranslationStyleCode(aiTranslationStyle_);
     j["aiBaseUrl"] = toUtf8(aiBaseUrl_);
     j["aiModel"] = toUtf8(aiModel_);

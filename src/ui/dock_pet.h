@@ -38,6 +38,11 @@ public:
     // 在关键歌词处播放一次点缀动作，结束后回到当前姿态；particle 在动作的固定时刻飘出。
     void playAction(taskbar_detail::PetAction action, taskbar_detail::PetParticle particle,
                     std::uint64_t nowMs);
+    // 说话期间临时替换编排姿态（如正面轻摆加眼型、托腮），到 untilMs 后恢复编排姿态。
+    void setSpeechPose(const taskbar_detail::PetPoseState& pose, std::uint64_t nowMs,
+                       std::uint64_t untilMs);
+    // 角色水平中心（宿主逻辑 DIP），供说话气泡定位。
+    float anchorX() const noexcept { return x_; }
     void tick(std::uint64_t nowMs);
 
     bool animating() const noexcept;
@@ -66,6 +71,8 @@ private:
     void drawZzz(ID2D1DeviceContext* target, float headX, float headY);
     // 编排姿态只在新版图集（含编排动作行）上生效。
     bool scriptedPose() const noexcept;
+    bool speechPoseActive() const noexcept;
+    const taskbar_detail::PetPoseState& activePose() const noexcept;
     void emitParticle(taskbar_detail::PetParticle kind, std::uint64_t nowMs);
     void drawParticles(ID2D1DeviceContext* target, float headX, float headY, float scale);
     std::uint32_t nextRandom();
@@ -116,6 +123,9 @@ private:
     bool choreographyAvailable_ = false;
     taskbar_detail::PetPoseState pose_;
     std::uint64_t poseStartedMs_ = 0;
+    taskbar_detail::PetPoseState speechPose_;
+    std::uint64_t speechStartedMs_ = 0;
+    std::uint64_t speechUntilMs_ = 0;
     std::uint64_t nextAmbientMs_ = 0;
     bool actionActive_ = false;
     taskbar_detail::PetAction action_ = taskbar_detail::PetAction::Heart;
