@@ -353,8 +353,9 @@ private:
     std::vector<std::wstring> dockQuickAppActions_;
     UINT taskbarCreatedMsg_ =
         0; // Explorer 重启广播（只有顶层窗口收得到，托盘窗口不能用 HWND_MESSAGE）
-    // 主线程写入；卡死看门狗线程读取以区分退出过程中的卡死。
+    // 主线程写入；卡死看门狗线程读取以区分退出过程中的卡死与阻塞阶段。
     std::atomic<bool> shutdownRequested_{false};
+    std::atomic<const wchar_t*> shutdownStage_{L"none"};
     // 由显示线程卡死自动重启拉起时置位，启动后只读，供看门狗判定短时间内重复卡死。
     bool startedAfterUiHang_ = false;
     ULONGLONG startedTickMs_ = 0;

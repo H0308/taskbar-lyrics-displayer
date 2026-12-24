@@ -306,7 +306,7 @@ void App::destroyTray() {
 }
 
 void App::updateTrayIcon() {
-    if (!trayHwnd)
+    if (!trayHwnd || shutdownRequested_)
         return;
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);

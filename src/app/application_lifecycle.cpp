@@ -15,6 +15,8 @@ namespace {
 constexpr ULONGLONG kRepeatedUiHangWindowMs = 5 * 60 * 1000;
 // 卡死重启的新进程最多等待旧进程退出这么久，超时说明旧进程无法结束。
 constexpr DWORD kUiHangRestartParentWaitMs = 15000;
+// 退出清理总超时：避免主线程在后台线程/外部 COM 调用中无限阻塞，留下托盘或僵尸进程。
+constexpr auto kShutdownTimeout = std::chrono::seconds(10);
 
 std::wstring currentExecutablePath() {
     std::wstring executable(32768, L'\0');
@@ -47,12 +49,16 @@ DWORD launchRestartProcess(const std::wstring& executable, bool afterUiHang) {
 App::~App() {
     // 初始化失败时不会经过 requestQuit；析构阶段的卡死同样只结束进程、不重启。
     shutdownRequested_ = true;
+    shutdownStage_.store(L"dtor-diagnostic-threads", std::memory_order_release);
     diagnosticExportThreads_.stopAndJoin();
+    shutdownStage_.store(L"dtor-cache-threads", std::memory_order_release);
     joinCacheThreads();
     startupUpdateCheck_.reset();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
+    shutdownStage_.store(L"dtor-destroy-taskbar", std::memory_order_release);
     destroyTaskbar();
     // 切歌弹窗线程与宿主线程一样纳入看门狗，必须在看门狗停止前结束。
+    shutdownStage_.store(L"dtor-destroy-song-toast", std::memory_order_release);
     songToast_.reset();
     if (appMessageHwnd_)
         DestroyWindow(std::exchange(appMessageHwnd_, nullptr));
@@ -133,22 +139,40 @@ void App::requestQuit() {
     if (shutdownRequested_)
         return;
     shutdownRequested_ = true;
+    shutdownStage_.store(L"prepare", std::memory_order_release);
+    uiHangWatchdog_.armShutdownTimeout(kShutdownTimeout, [this](ULONGLONG elapsedMs) {
+        const wchar_t* stage = shutdownStage_.load(std::memory_order_acquire);
+        runtimeLogger_.writef(L"[watchdog] shutdown-timeout stage=%s elapsed=%llums",
+                              stage ? stage : L"unknown",
+                              static_cast<unsigned long long>(elapsedMs));
+        runtimeLogger_.flushSync();
+        TerminateProcess(GetCurrentProcess(), 1);
+    });
     startupUpdateCheck_.reset();
     flushBackgroundBlurSettingsSave();
     runtimeLogger_.write(L"[lifecycle] quit requested");
     runtimeLogger_.flushSync();
 
-    // 先销毁仍由 Explorer 承载的任务栏窗口和托盘窗口，再结束消息循环。
-    // 仅投递 WM_QUIT 会把这部分清理推迟到 main() 返回后的析构阶段，
-    // 任务栏歌词窗口或探测线程可能在此期间继续存活。
+    // 先销毁托盘图标和托盘窗口，避免后续停止后台线程或销毁任务栏窗口耗时或阻塞时
+    // 在通知区域残留无响应的托盘图标。
+    shutdownStage_.store(L"cancel-timers", std::memory_order_release);
     cancelTaskbarAutoRestore();
     cancelTaskbarDisplayRebuildRetry();
     cancelMissingMonitorCheck();
-    destroyTaskbar();
     cancelSongToastCoverWait();
-    songToast_.reset();
     closeUpdatePrompt();
+    shutdownStage_.store(L"destroy-tray", std::memory_order_release);
     destroyTray();
+
+    // 显式区分停止频谱与销毁任务栏窗口两个阶段，便于退出超时日志准确定位卡点。
+    shutdownStage_.store(L"stop-spectrum", std::memory_order_release);
+    spectrum_.stop();
+    shutdownStage_.store(L"destroy-taskbar", std::memory_order_release);
+    destroyTaskbar();
+    shutdownStage_.store(L"destroy-song-toast", std::memory_order_release);
+    songToast_.reset();
+    shutdownStage_.store(L"post-quit", std::memory_order_release);
+    runtimeLogger_.write(L"[lifecycle] quit cleanup complete");
     PostQuitMessage(0);
 }
 } // namespace lyrics_app
@@ -301,10 +325,13 @@ bool App::translateDialogMessage(MSG& msg) {
 }
 
 void App::finish() {
+    shutdownStage_.store(L"finish-diagnostic-threads", std::memory_order_release);
     diagnosticExportThreads_.stopAndJoin();
+    shutdownStage_.store(L"finish-cache-threads", std::memory_order_release);
     joinCacheThreads();
     closeUpdatePrompt();
     destroyTray();
+    shutdownStage_.store(L"finished", std::memory_order_release);
     runtimeLogger_.write(L"[lifecycle] message loop ended");
     runtimeLogger_.flushSync();
 }

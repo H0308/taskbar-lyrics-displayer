@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -49,14 +50,12 @@ public:
     AudioSpectrumDiagnostics diagnostics() const;
 
 private:
-    void run(); // 捕获线程主循环：找进程 -> 捕获 -> 出错/退出后重试
+    struct SessionState;
+    static void runSession(const std::shared_ptr<SessionState>& state); // 捕获线程主循环：找进程 -> 捕获 -> 出错/退出后重试
 
     std::thread thread_;
-    std::atomic<bool> stop_{false};
-    std::atomic<bool> reconnectRequested_{false};
-    std::array<std::atomic<float>, kBandCount> bands_{};
-    mutable std::mutex targetMutex_;
+    mutable std::mutex stateMutex_;
+    std::shared_ptr<SessionState> state_;
     AudioSessionTarget target_{{L"QQMusic.exe"}, {}};
-    mutable std::mutex diagMutex_;
-    AudioSpectrumDiagnostics diag_;
+    AudioSpectrumDiagnostics lastDiag_;
 };
