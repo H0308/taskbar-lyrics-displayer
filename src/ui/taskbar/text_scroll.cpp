@@ -122,7 +122,13 @@ void TextScroll::advance(const TextScrollInput& input) {
             scrollAnimating_ = animating;
             return;
         }
-        if (!holdLyricScroll && (input.playing || !input.animations)) {
+        // 行过渡期间（含 Pending 等待排版捕获旧行偏移，以及 Running 期间新行入场）
+        // 冻结歌词与辅助歌词的滚动状态与模式标记，避免旧行偏移在退场前被清零跳回开头。
+        if (holdLyricScroll && input.animations) {
+            scrollAnimating_ = animating;
+            return;
+        }
+        if (input.playing || !input.animations) {
             advanceState(secondaryMarquee_, input.verticalSecondaryExtent, lyricAreaH,
                          makeLyricConfig(kVerticalLyricGap, lyricLineDurationSec_));
         }
@@ -130,23 +136,21 @@ void TextScroll::advance(const TextScrollInput& input) {
             lyricUsingKaraoke_ = true;
             lyricMarquee_.reset();
             const float before = karaokeOffset_;
-            if (!holdLyricScroll) {
-                if (verticalLyricExtent > lyricAreaH) {
-                    const float sungX = input.karaokeProgress;
-                    // 逐字高亮跟随时，只有内容超出底部后才向上回收文本，避免当前字被推出可视区。
-                    const float target = std::clamp(
-                        lyricAreaH * 0.3f -
-                            verticalLyricExtent *
-                                (input.lyricWidth > 0.0f ? sungX / input.lyricWidth : 0.0f),
-                        lyricAreaH - verticalLyricExtent, 0.0f);
-                    const float diff = target - karaokeOffset_;
-                    const float followDtMs = std::clamp(std::max(dt, 0.0f) * 1000.0f, 0.0f, 250.0f);
-                    const float alpha = 1.0f - std::exp(-followDtMs / kKaraokeScrollFollowMs);
-                    karaokeOffset_ =
-                        std::fabs(diff) < 0.5f ? target : karaokeOffset_ + diff * alpha;
-                } else {
-                    karaokeOffset_ = 0.0f;
-                }
+            if (verticalLyricExtent > lyricAreaH) {
+                const float sungX = input.karaokeProgress;
+                // 逐字高亮跟随时，只有内容超出底部后才向上回收文本，避免当前字被推出可视区。
+                const float target = std::clamp(
+                    lyricAreaH * 0.3f -
+                        verticalLyricExtent *
+                            (input.lyricWidth > 0.0f ? sungX / input.lyricWidth : 0.0f),
+                    lyricAreaH - verticalLyricExtent, 0.0f);
+                const float diff = target - karaokeOffset_;
+                const float followDtMs = std::clamp(std::max(dt, 0.0f) * 1000.0f, 0.0f, 250.0f);
+                const float alpha = 1.0f - std::exp(-followDtMs / kKaraokeScrollFollowMs);
+                karaokeOffset_ =
+                    std::fabs(diff) < 0.5f ? target : karaokeOffset_ + diff * alpha;
+            } else {
+                karaokeOffset_ = 0.0f;
             }
             if (karaokeOffset_ != before)
                 animating = true;
@@ -160,7 +164,7 @@ void TextScroll::advance(const TextScrollInput& input) {
         } else {
             lyricUsingKaraoke_ = false;
             karaokeOffset_ = 0.0f;
-            if ((lyricMarqueePlaying || idleMarquee) && !holdLyricScroll) {
+            if (lyricMarqueePlaying || idleMarquee) {
                 if (statusTextOneShot_ && idleMarquee) {
                     if (oneShotMarquee(lyricMarquee_, verticalLyricExtent, lyricAreaH,
                                        kVerticalLyricGap)) {
@@ -204,26 +208,29 @@ void TextScroll::advance(const TextScrollInput& input) {
         scrollAnimating_ = animating;
         return;
     }
+    // 行过渡期间冻结歌词与辅助歌词的滚动状态，避免切行待排版帧因逐字判定暂时失效而把旧行偏移清零。
+    if (holdLyricScroll && input.animations) {
+        scrollAnimating_ = animating;
+        return;
+    }
     // 逐字歌词：滚动位置跟随逐字填充进度，把当前唱到的位置保持在区域 30% 处，
     // 行尾为止不再循环；非逐字歌词走平滑加减速单程浏览。
     if (input.karaoke && input.animations) {
         lyricUsingKaraoke_ = true;
         lyricMarquee_.reset();
         const float before = karaokeOffset_;
-        if (!holdLyricScroll) {
-            if (input.lyricWidth > lyricAreaW) {
-                // karaokeProgX_ 由 render 每帧更新；行刚切换时还没对应进度，从头开始
-                const float sungX = input.karaokeProgress;
-                const float target =
-                    std::clamp(sungX - lyricAreaW * 0.3f, 0.0f, input.lyricWidth - lyricAreaW);
-                const float diff = target - karaokeOffset_;
-                // 用时间常数而不是固定帧比例，保证 30/60/120Hz 下观感一致。
-                const float followDtMs = std::clamp(std::max(dt, 0.0f) * 1000.0f, 0.0f, 250.0f);
-                const float alpha = 1.0f - std::exp(-followDtMs / kKaraokeScrollFollowMs);
-                karaokeOffset_ = std::fabs(diff) < 0.5f ? target : karaokeOffset_ + diff * alpha;
-            } else {
-                karaokeOffset_ = 0.0f;
-            }
+        if (input.lyricWidth > lyricAreaW) {
+            // karaokeProgX_ 由 render 每帧更新；行刚切换时还没对应进度，从头开始
+            const float sungX = input.karaokeProgress;
+            const float target =
+                std::clamp(sungX - lyricAreaW * 0.3f, 0.0f, input.lyricWidth - lyricAreaW);
+            const float diff = target - karaokeOffset_;
+            // 用时间常数而不是固定帧比例，保证 30/60/120Hz 下观感一致。
+            const float followDtMs = std::clamp(std::max(dt, 0.0f) * 1000.0f, 0.0f, 250.0f);
+            const float alpha = 1.0f - std::exp(-followDtMs / kKaraokeScrollFollowMs);
+            karaokeOffset_ = std::fabs(diff) < 0.5f ? target : karaokeOffset_ + diff * alpha;
+        } else {
+            karaokeOffset_ = 0.0f;
         }
         if (karaokeOffset_ != before)
             animating = true;
@@ -237,7 +244,7 @@ void TextScroll::advance(const TextScrollInput& input) {
     } else {
         lyricUsingKaraoke_ = false;
         karaokeOffset_ = 0.0f;
-        if ((lyricMarqueePlaying || idleMarquee) && !holdLyricScroll) {
+        if (lyricMarqueePlaying || idleMarquee) {
             if (statusTextOneShot_ && idleMarquee) {
                 if (oneShotMarquee(lyricMarquee_, input.lyricWidth, lyricAreaW, horizontalGap)) {
                     scrollAnimating_ = false;
@@ -253,7 +260,7 @@ void TextScroll::advance(const TextScrollInput& input) {
             resetIfDisabled(lyricMarquee_);
         }
     }
-    if (lyricMarqueePlaying && !holdLyricScroll) {
+    if (lyricMarqueePlaying) {
         advanceState(secondaryMarquee_, input.secondaryWidth, lyricAreaW,
                      makeLyricConfig(horizontalGap, lyricLineDurationSec_));
     } else {

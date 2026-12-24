@@ -7883,12 +7883,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             isVerticalTaskbar() && verticalLyricHeight_ > 0.0f ? verticalLyricHeight_ : lyricWidth_;
         scroll_.setLineTiming(lines, currentLine, extent,
                               isVerticalTaskbar() ? kVerticalLyricGap : kTextPadding * 2.0f);
-        bool lyricChanged = lyric != lastLyric_;
+        const bool lineSwitched = preparedTransition || displayLine != previousDisplayLine;
+        const bool lyricChanged = lyric != lastLyric_ || lineSwitched;
         const bool verticalSecondaryChanged =
-            input.vertical && (preparedTransition || displayLine != previousDisplayLine ||
+            input.vertical && (lineSwitched ||
                                previousVerticalSecondaryHeight !=
                                    verticalLyricColumns_.secondaryHeight);
-        const bool secondaryChanged = secondary != lastSecondary_ || verticalSecondaryChanged;
+        const bool secondaryChanged =
+            secondary != lastSecondary_ || lineSwitched || verticalSecondaryChanged;
         if (lyricChanged) {
             scroll_.resetLyric();
             lastLyric_ = lyric;
@@ -9998,20 +10000,71 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 return;
             }
             const float movementT = transition.movement;
-            float outgoingBlockH =
+            const float outgoingBlockH =
                 outgoingLyricBlockHeight_ > 0.0f ? outgoingLyricBlockHeight_ : outgoingLyricHeight_;
-            float outgoingY = h * 0.5f - outgoingBlockH * 0.5f;
-            float travel = std::max(outgoingLyricHeight_, lyricHeight_) + kLyricPreviewGap;
-            float direction = transition_.direction() >= 0 ? 1.0f : -1.0f;
-            float oldShift = -direction * travel * movementT;
-            float incomingStartY = direction > 0.0f
-                                       ? outgoingY + outgoingLyricHeight_ + kLyricPreviewGap
-                                       : coreY - travel;
-            float incomingY = incomingStartY + (coreY - incomingStartY) * movementT;
+            const float outgoingY = h * 0.5f - outgoingBlockH * 0.5f;
+            const float direction = transition_.direction() >= 0 ? 1.0f : -1.0f;
+            // 仅当前一句本来是双行预览模式且正向切行时，下一句才位于下方预览位可平滑上移接班；
+            // 前一句是带翻译双行、单行或反向切行时，走与普通两行切换一致的整块上下翻页，
+            // 避免新句高不透明度叠在前一句翻译上、位移偏短或新预览行延迟闪现。
+            const bool promotePreview =
+                transition_.outgoingDoubleLine() && transition_.direction() > 0;
+            if (!promotePreview) {
+                const float travel = std::max(lyricBlockH, outgoingBlockH);
+                const float oldShift = -direction * travel * movementT;
+                const float newShift = direction * travel * (1.0f - movementT);
+                if (!transition_.hideOutgoing() &&
+                    typesetter_.resources().outgoingLyricLayout_.Get()) {
+                    drawLyricScrollingText(typesetter_.resources().outgoingLyricLayout_.Get(),
+                                           outgoingLyricWidth_, outgoingLyricHeight_, lyricAreaW,
+                                           lyricAreaX, outgoingY + oldShift,
+                                           outgoingLyricScrollOffset_, coreBrush, effectOutline,
+                                           effectGlow, nullptr, 0.0f, 1.0f - transition.fadeOut);
+                    if (transition_.outgoingDoubleLine() &&
+                        typesetter_.resources().outgoingNextLyricLayout_.Get()) {
+                        drawLyricScrollingText(
+                            typesetter_.resources().outgoingNextLyricLayout_.Get(),
+                            outgoingNextLyricWidth_, outgoingNextLyricHeight_, lyricAreaW,
+                            lyricAreaX,
+                            outgoingY + outgoingLyricHeight_ + kLyricPreviewGap + oldShift, 0.0f,
+                            previewBrush, secondLineEffect(effectOutline),
+                            secondLineEffect(effectGlow), nullptr, 0.0f,
+                            kLyricPreviewOpacity * (1.0f - transition.fadeOut));
+                    } else if (typesetter_.resources().outgoingSecondaryLayout_.Get()) {
+                        drawLyricScrollingText(typesetter_.resources().outgoingSecondaryLayout_.Get(),
+                                               outgoingSecondaryWidth_, outgoingSecondaryHeight_,
+                                               lyricAreaW, lyricAreaX,
+                                               outgoingY + outgoingLyricHeight_ + 1.0f + oldShift,
+                                               outgoingSecondaryScrollOffset_, secondaryTextBrush(),
+                                               secondLineEffect(effectOutline),
+                                               secondLineEffect(effectGlow), nullptr, 0.0f,
+                                               1.0f - transition.fadeOut);
+                    }
+                }
+                drawLyricScrollingText(
+                    typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_,
+                    lyricAreaW, lyricAreaX, coreY + newShift, scroll_.lyric(), incomingBrush,
+                    effectOutline, effectGlow,
+                    incomingKaraoke ? static_cast<ID2D1Brush*>(brushLyric_.Get()) : nullptr,
+                    incomingProgX, transition.fadeIn, true);
+                if (typesetter_.resources().nextLyricLayout_.Get()) {
+                    const float nextY = coreY + lyricHeight_ + kLyricPreviewGap + newShift;
+                    drawLyricScrollingText(
+                        typesetter_.resources().nextLyricLayout_.Get(), nextLyricWidth_,
+                        nextLyricHeight_, lyricAreaW, lyricAreaX, nextY, 0.0f, previewBrush,
+                        secondLineEffect(effectOutline), secondLineEffect(effectGlow), nullptr,
+                        0.0f, kLyricPreviewOpacity * transition.fadeIn, true);
+                }
+                return;
+            }
+            const float travel = std::max(outgoingLyricHeight_, lyricHeight_) + kLyricPreviewGap;
+            const float oldShift = -direction * travel * movementT;
+            const float incomingStartY = outgoingY + outgoingLyricHeight_ + kLyricPreviewGap;
+            const float incomingY = incomingStartY + (coreY - incomingStartY) * movementT;
             const float previewScale = lyricPreviewScale();
-            float incomingScale = previewScale + (1.0f - previewScale) * movementT;
+            const float incomingScale = previewScale + (1.0f - previewScale) * movementT;
             // y 是主字号布局的位置；缩小时校正半个缩放差，使视觉中心跟随位移而不跳动。
-            float scaledIncomingY = incomingY - lyricHeight_ * (1.0f - incomingScale) * 0.5f;
+            const float scaledIncomingY = incomingY - lyricHeight_ * (1.0f - incomingScale) * 0.5f;
 
             // 超出部分的消失与第二行上移同步：转场起点取预览期实际可见的右边界
             // （预览放得下=整行可见；放不下=预览渐隐位置，均换算到核心行文本坐标），
@@ -10031,16 +10084,6 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                        lyricAreaX, outgoingY + oldShift, outgoingLyricScrollOffset_,
                                        coreBrush, effectOutline, effectGlow, nullptr, 0.0f,
                                        1.0f - transition.fadeOut);
-                if (!transition_.outgoingDoubleLine() &&
-                    typesetter_.resources().outgoingSecondaryLayout_.Get())
-                    drawLyricScrollingText(typesetter_.resources().outgoingSecondaryLayout_.Get(),
-                                           outgoingSecondaryWidth_, outgoingSecondaryHeight_,
-                                           lyricAreaW, lyricAreaX,
-                                           outgoingY + outgoingLyricHeight_ + 1.0f + oldShift,
-                                           outgoingSecondaryScrollOffset_, secondaryTextBrush(),
-                                           secondLineEffect(effectOutline),
-                                           secondLineEffect(effectGlow), nullptr, 0.0f,
-                                           1.0f - transition.fadeOut);
             }
             drawScaledScrollingText(
                 typesetter_.resources().lyricLayout_.Get(), lyricWidth_, lyricHeight_, lyricAreaW,
