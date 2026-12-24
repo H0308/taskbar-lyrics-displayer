@@ -186,22 +186,24 @@ void drawSongToastPositionRadio(fluent::FluentDialogSurface::Painter& painter,
         return;
 
     const float gridW = row.controlRect.right - row.controlRect.left;
+    const float gridH = row.controlRect.bottom - row.controlRect.top;
     row.optionRects.clear();
-    const size_t count = std::min<size_t>(row.options.size(), 2);
+    const size_t count = std::min<size_t>(
+        row.options.size(), static_cast<size_t>(SongToastPosition::BottomRight) + 1);
     if (count == 0)
         return;
-    const float cardW = std::min(
-        kSongToastPositionCardW,
-        (gridW - kSongToastPositionCardGap * static_cast<float>(count - 1)) /
-            static_cast<float>(count));
-    const float cardsW = cardW * static_cast<float>(count) +
-                         kSongToastPositionCardGap * static_cast<float>(count - 1);
-    const float cardsLeft = row.controlRect.left + (gridW - cardsW) * 0.5f;
+    const size_t columns = std::min<size_t>(count, 3);
+    const size_t rowsCount = (count + columns - 1) / columns;
+    const float cardW = (gridW - kSongToastPositionCardGap * static_cast<float>(columns - 1)) /
+                        static_cast<float>(columns);
+    const float cardH = (gridH - kSongToastPositionCardGap * static_cast<float>(rowsCount - 1)) /
+                        static_cast<float>(rowsCount);
     for (size_t i = 0; i < count; ++i) {
-        const float left = cardsLeft + static_cast<float>(i) *
+        const float left = row.controlRect.left + static_cast<float>(i % columns) *
                            (cardW + kSongToastPositionCardGap);
-        const D2D1_RECT_F card = D2D1::RectF(left, row.controlRect.top, left + cardW,
-                                             row.controlRect.bottom);
+        const float top = row.controlRect.top + static_cast<float>(i / columns) *
+                          (cardH + kSongToastPositionCardGap);
+        const D2D1_RECT_F card = D2D1::RectF(left, top, left + cardW, top + cardH);
         row.optionRects.push_back(card);
 
         const bool selected = static_cast<int>(i) == row.selected;
@@ -213,18 +215,19 @@ void drawSongToastPositionRadio(fluent::FluentDialogSurface::Painter& painter,
                                 row.enabled ? hoverWeight(ctx, row.id, static_cast<int>(i)) : 0.0f,
                                 pressed);
 
-        const float artworkW = std::min(100.0f, cardW - 20.0f);
+        const float artworkW = std::min(92.0f, cardW - 22.0f);
         const D2D1_RECT_F artwork = D2D1::RectF(
             card.left + (cardW - artworkW) * 0.5f, card.top + 8.0f,
             card.left + (cardW + artworkW) * 0.5f, card.top + 58.0f);
-        ctx.artwork.drawSongToastPositionArtwork(painter, artwork, i == 0, row.enabled);
+        ctx.artwork.drawSongToastPositionArtwork(painter, artwork,
+                                                 static_cast<SongToastPosition>(i), row.enabled);
 
         // 示意图先画，单选框最后画，避免位置指示被单选框遮住。
-        drawRadioIndicator(painter, row, card, selected, hovered, pressed, 16.0f, 16.0f);
+        drawRadioIndicator(painter, row, card, selected, hovered, pressed, 14.0f, 14.0f);
 
         painter.drawText(row.options[i], titleFormat,
-                         D2D1::RectF(card.left + 10.0f, card.top + 65.0f,
-                                     card.right - 10.0f, card.bottom - 8.0f),
+                         D2D1::RectF(card.left + 8.0f, card.top + 65.0f,
+                                     card.right - 8.0f, card.bottom - 8.0f),
                          row.enabled ? p.text : p.disabled);
     }
 }

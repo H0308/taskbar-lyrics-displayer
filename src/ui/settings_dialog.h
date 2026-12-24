@@ -150,11 +150,12 @@ struct SettingsState {
     bool floatingCardFollowAlbum = false; // 播放时磨砂背景颜色跟随当前专辑
     bool floatingCardAutoTextContrast = true; // 磨砂卡片自动适配文字颜色
     bool floatingCardLyricPanel = false; // 媒体卡片控制行显示歌词面板按钮
-    bool songToastEnabled = false;    // 切歌时在屏幕中下方弹出歌曲信息
+    bool songToastEnabled = false;    // 切歌时弹出歌曲信息卡片
     int songToastDurationSec = 4;     // 切歌弹窗停留秒数（1~10）
     bool songToastSkipFullscreen = true; // 前台有全屏应用时不弹出
-    int songToastPosition = 1;      // 0 中上 1 中下
+    int songToastPosition = static_cast<int>(SongToastPosition::BottomCenter); // 0 左上 1 中上 2 右上 3 左下 4 中下 5 右下
     bool songToastFollowMouseMonitor = false;
+    bool songToastInteractive = false; // false 鼠标穿透，true 允许悬停暂停与切歌控制
     bool songToastPreviewAvailable = false;
     fluent::ThemeMode taskbarThemeMode = fluent::ThemeMode::FollowSystem;
     fluent::ThemeMode windowThemeMode = fluent::ThemeMode::FollowApp;
@@ -330,6 +331,7 @@ struct SettingsActions {
     std::function<void(bool)> onSongToastSkipFullscreen;
     std::function<void(int)> onSongToastPosition;
     std::function<void(bool)> onSongToastFollowMouseMonitor;
+    std::function<void(bool)> onSongToastInteractive;
     std::function<void()> onPreviewSongToast;
     std::function<void(fluent::ThemeMode)> onTaskbarTheme;
     std::function<void(fluent::ThemeMode)> onWindowTheme;

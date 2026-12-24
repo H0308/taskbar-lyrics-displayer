@@ -1333,10 +1333,19 @@ void App::applySongToastFollowMouseMonitor(bool follow) {
 }
 
 void App::applySongToastPosition(int position) {
-    settings_.songToastTop_ = position == 0;
+    const int clamped = std::clamp(position, 0, static_cast<int>(SongToastPosition::BottomRight));
+    settings_.songToastPosition_ = static_cast<SongToastPosition>(clamped);
     if (songToast_)
-        songToast_->setPlacementTop(settings_.songToastTop_);
-    logSettingInt(L"song-toast-position", settings_.songToastTop_ ? 0 : 1);
+        songToast_->setPosition(settings_.songToastPosition_);
+    logSettingInt(L"song-toast-position", clamped);
+    saveSettings();
+}
+
+void App::applySongToastInteractive(bool interactive) {
+    settings_.songToastInteractive_ = interactive;
+    if (songToast_)
+        songToast_->setInteractive(interactive);
+    logSettingBool(L"song-toast-interactive", interactive);
     saveSettings();
 }
 
@@ -1451,8 +1460,12 @@ void App::notifySongToast() {
             return;
         toast->setEnabled(true);
         toast->setDurationSec(settings_.songToastDurationSec_);
-        toast->setPlacementTop(settings_.songToastTop_);
+        toast->setPosition(settings_.songToastPosition_);
         toast->setFollowMouseMonitor(settings_.songToastFollowMouseMonitor_);
+        toast->setInteractive(settings_.songToastInteractive_);
+        toast->setControlCallback([this](MediaControl c, uint64_t sessionGeneration) {
+            onControl(c, sessionGeneration, 0);
+        });
         songToast_ = std::move(toast);
     }
     songToast_->showSong(presentation_.frame().media);
@@ -3197,8 +3210,9 @@ SettingsState App::currentSettingsState() const {
     st.songToastEnabled = settings_.songToastEnabled_;
     st.songToastDurationSec = settings_.songToastDurationSec_;
     st.songToastSkipFullscreen = settings_.songToastSkipFullscreen_;
-    st.songToastPosition = settings_.songToastTop_ ? 0 : 1;
+    st.songToastPosition = static_cast<int>(settings_.songToastPosition_);
     st.songToastFollowMouseMonitor = settings_.songToastFollowMouseMonitor_;
+    st.songToastInteractive = settings_.songToastInteractive_;
     st.songToastPreviewAvailable =
         st.mediaSessionAlive && !presentation_.frame().media.title.empty();
     st.taskbarThemeMode = settings_.taskbarThemeMode_;
@@ -3472,6 +3486,7 @@ SettingsActions App::buildSettingsActions() {
     act.onSongToastFollowMouseMonitor = [this](bool follow) {
         applySongToastFollowMouseMonitor(follow);
     };
+    act.onSongToastInteractive = [this](bool on) { applySongToastInteractive(on); };
     act.onPreviewSongToast = [this] { notifySongToast(); };
     act.onTaskbarTheme = [this](fluent::ThemeMode mode) { applyTaskbarTheme(mode); };
     act.onWindowTheme = [this](fluent::ThemeMode mode) { applyWindowTheme(mode); };

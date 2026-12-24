@@ -39,6 +39,16 @@ enum class SongTransitionStyle {
     CoverFlip,
 };
 
+// 切歌弹窗停靠位置（按设置页 2 行 × 3 列顺序排列；默认中下）。
+enum class SongToastPosition {
+    TopLeft = 0,
+    TopCenter = 1,
+    TopRight = 2,
+    BottomLeft = 3,
+    BottomCenter = 4,
+    BottomRight = 5,
+};
+
 enum class LyricAlignment {
     Left,
     Center,

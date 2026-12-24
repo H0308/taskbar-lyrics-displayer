@@ -579,6 +579,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
 
     case kIdSongToastDuration:
     case kIdSongToastSkipFullscreen:
+    case kIdSongToastInteractive:
     case kIdSongToastPosition:
     case kIdSongToastMonitor:
     case kIdSongToastPreview:

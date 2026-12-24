@@ -236,6 +236,8 @@ bool SettingsSections::onSongToastCommand(int id, Row* row) {
             duration->enabled = row->checked;
         if (auto* skipFullscreen = findRow(kIdSongToastSkipFullscreen))
             skipFullscreen->enabled = row->checked;
+        if (auto* interactive = findRow(kIdSongToastInteractive))
+            interactive->enabled = row->checked;
         if (auto* position = findRow(kIdSongToastPosition))
             position->enabled = row->checked;
         if (actions.onSongToastEnabled)
@@ -251,7 +253,14 @@ bool SettingsSections::onSongToastCommand(int id, Row* row) {
         if (actions.onSongToastSkipFullscreen)
             actions.onSongToastSkipFullscreen(row->checked);
         break;
+    case kIdSongToastInteractive:
+        row->checked = !row->checked;
+        state.songToastInteractive = row->checked;
+        if (actions.onSongToastInteractive)
+            actions.onSongToastInteractive(row->checked);
+        break;
     case kIdSongToastPosition:
+        state.songToastPosition = row->selected;
         if (actions.onSongToastPosition)
             actions.onSongToastPosition(row->selected);
         break;

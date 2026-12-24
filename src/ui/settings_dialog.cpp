@@ -2045,7 +2045,8 @@ struct SettingsDialog::Impl {
 
                 const float gridTop = titleTop + row.titleHeight + kModeGridTopGap;
                 row.controlRect = D2D1::RectF(
-                    innerX, gridTop, innerRight, gridTop + kSongToastPositionCardH);
+                    innerX, gridTop, innerRight,
+                    gridTop + kSongToastPositionCardH * 2.0f + kSongToastPositionCardGap);
                 y += rowH + row.gapAfter;
                 continue;
             }

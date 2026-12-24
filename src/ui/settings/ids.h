@@ -61,6 +61,7 @@ inline constexpr int kIdSongToastDuration = 441;
 inline constexpr int kIdSongToastSkipFullscreen = 442;
 inline constexpr int kIdSongToastPosition = 443;
 inline constexpr int kIdSongToastMonitor = 484;
+inline constexpr int kIdSongToastInteractive = 596;
 inline constexpr int kIdSongToastPreview = 485;
 inline constexpr int kIdPickFont = 420;
 inline constexpr int kIdUiFontSource = 510;

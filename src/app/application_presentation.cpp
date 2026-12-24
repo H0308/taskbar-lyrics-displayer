@@ -540,6 +540,8 @@ void App::tryExtractAlbumColor() {
                                    playback_.state().albumPalette_);
     const SmtcSnapshot snap = monitor.snapshot();
     forEachHost([&](TaskbarHost* host) { applyPresentationFrameToHost(host, snap); });
+    if (songToast_)
+        songToast_->setMedia(presentation_.frame().media);
     applyFontColors();
 }
 } // namespace lyrics_app

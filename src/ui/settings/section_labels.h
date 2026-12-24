@@ -338,6 +338,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Display;
     case kIdSongToastPosition:
         return Kind::Position;
+    case kIdSongToastInteractive:
+        return Kind::PlayControls;
     case kIdSongToastPreview:
         return Kind::PlayWindow;
     // 性能与存储

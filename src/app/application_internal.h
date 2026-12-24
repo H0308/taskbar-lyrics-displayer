@@ -804,6 +804,8 @@ private:
 
     void applySongToastPosition(int position);
 
+    void applySongToastInteractive(bool interactive);
+
     // 前台窗口覆盖整块显示器（无边框全屏和独占全屏都命中）时视为全屏应用；
     // 桌面、任务栏等外壳窗口不算。
     bool foregroundFullscreen(std::wstring* monitorDeviceName = nullptr);

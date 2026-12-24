@@ -637,8 +637,23 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     songToastEnabled_ = j.value("songToast", false);
     songToastDurationSec_ = std::clamp(j.value("songToastDuration", 4), 1, 10);
     songToastSkipFullscreen_ = j.value("songToastSkipFullscreen", true);
-    songToastTop_ = j.value("songToastPosition", std::string("bottom")) == "top";
+    {
+        const std::string pos = j.value("songToastPosition", std::string("bottom"));
+        if (pos == "top-left")
+            songToastPosition_ = SongToastPosition::TopLeft;
+        else if (pos == "top" || pos == "top-center")
+            songToastPosition_ = SongToastPosition::TopCenter;
+        else if (pos == "top-right")
+            songToastPosition_ = SongToastPosition::TopRight;
+        else if (pos == "bottom-left")
+            songToastPosition_ = SongToastPosition::BottomLeft;
+        else if (pos == "bottom-right")
+            songToastPosition_ = SongToastPosition::BottomRight;
+        else
+            songToastPosition_ = SongToastPosition::BottomCenter;
+    }
     songToastFollowMouseMonitor_ = j.value("songToastFollowMouseMonitor", false);
+    songToastInteractive_ = j.value("songToastInteractive", false);
     taskbarThemeMode_ = themeModeFromConfig(j.value("taskbarTheme", std::string("system")),
                                             fluent::ThemeMode::FollowSystem);
     windowThemeMode_ = themeModeFromConfig(j.value("windowTheme", std::string("app")),
@@ -1115,8 +1130,33 @@ nlohmann::json AppSettings::toJson() const {
     j["songToast"] = songToastEnabled_;
     j["songToastDuration"] = songToastDurationSec_;
     j["songToastSkipFullscreen"] = songToastSkipFullscreen_;
-    j["songToastPosition"] = songToastTop_ ? "top" : "bottom";
+    {
+        const char* posName = "bottom";
+        switch (songToastPosition_) {
+        case SongToastPosition::TopLeft:
+            posName = "top-left";
+            break;
+        case SongToastPosition::TopCenter:
+            posName = "top";
+            break;
+        case SongToastPosition::TopRight:
+            posName = "top-right";
+            break;
+        case SongToastPosition::BottomLeft:
+            posName = "bottom-left";
+            break;
+        case SongToastPosition::BottomRight:
+            posName = "bottom-right";
+            break;
+        case SongToastPosition::BottomCenter:
+        default:
+            posName = "bottom";
+            break;
+        }
+        j["songToastPosition"] = posName;
+    }
     j["songToastFollowMouseMonitor"] = songToastFollowMouseMonitor_;
+    j["songToastInteractive"] = songToastInteractive_;
     j["taskbarTheme"] = themeModeConfigName(taskbarThemeMode_);
     j["windowTheme"] = themeModeConfigName(windowThemeMode_);
     j["spectrum"] = spectrumOn_;

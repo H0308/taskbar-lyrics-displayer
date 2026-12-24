@@ -562,7 +562,7 @@ void SettingsSections::createSongToastRows() {
     addHeader(kSongToastPage, L"切歌弹窗");
     Row& songToast =
         addRow(kSongToastPage, kIdSongToast, ControlKind::Toggle, L"切歌时弹出歌曲信息",
-               L"在所选显示器短暂显示封面、标题和艺术家，不响应鼠标。",
+               L"在所选显示器短暂显示封面、标题和艺术家，附带底边倒计时与主色微光边框。",
                40.0f, kRowTallH);
     songToast.checked = minimal ? false : state.songToastEnabled;
     songToast.enabled = !minimal;
@@ -575,13 +575,22 @@ void SettingsSections::createSongToastRows() {
     Row& songToastSkipFullscreen = addToggle(kSongToastPage, kIdSongToastSkipFullscreen,
                                              L"全屏应用时关闭弹窗", state.songToastSkipFullscreen);
     songToastSkipFullscreen.enabled = !minimal && state.songToastEnabled;
+    Row& songToastInteractive = addRow(
+        kSongToastPage, kIdSongToastInteractive, ControlKind::Toggle,
+        L"允许悬停交互与切歌控制",
+        L"关闭时保持鼠标穿透；开启后悬停暂停倒计时，并在右侧显示上一首、播放/暂停与下一首按钮。",
+        40.0f, kRowTallH);
+    songToastInteractive.checked = state.songToastInteractive;
+    songToastInteractive.enabled = !minimal && state.songToastEnabled;
     addHeader(kSongToastPage, L"弹出位置");
     addRadio(kSongToastPage, kIdSongToastMonitor, L"显示器选择",
              L"弹窗出现时确定，之后不随鼠标移动。", {L"主显示器", L"当前鼠标所在显示器"},
              state.songToastFollowMouseMonitor ? 1 : 0, !minimal && state.songToastEnabled,
              kRowTallH);
-    addRadio(kSongToastPage, kIdSongToastPosition, L"切歌弹窗位置", nullptr, {L"中上", L"中下"},
-             state.songToastPosition, !minimal && state.songToastEnabled, kSongToastPositionRowH);
+    addRadio(kSongToastPage, kIdSongToastPosition, L"切歌弹窗位置", nullptr,
+             {L"左上", L"中上", L"右上", L"左下", L"中下", L"右下"},
+             std::clamp(state.songToastPosition, 0, 5), !minimal && state.songToastEnabled,
+             kSongToastPositionRowH);
     addHeader(kSongToastPage, L"效果预览");
     Row& songToastPreview =
         addButton(kSongToastPage, kIdSongToastPreview, L"预览切歌弹窗",
@@ -660,7 +669,8 @@ void SettingsSections::create() {
                          kIdFloatingCardLyricPanel,
                          kIdGenericSmtcFilterMode, kIdFloatingCardBackgroundColor,
                          kIdFloatingCardFollowAlbum, kIdSongToastDuration,
-                         kIdSongToastSkipFullscreen, kIdFullscreenRenderModeMonitor,
+                         kIdSongToastSkipFullscreen, kIdSongToastInteractive,
+                         kIdFullscreenRenderModeMonitor,
                          kIdFullscreenRenderMode, kIdSpectrumColor, kIdSpectrumOpacity,
                          kIdSecondaryType, kIdCustomLocalLyricsPath, kIdCustomLocalLyricsScope,
                          kIdQqLocalLyricsPath}) {

@@ -714,8 +714,12 @@ void SettingsSections::syncSongToastRows(const SettingsState& s) {
         row->checked = s.songToastSkipFullscreen;
         row->enabled = !minimal && s.songToastEnabled;
     }
+    if (auto* row = findRow(kIdSongToastInteractive)) {
+        row->checked = s.songToastInteractive;
+        row->enabled = !minimal && s.songToastEnabled;
+    }
     if (auto* row = findRow(kIdSongToastPosition)) {
-        row->selected = std::clamp(s.songToastPosition, 0, 1);
+        row->selected = std::clamp(s.songToastPosition, 0, 5);
         row->enabled = !minimal && s.songToastEnabled;
     }
     if (auto* row = findRow(kIdSongToastMonitor)) {

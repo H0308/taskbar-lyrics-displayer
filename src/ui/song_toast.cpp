@@ -15,6 +15,7 @@
 #include <dwmapi.h>
 #include <gdiplus.h>
 #include <objbase.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <cmath>
@@ -29,38 +30,100 @@ constexpr wchar_t kWndClassName[] = L"QQMusicLyricSongToast";
 constexpr UINT_PTR kEnterTimer = 1;
 constexpr UINT_PTR kAutoHideTimer = 2;
 constexpr UINT_PTR kCloseTimer = 3;
-constexpr UINT_PTR kScrollTimer = 4;
+constexpr UINT_PTR kFrameTimer = 4;
 constexpr UINT_PTR kContentTimer = 5;
 constexpr UINT_PTR kDeviceIdleTimer = 6;
 constexpr UINT kDeviceIdleMs = 5000;
 constexpr UINT kContentAnimationMs = 160;
 constexpr UINT kEnterAnimationMs = 240;
 constexpr UINT kCloseAnimationMs = 180;
-// 超长文字滚动：与媒体卡片一致约 30fps 重绘，位移由计时器步进
-constexpr UINT kScrollTimerMs = 32;
+// 超长文字滚动与底边倒计时进度条：约 30fps 重绘
+constexpr UINT kFrameTimerMs = 32;
 constexpr float kScrollSpeedDip = 24.0f;
+// 悬停移开后至少保留的倒计时余量，避免鼠标刚移开弹窗立刻消失
+constexpr UINT kResumeMinCountdownMs = 1000;
 
 constexpr float kToastHeightDip = 64.0f;
 constexpr float kToastMinWidthDip = 248.0f;
-constexpr float kToastMaxWidthDip = 320.0f;
+constexpr float kToastInteractiveMinWidthDip = 272.0f;
+constexpr float kToastMaxWidthDip = 336.0f;
 constexpr float kToastRadiusDip = 12.0f;
 constexpr float kShadowPaddingDip = 8.0f;
 constexpr float kCoverSizeDip = 36.0f;
 constexpr float kCoverRadiusDip = 8.0f;
 constexpr float kCoverLeftDip = 10.0f;
-constexpr float kCoverTopDip = 14.0f;
+constexpr float kCoverTopDip = 13.0f;
 constexpr float kTextLeftDip = 58.0f;
 constexpr float kTextRightPaddingDip = 12.0f;
 constexpr float kTextEdgeFadeDip = 8.0f;
 constexpr float kTextGapDip = 2.0f;
+constexpr float kProgressHeightDip = 2.0f;
+constexpr int kControlButtonCount = 3;
+constexpr float kControlButtonSizeDip = 26.0f;
+constexpr float kControlButtonGapDip = 4.0f;
+constexpr float kControlRightMarginDip = 10.0f;
+constexpr float kControlTextGapDip = 8.0f;
 // 封面右下角的来源应用角标：跨出封面边缘 2px，固定显示不提供开关
 constexpr float kBadgeSizeDip = 12.0f;
 constexpr float kBadgeOverhangDip = 2.0f;
 // 滚动文本首尾相接时两份文字之间的间隔
 constexpr float kTextScrollPaddingDip = 24.0f;
-constexpr float kBottomMarginDip = 20.0f;
+constexpr float kEdgeMarginDip = 20.0f;
 constexpr float kEnterTravelDip = 12.0f;
 constexpr float kExitTravelDip = 6.0f;
+
+constexpr float kBlackTextLuminanceThreshold = 0.32f;
+
+bool isTopPosition(SongToastPosition pos) {
+    return pos == SongToastPosition::TopLeft || pos == SongToastPosition::TopCenter ||
+           pos == SongToastPosition::TopRight;
+}
+
+bool isLeftPosition(SongToastPosition pos) {
+    return pos == SongToastPosition::TopLeft || pos == SongToastPosition::BottomLeft;
+}
+
+bool isRightPosition(SongToastPosition pos) {
+    return pos == SongToastPosition::TopRight || pos == SongToastPosition::BottomRight;
+}
+
+// 中上/中下沿垂直方向进出，四个角落沿水平方向从屏幕外侧微滑进出。
+D2D1_POINT_2F travelVectorDip(SongToastPosition pos, float distance) {
+    if (isLeftPosition(pos))
+        return D2D1::Point2F(-distance, 0.0f);
+    if (isRightPosition(pos))
+        return D2D1::Point2F(distance, 0.0f);
+    return D2D1::Point2F(0.0f, isTopPosition(pos) ? -distance : distance);
+}
+
+// 根据背景明暗对专辑主色/强调色做亮度钳制：深色底提亮防发黑，浅色底略压暗防发白。
+D2D1_COLOR_F adaptiveAccentColor(COLORREF color, bool darkBackdrop) {
+    D2D1_COLOR_F tint = fluent::toD2D(color);
+    if (darkBackdrop) {
+        constexpr float kMinPeak = 0.62f;
+        const float peak = std::max({tint.r, tint.g, tint.b});
+        if (peak < kMinPeak) {
+            const float lift = (kMinPeak - peak) / std::max(0.001f, 1.0f - peak);
+            tint.r += (1.0f - tint.r) * lift;
+            tint.g += (1.0f - tint.g) * lift;
+            tint.b += (1.0f - tint.b) * lift;
+        }
+    } else {
+        const float lum = 0.2126f * tint.r + 0.7152f * tint.g + 0.0722f * tint.b;
+        constexpr float kMaxLum = 0.56f;
+        if (lum > kMaxLum) {
+            const float factor = kMaxLum / lum;
+            tint.r *= factor;
+            tint.g *= factor;
+            tint.b *= factor;
+        }
+    }
+    return tint;
+}
+
+bool rectContains(const D2D1_RECT_F& rect, float x, float y) {
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
 
 // d2d1effects.h 只声明这个 GUID；与 media_popup.cpp 相同，这里保留内部定义。
 constexpr CLSID kGaussianBlurClsid = {
@@ -75,15 +138,18 @@ struct SongToast::Impl {
 
     bool enabled = false;
     int durationSec = 4;
-    bool placementTop = false; // true 中上，false 中下
+    SongToastPosition position = SongToastPosition::BottomCenter;
     bool followMouseMonitor = false;
+    bool interactive = false;
+    std::function<void(MediaControl, uint64_t)> onControl;
     HMONITOR targetMonitor = nullptr;
     bool positioning = false;
     bool visible = false;
     bool entering = false;
     bool closing = false;
     ULONGLONG closeStartMs = 0;
-    float closeTravelPx = 0.0f;
+    float closeTravelPxX = 0.0f;
+    float closeTravelPxY = 0.0f;
     bool themeDirty = true;
     bool themeRefreshPending = false;
     bool materialNeedsApply = true;
@@ -91,8 +157,20 @@ struct SongToast::Impl {
     bool coverDirty = true;
     bool sourceIconDirty = true;
     bool textDirty = true;
-    bool scrollTimerRunning = false;
+    bool mediaDirty = false;
+    bool frameTimerRunning = false;
     bool clientAnimations = true;
+
+    // 倒计时状态机：记录剩余毫秒与最近恢复时刻，支持悬停暂停与移开续走
+    UINT countdownTotalMs = 4000;
+    UINT countdownRemainingMs = 4000;
+    ULONGLONG countdownResumeTickMs = 0;
+
+    // 非穿透交互态
+    bool hovered = false;
+    int hoverButton = -1;
+    int pressedButton = -1;
+    uint64_t pressedSession = 0;
 
     OverlayMediaInfo media;
     int cardScreenX = 0;
@@ -113,9 +191,19 @@ struct SongToast::Impl {
     ID2D1SolidColorBrush* brushControl = nullptr;
     ID2D1SolidColorBrush* brushTint = nullptr;
     ID2D1SolidColorBrush* brushShadow = nullptr;
+    ID2D1SolidColorBrush* brushAccent = nullptr;
     ID2D1Layer* contentLayer = nullptr;
+    ID2D1RoundedRectangleGeometry* cardClip = nullptr;
+    ID2D1Layer* cardLayer = nullptr;
     ID2D1LinearGradientBrush* brushTextEdgeFade = nullptr;
+    float textEdgeFadeRightDip = 0.0f;
     ID2D1Layer* textEdgeFadeLayer = nullptr;
+    ID2D1LinearGradientBrush* brushAccentStroke = nullptr;
+    bool accentStrokeValid = false;
+    COLORREF accentStrokeColor = 0;
+    bool accentStrokeDark = true;
+    float accentStrokeWidthDip = 0.0f;
+    media_control::Geometry controlIcons{};
 
     IDWriteTextFormat* fmtTitle = nullptr;
     IDWriteTextFormat* fmtArtist = nullptr;
@@ -137,6 +225,7 @@ struct SongToast::Impl {
     ID2D1Effect* backdropBlur = nullptr;
     float lastBackdropLuminance = 0.0f;
     bool hasBackdropLuminance = false;
+    bool darkBackdrop = true;
 
     static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         Impl* self = nullptr;
@@ -168,17 +257,150 @@ struct SongToast::Impl {
         KillTimer(hwnd, kEnterTimer);
         KillTimer(hwnd, kAutoHideTimer);
         KillTimer(hwnd, kCloseTimer);
-        KillTimer(hwnd, kScrollTimer);
+        KillTimer(hwnd, kFrameTimer);
         KillTimer(hwnd, kContentTimer);
         KillTimer(hwnd, kDeviceIdleTimer);
         deviceReleaseAt = 0;
         contentStartMs = 0;
         closeStartMs = 0;
-        closeTravelPx = 0.0f;
+        closeTravelPxX = 0.0f;
+        closeTravelPxY = 0.0f;
+        countdownResumeTickMs = 0;
         themeRefreshPending = false;
-        scrollTimerRunning = false;
+        frameTimerRunning = false;
         entering = false;
         closing = false;
+    }
+
+    void clearInteractionState() {
+        hovered = false;
+        hoverButton = -1;
+        pressedButton = -1;
+        pressedSession = 0;
+        if (hwnd && GetCapture() == hwnd)
+            ReleaseCapture();
+    }
+
+    void applyInteractiveStyle() {
+        if (!hwnd)
+            return;
+        const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        const LONG_PTR next = interactive ? (ex & ~WS_EX_TRANSPARENT) : (ex | WS_EX_TRANSPARENT);
+        if (next != ex) {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                             SWP_FRAMECHANGED);
+        }
+    }
+
+    bool controlsVisible() const {
+        return interactive && (hovered || pressedButton >= 0);
+    }
+
+    float controlsLeftDip() const {
+        const float groupW = kControlButtonCount * kControlButtonSizeDip +
+                             (kControlButtonCount - 1) * kControlButtonGapDip;
+        return toastWidthDip - kControlRightMarginDip - groupW;
+    }
+
+    D2D1_RECT_F controlButtonRect(int index) const {
+        const float left = controlsLeftDip() +
+                           static_cast<float>(index) * (kControlButtonSizeDip + kControlButtonGapDip);
+        const float contentH = kToastHeightDip - kProgressHeightDip;
+        const float top = (contentH - kControlButtonSizeDip) * 0.5f;
+        return D2D1::RectF(left, top, left + kControlButtonSizeDip, top + kControlButtonSizeDip);
+    }
+
+    bool buttonEnabled(int index) const {
+        switch (index) {
+        case 0:
+            return media.canPrev;
+        case 1:
+            return media.canPlayPause;
+        case 2:
+            return media.canNext;
+        default:
+            return false;
+        }
+    }
+
+    int hitControlButton(float cardDipX, float cardDipY) const {
+        if (!controlsVisible())
+            return -1;
+        for (int i = 0; i < kControlButtonCount; ++i) {
+            if (rectContains(controlButtonRect(i), cardDipX, cardDipY))
+                return i;
+        }
+        return -1;
+    }
+
+    bool pointInCardClientPx(int clientX, int clientY, float& cardDipX, float& cardDipY) const {
+        const float s = scale();
+        cardDipX = static_cast<float>(clientX) / s - kShadowPaddingDip;
+        cardDipY = static_cast<float>(clientY) / s - kShadowPaddingDip;
+        return cardDipX >= 0.0f && cardDipX <= toastWidthDip &&
+               cardDipY >= 0.0f && cardDipY <= kToastHeightDip;
+    }
+
+    UINT configuredDurationMs() const {
+        return static_cast<UINT>(std::clamp(durationSec, 1, 10)) * 1000u;
+    }
+
+    UINT currentCountdownRemainingMs() const {
+        if (countdownResumeTickMs == 0)
+            return countdownRemainingMs;
+        const ULONGLONG now = GetTickCount64();
+        const ULONGLONG elapsed = now >= countdownResumeTickMs ? now - countdownResumeTickMs : 0;
+        if (elapsed >= countdownRemainingMs)
+            return 0;
+        return countdownRemainingMs - static_cast<UINT>(elapsed);
+    }
+
+    float countdownProgress() const {
+        if (countdownTotalMs == 0)
+            return 0.0f;
+        return std::clamp(static_cast<float>(currentCountdownRemainingMs()) /
+                              static_cast<float>(countdownTotalMs),
+                          0.0f, 1.0f);
+    }
+
+    void startCountdown(UINT totalMs, bool paused) {
+        countdownTotalMs = std::max(1000u, totalMs);
+        countdownRemainingMs = countdownTotalMs;
+        if (hwnd)
+            KillTimer(hwnd, kAutoHideTimer);
+        if (paused) {
+            countdownResumeTickMs = 0;
+            return;
+        }
+        countdownResumeTickMs = GetTickCount64();
+        if (hwnd)
+            SetTimer(hwnd, kAutoHideTimer, countdownRemainingMs, nullptr);
+    }
+
+    void pauseCountdown() {
+        if (countdownResumeTickMs != 0) {
+            countdownRemainingMs = currentCountdownRemainingMs();
+            countdownResumeTickMs = 0;
+        }
+        if (hwnd)
+            KillTimer(hwnd, kAutoHideTimer);
+    }
+
+    void resumeCountdown(bool enforceMinReserve) {
+        if (!visible || closing || !hwnd)
+            return;
+        if (enforceMinReserve) {
+            const UINT reserve = std::min(countdownTotalMs, kResumeMinCountdownMs);
+            countdownRemainingMs = std::max(countdownRemainingMs, reserve);
+        }
+        if (countdownRemainingMs == 0) {
+            hideAnimated();
+            return;
+        }
+        countdownResumeTickMs = GetTickCount64();
+        SetTimer(hwnd, kAutoHideTimer, countdownRemainingMs, nullptr);
     }
 
     void refreshClientAnimations() {
@@ -192,26 +414,33 @@ struct SongToast::Impl {
         }
     }
 
-    float textAreaWidth() const {
-        return std::max(1.0f, toastWidthDip - kTextLeftDip - kTextRightPaddingDip);
+    float textRightDip() const {
+        if (controlsVisible())
+            return std::max(kTextLeftDip + 1.0f, controlsLeftDip() - kControlTextGapDip);
+        return std::max(kTextLeftDip + 1.0f, toastWidthDip - kTextRightPaddingDip);
     }
 
-    void updateScrollTimer() {
+    float textAreaWidth() const {
+        return std::max(1.0f, textRightDip() - kTextLeftDip);
+    }
+
+    void updateFrameTimer() {
         const float areaWidth = textAreaWidth();
         const bool overflow = titleWidth > areaWidth || artistWidth > areaWidth;
-        const bool shouldRun = visible && !entering && !closing && enabled &&
-                               clientAnimations && overflow;
+        const bool countdownRunning = countdownResumeTickMs != 0;
+        const bool shouldRun = visible && !entering && !closing && enabled && clientAnimations &&
+                               (overflow || countdownRunning);
         if (shouldRun) {
-            if (!scrollTimerRunning) {
+            if (!frameTimerRunning) {
                 scrollTickMs = GetTickCount64();
-                SetTimer(hwnd, kScrollTimer, kScrollTimerMs, nullptr);
-                scrollTimerRunning = true;
+                SetTimer(hwnd, kFrameTimer, kFrameTimerMs, nullptr);
+                frameTimerRunning = true;
             }
             return;
         }
-        if (scrollTimerRunning) {
-            KillTimer(hwnd, kScrollTimer);
-            scrollTimerRunning = false;
+        if (frameTimerRunning) {
+            KillTimer(hwnd, kFrameTimer);
+            frameTimerRunning = false;
         }
         if (!overflow || !clientAnimations) {
             titleScrollOffset = 0.0f;
@@ -293,9 +522,16 @@ struct SongToast::Impl {
         releaseCom(brushControl);
         releaseCom(brushTint);
         releaseCom(brushShadow);
+        releaseCom(brushAccent);
         releaseCom(contentLayer);
+        releaseCom(cardClip);
+        releaseCom(cardLayer);
         releaseCom(brushTextEdgeFade);
+        textEdgeFadeRightDip = 0.0f;
         releaseCom(textEdgeFadeLayer);
+        releaseCom(brushAccentStroke);
+        accentStrokeValid = false;
+        media_control::release(controlIcons);
         releaseCom(titleLayout);
         releaseCom(artistLayout);
         titleWidth = 0.0f;
@@ -356,6 +592,70 @@ struct SongToast::Impl {
         brushControl->SetColor(p.controlFill);
     }
 
+    void ensureTextEdgeFadeBrush(ID2D1DeviceContext* rt, float rightDip) {
+        if (!rt)
+            return;
+        if (brushTextEdgeFade && std::fabs(textEdgeFadeRightDip - rightDip) < 0.1f)
+            return;
+        releaseCom(brushTextEdgeFade);
+        textEdgeFadeRightDip = 0.0f;
+        const float areaWidth = std::max(1.0f, rightDip - kTextLeftDip);
+        const float fadeStop = std::min(0.5f, kTextEdgeFadeDip / areaWidth);
+        const D2D1_GRADIENT_STOP fadeStops[] = {
+            {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
+            {fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
+            {1.0f - fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
+            {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
+        };
+        ID2D1GradientStopCollection* fadeCollection = nullptr;
+        if (SUCCEEDED(rt->CreateGradientStopCollection(fadeStops, _countof(fadeStops),
+                                                        &fadeCollection)) &&
+            fadeCollection) {
+            const auto gradient = D2D1::LinearGradientBrushProperties(
+                D2D1::Point2F(kTextLeftDip, 0.0f), D2D1::Point2F(rightDip, 0.0f));
+            if (SUCCEEDED(rt->CreateLinearGradientBrush(gradient, fadeCollection,
+                                                        &brushTextEdgeFade)))
+                textEdgeFadeRightDip = rightDip;
+            fadeCollection->Release();
+        }
+    }
+
+    // 专辑主色微光主描边：封面侧高光平滑过渡至右侧柔和边框，按色/明暗/宽缓存避免逐帧重建。
+    void ensureAccentStrokeBrush(ID2D1DeviceContext* rt, COLORREF color, bool dark, float widthDip) {
+        if (!rt)
+            return;
+        if (brushAccentStroke && accentStrokeValid && accentStrokeColor == color &&
+            accentStrokeDark == dark && std::fabs(accentStrokeWidthDip - widthDip) < 0.1f)
+            return;
+        releaseCom(brushAccentStroke);
+        accentStrokeValid = false;
+        const D2D1_COLOR_F accent = adaptiveAccentColor(color, dark);
+        D2D1_COLOR_F startColor = accent;
+        startColor.a = dark ? 0.72f : 0.62f;
+        D2D1_COLOR_F midColor = accent;
+        midColor.a = dark ? 0.42f : 0.34f;
+        D2D1_COLOR_F endColor = accent;
+        endColor.a = dark ? 0.22f : 0.18f;
+        const D2D1_GRADIENT_STOP stops[] = {
+            {0.0f, startColor},
+            {0.48f, midColor},
+            {1.0f, endColor},
+        };
+        ID2D1GradientStopCollection* collection = nullptr;
+        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, _countof(stops), &collection)) &&
+            collection) {
+            const auto props = D2D1::LinearGradientBrushProperties(
+                D2D1::Point2F(0.0f, 0.0f), D2D1::Point2F(widthDip, kToastHeightDip));
+            if (SUCCEEDED(rt->CreateLinearGradientBrush(props, collection, &brushAccentStroke))) {
+                accentStrokeValid = true;
+                accentStrokeColor = color;
+                accentStrokeDark = dark;
+                accentStrokeWidthDip = widthDip;
+            }
+            collection->Release();
+        }
+    }
+
     bool createResources() {
         if (!createTextFormats())
             return false;
@@ -375,6 +675,7 @@ struct SongToast::Impl {
             FAILED(rt->CreateSolidColorBrush(p.controlFill, &brushControl)) ||
             FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black, 0.0f), &brushTint)) ||
             FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black, 0.0f), &brushShadow)) ||
+            FAILED(rt->CreateSolidColorBrush(p.accent, &brushAccent)) ||
             FAILED(rt->CreateLayer(&contentLayer))) {
             releaseDrawingResources();
             return false;
@@ -383,40 +684,23 @@ struct SongToast::Impl {
         auto* factory = renderer.d2d();
         if (!factory ||
             FAILED(factory->CreateRoundedRectangleGeometry(
+                D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, toastWidthDip, kToastHeightDip),
+                                  kToastRadiusDip, kToastRadiusDip),
+                &cardClip)) ||
+            FAILED(rt->CreateLayer(&cardLayer)) ||
+            FAILED(factory->CreateRoundedRectangleGeometry(
                 D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, kCoverSizeDip, kCoverSizeDip),
                                   kCoverRadiusDip, kCoverRadiusDip),
                 &coverClip)) ||
-            FAILED(rt->CreateLayer(&coverLayer))) {
+            FAILED(rt->CreateLayer(&coverLayer)) ||
+            !media_control::create(factory, controlIcons)) {
             releaseDrawingResources();
             return false;
         }
 
-        // 歌曲信息滚动时，左右各 8 DIP 逐渐淡出；使用图层透明度遮罩，
-        // 不会把动态背景覆盖成固定颜色。短文本不滚动时不启用该遮罩。
-        const float textAreaWidth =
-            std::max(1.0f, toastWidthDip - kTextLeftDip - kTextRightPaddingDip);
-        const float fadeStop = std::min(0.5f, kTextEdgeFadeDip / textAreaWidth);
-        const D2D1_GRADIENT_STOP fadeStops[] = {
-            {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-            {fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-            {1.0f - fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-            {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-        };
-        ID2D1GradientStopCollection* fadeCollection = nullptr;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(fadeStops, _countof(fadeStops),
-                                                        &fadeCollection)) &&
-            fadeCollection) {
-            const auto gradient = D2D1::LinearGradientBrushProperties(
-                D2D1::Point2F(kTextLeftDip, 0.0f),
-                D2D1::Point2F(toastWidthDip - kTextRightPaddingDip, 0.0f));
-            if (FAILED(rt->CreateLinearGradientBrush(gradient, fadeCollection,
-                                                     &brushTextEdgeFade)) ||
-                FAILED(rt->CreateLayer(&textEdgeFadeLayer))) {
-                releaseCom(brushTextEdgeFade);
-                releaseCom(textEdgeFadeLayer);
-            }
-            fadeCollection->Release();
-        }
+        if (FAILED(rt->CreateLayer(&textEdgeFadeLayer)))
+            releaseCom(textEdgeFadeLayer);
+        ensureTextEdgeFadeBrush(rt, textRightDip());
 
         themeDirty = false;
         return true;
@@ -441,8 +725,8 @@ struct SongToast::Impl {
         applyTint(cardFillColor());
         if (media.hasDominantColor)
             applyTint(fluent::toD2D(media.dominantColor, 0.08f));
-        constexpr float kBlackTextLuminanceThreshold = 0.32f;
         const bool useBlack = luminance >= kBlackTextLuminanceThreshold;
+        darkBackdrop = !useBlack;
         const D2D1_COLOR_F text = useBlack ? D2D1::ColorF(D2D1::ColorF::Black)
                                            : D2D1::ColorF(D2D1::ColorF::White);
         const D2D1_COLOR_F secondary =
@@ -635,9 +919,10 @@ struct SongToast::Impl {
         const UINT layoutDpi = dpi;
         buildTextLayouts();
         if (!visible) {
+            const float minWidth = interactive ? kToastInteractiveMinWidthDip : kToastMinWidthDip;
             const float nextWidth = std::clamp(
                 kTextLeftDip + std::max(titleWidth, artistWidth) + kTextRightPaddingDip,
-                kToastMinWidthDip, kToastMaxWidthDip);
+                minWidth, kToastMaxWidthDip);
             if (nextWidth != toastWidthDip) {
                 toastWidthDip = nextWidth;
                 themeDirty = true;
@@ -646,13 +931,17 @@ struct SongToast::Impl {
         const float s = scale();
         const int widthPx = static_cast<int>(std::lround((toastWidthDip + kShadowPaddingDip * 2.0f) * s));
         const int heightPx = static_cast<int>(std::lround((kToastHeightDip + kShadowPaddingDip * 2.0f) * s));
-        const int margin = static_cast<int>(std::lround((kBottomMarginDip - kShadowPaddingDip) * s));
+        const int margin = static_cast<int>(std::lround((kEdgeMarginDip - kShadowPaddingDip) * s));
 
         const RECT work = info.rcWork;
         const int workWidth = static_cast<int>(work.right - work.left);
-        const int x = static_cast<int>(work.left) + (workWidth - widthPx) / 2;
-        const int y = placementTop ? static_cast<int>(work.top) + margin
-                                   : static_cast<int>(work.bottom) - margin - heightPx;
+        int x = static_cast<int>(work.left) + (workWidth - widthPx) / 2;
+        if (isLeftPosition(position))
+            x = static_cast<int>(work.left) + margin;
+        else if (isRightPosition(position))
+            x = static_cast<int>(work.right) - margin - widthPx;
+        const int y = isTopPosition(position) ? static_cast<int>(work.top) + margin
+                                              : static_cast<int>(work.bottom) - margin - heightPx;
 
         cardScreenX = x;
         cardScreenY = y;
@@ -828,12 +1117,15 @@ struct SongToast::Impl {
         captureBackdrop();
         if (hasBackdropLuminance)
             applyBackdropTextContrast(lastBackdropLuminance);
+        else
+            darkBackdrop = fluent::isDarkMode(fluent::ThemeTarget::Window);
         buildTextLayouts();
         if (coverDirty)
             decodeCover();
         if (sourceIconDirty)
             decodeSourceIcon();
-        updateScrollTimer();
+        mediaDirty = false;
+        updateFrameTimer();
 
         auto* rt = renderer.renderTarget();
         if (!rt)
@@ -841,15 +1133,8 @@ struct SongToast::Impl {
         const float w = toastWidthDip;
         const float h = kToastHeightDip;
         const float radius = kToastRadiusDip;
-
-        ID2D1RoundedRectangleGeometry* capsule = nullptr;
-        ID2D1Layer* capsuleLayer = nullptr;
-        if (auto* factory = renderer.d2d()) {
-            factory->CreateRoundedRectangleGeometry(
-                D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, w, h), radius, radius), &capsule);
-        }
-        if (capsule)
-            rt->CreateLayer(&capsuleLayer);
+        const float textRight = textRightDip();
+        ensureTextEdgeFadeBrush(rt, textRight);
 
         rt->BeginDraw();
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -863,11 +1148,11 @@ struct SongToast::Impl {
                 radius + spread, radius + spread), brushShadow);
         }
 
-        const bool clipped = capsule && capsuleLayer;
+        const bool clipped = cardClip && cardLayer;
         if (clipped) {
-            rt->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), capsule,
+            rt->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), cardClip,
                                                  D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
-                          capsuleLayer);
+                          cardLayer);
         }
         if (backdropBlur) {
             const D2D1_POINT_2F offset = D2D1::Point2F(0.0f, 0.0f);
@@ -881,8 +1166,6 @@ struct SongToast::Impl {
             rt->DrawBitmap(backdropBmp, D2D1::RectF(0.0f, 0.0f, w, h), 1.0f,
                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
         }
-        if (clipped)
-            rt->PopLayer();
 
         const auto card = D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, w, h), radius, radius);
         rt->FillRoundedRectangle(card, brushBackground);
@@ -890,8 +1173,61 @@ struct SongToast::Impl {
             brushTint->SetColor(fluent::toD2D(media.dominantColor, 0.08f));
             rt->FillRoundedRectangle(card, brushTint);
         }
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), radius, radius), brushStroke, 1.0f);
+
+        // 底边极细倒计时消退进度条：画在圆角裁剪层内部，自然贴合底部圆角
+        if (brushAccent) {
+            const COLORREF barSource =
+                media.hasDominantColor ? media.dominantColor : fluent::accentColor();
+            const D2D1_COLOR_F baseAccent = adaptiveAccentColor(barSource, darkBackdrop);
+            const float progressTop = h - kProgressHeightDip;
+            D2D1_COLOR_F trackColor =
+                darkBackdrop ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f)
+                             : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.07f);
+            brushAccent->SetColor(trackColor);
+            rt->FillRectangle(D2D1::RectF(0.0f, progressTop, w, h), brushAccent);
+
+            const float ratio = countdownProgress();
+            if (ratio > 0.001f) {
+                D2D1_COLOR_F fillColor = baseAccent;
+                const bool paused = interactive && (hovered || pressedButton >= 0);
+                fillColor.a = paused ? 0.45f : (darkBackdrop ? 0.88f : 0.80f);
+                brushAccent->SetColor(fillColor);
+                rt->FillRectangle(D2D1::RectF(0.0f, progressTop, w * ratio, h), brushAccent);
+            }
+        }
+        if (clipped)
+            rt->PopLayer();
+
+        // 专辑主色微光描边（无主色时回退中性边框）
+        if (media.hasDominantColor && brushAccent) {
+            const D2D1_COLOR_F glowBase = adaptiveAccentColor(media.dominantColor, darkBackdrop);
+            D2D1_COLOR_F outerGlow = glowBase;
+            outerGlow.a = darkBackdrop ? 0.14f : 0.09f;
+            brushAccent->SetColor(outerGlow);
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(-1.5f, -1.5f, w + 1.5f, h + 1.5f),
+                                  radius + 1.5f, radius + 1.5f),
+                brushAccent, 3.0f);
+
+            D2D1_COLOR_F innerGlow = glowBase;
+            innerGlow.a = darkBackdrop ? 0.24f : 0.16f;
+            brushAccent->SetColor(innerGlow);
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(-0.5f, -0.5f, w + 0.5f, h + 0.5f),
+                                  radius + 0.5f, radius + 0.5f),
+                brushAccent, 1.5f);
+
+            ensureAccentStrokeBrush(rt, media.dominantColor, darkBackdrop, w);
+            ID2D1Brush* edgeBrush =
+                brushAccentStroke ? static_cast<ID2D1Brush*>(brushAccentStroke) : brushStroke;
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), radius, radius),
+                edgeBrush, 1.0f);
+        } else {
+            rt->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), radius, radius),
+                brushStroke, 1.0f);
+        }
 
         const bool animateContent = contentStartMs != 0;
         if (animateContent) {
@@ -920,7 +1256,7 @@ struct SongToast::Impl {
             const D2D1_POINT_2F center{(coverRect.left + coverRect.right) * 0.5f,
                                        (coverRect.top + coverRect.bottom) * 0.5f};
             const float side = kCoverSizeDip;
-            const bool lightToast = !fluent::isDarkMode(fluent::ThemeTarget::Window);
+            const bool lightToast = !darkBackdrop;
             if (brushControl) {
                 const D2D1_COLOR_F saved = brushControl->GetColor();
                 brushControl->SetColor(lightToast ? D2D1::ColorF(0.08f, 0.10f, 0.15f, 0.085f)
@@ -937,7 +1273,8 @@ struct SongToast::Impl {
                 brushControl->SetColor(saved);
             }
             if (brushSecondary) {
-                media_control::drawMusicNote(rt, center, side * 0.44f, brushSecondary);
+                media_control::drawMusicNote(rt, controlIcons, center, side * 0.44f,
+                                             brushSecondary);
             }
         }
 
@@ -951,18 +1288,18 @@ struct SongToast::Impl {
                            1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         }
 
-        // 标题 + 艺术家：整体垂直居中；无艺术家时标题单独居中
-        const float textRight = std::max(kTextLeftDip + 1.0f, w - kTextRightPaddingDip);
+        // 标题 + 艺术家：在进度条上方区域垂直居中；无艺术家时标题单独居中
+        const float contentH = h - kProgressHeightDip;
         float titleTop = 0.0f;
         float artistTop = 0.0f;
         if (artistHeight > 0.0f && titleHeight > 0.0f) {
             const float total = titleHeight + kTextGapDip + artistHeight;
-            titleTop = std::max(0.0f, (h - total) * 0.5f);
+            titleTop = std::max(0.0f, (contentH - total) * 0.5f);
             artistTop = titleTop + titleHeight + kTextGapDip;
         } else if (titleHeight > 0.0f) {
-            titleTop = std::max(0.0f, (h - titleHeight) * 0.5f);
+            titleTop = std::max(0.0f, (contentH - titleHeight) * 0.5f);
         } else if (artistHeight > 0.0f) {
-            artistTop = std::max(0.0f, (h - artistHeight) * 0.5f);
+            artistTop = std::max(0.0f, (contentH - artistHeight) * 0.5f);
         }
         if (titleLayout) {
             drawScrollingText(rt, titleLayout, titleWidth, titleHeight,
@@ -979,10 +1316,41 @@ struct SongToast::Impl {
 
         if (animateContent)
             rt->PopLayer();
+
+        // 非穿透交互模式悬停时在右侧显示播放控制按钮（放在内容淡入层外，连点切歌不闪烁）
+        if (controlsVisible() && brushText && brushControl) {
+            const D2D1_COLOR_F savedControl = brushControl->GetColor();
+            const D2D1_COLOR_F savedText = brushText->GetColor();
+            for (int i = 0; i < kControlButtonCount; ++i) {
+                const D2D1_RECT_F btn = controlButtonRect(i);
+                const bool canClick = buttonEnabled(i);
+                const bool isPressed = canClick && pressedButton == i;
+                const bool isHovered = canClick && hoverButton == i;
+                if (isPressed || isHovered) {
+                    const float fillAlpha = isPressed ? 0.24f : 0.14f;
+                    brushControl->SetColor(darkBackdrop
+                                               ? D2D1::ColorF(1.0f, 1.0f, 1.0f, fillAlpha)
+                                               : D2D1::ColorF(0.0f, 0.0f, 0.0f, fillAlpha));
+                    const float btnRadius = (btn.right - btn.left) * 0.5f;
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(btn, btnRadius, btnRadius),
+                                             brushControl);
+                }
+                D2D1_COLOR_F iconColor = savedText;
+                if (!canClick)
+                    iconColor.a *= 0.32f;
+                brushText->SetColor(iconColor);
+                const D2D1_POINT_2F center{(btn.left + btn.right) * 0.5f,
+                                           (btn.top + btn.bottom) * 0.5f};
+                const float iconRadius = i == 1 ? 6.2f : 5.6f;
+                media_control::draw(rt, controlIcons, i, media.playing, center, iconRadius,
+                                    brushText);
+            }
+            brushControl->SetColor(savedControl);
+            brushText->SetColor(savedText);
+        }
+
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         const HRESULT hr = rt->EndDraw();
-        releaseCom(capsule);
-        releaseCom(capsuleLayer);
         if (FAILED(hr)) {
             runtime_log::writef(L"[song-toast] EndDraw failed: 0x%08X, releasing drawing resources",
                                 static_cast<unsigned>(hr));
@@ -994,6 +1362,51 @@ struct SongToast::Impl {
             return false;
         }
         return true;
+    }
+
+    void resumeFromClosing(float cardX, float cardY) {
+        if (!visible || !closing || !hwnd)
+            return;
+        KillTimer(hwnd, kCloseTimer);
+        closing = false;
+        const float t = std::clamp(
+            static_cast<float>(GetTickCount64() - closeStartMs) /
+                static_cast<float>(kCloseAnimationMs),
+            0.0f, 1.0f);
+        const float progress = t * t * (3.0f - 2.0f * t);
+        closeStartMs = 0;
+        const float resumeOffsetX = closeTravelPxX * progress;
+        const float resumeOffsetY = closeTravelPxY * progress;
+        const float resumeOpacity = 1.0f - progress;
+        const UINT resumeDurationMs =
+            std::max(1u, static_cast<UINT>(std::lround(kEnterAnimationMs * t)));
+        closeTravelPxX = 0.0f;
+        closeTravelPxY = 0.0f;
+
+        hovered = true;
+        hoverButton = hitControlButton(cardX, cardY);
+        pauseCountdown();
+        const UINT reserve = std::min(countdownTotalMs, kResumeMinCountdownMs);
+        countdownRemainingMs = std::max(countdownRemainingMs, reserve);
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&tme);
+
+        entering = clientAnimations && progress > 0.0f;
+        if (!render()) {
+            hideImmediate();
+            return;
+        }
+        if (entering &&
+            renderer.animateRoot(resumeOffsetX, 0.0f, resumeOffsetY, 0.0f, resumeOpacity, 1.0f,
+                                 static_cast<float>(resumeDurationMs) / 1000.0f) &&
+            renderer.commit()) {
+            SetTimer(hwnd, kEnterTimer, resumeDurationMs, nullptr);
+        } else {
+            entering = false;
+            renderer.resetRoot();
+            renderer.commit();
+            updateFrameTimer();
+        }
     }
 
     void showSong() {
@@ -1014,8 +1427,11 @@ struct SongToast::Impl {
         textDirty = true;
         coverDirty = true;
         sourceIconDirty = true;
+        mediaDirty = true;
+        const UINT durationMs = configuredDurationMs();
         if (visible) {
             const bool wasClosing = closing;
+            float resumeOffsetX = 0.0f;
             float resumeOffsetY = 0.0f;
             float resumeOpacity = 1.0f;
             UINT resumeDurationMs = 0;
@@ -1029,59 +1445,64 @@ struct SongToast::Impl {
                 const float progress = t * t * (3.0f - 2.0f * t);
                 closeStartMs = 0;
                 if (clientAnimations && progress > 0.0f) {
-                    resumeOffsetY = closeTravelPx * progress;
+                    resumeOffsetX = closeTravelPxX * progress;
+                    resumeOffsetY = closeTravelPxY * progress;
                     resumeOpacity = 1.0f - progress;
                     resumeDurationMs =
                         std::max(1u, static_cast<UINT>(std::lround(kEnterAnimationMs * t)));
                     entering = true;
                 }
-                closeTravelPx = 0.0f;
+                closeTravelPxX = 0.0f;
+                closeTravelPxY = 0.0f;
             }
-            KillTimer(hwnd, kAutoHideTimer);
+            const bool keepPaused = interactive && (hovered || pressedButton >= 0);
+            startCountdown(durationMs, keepPaused);
             if (clientAnimations && !entering) {
                 contentStartMs = GetTickCount64();
                 SetTimer(hwnd, kContentTimer, USER_TIMER_MINIMUM, nullptr);
             }
             const bool rendered = render();
             if (!rendered) {
-                if (wasClosing) {
+                if (wasClosing)
                     hideImmediate();
-                } else {
-                    SetTimer(hwnd, kAutoHideTimer,
-                             static_cast<UINT>(std::clamp(durationSec, 1, 10)) * 1000, nullptr);
-                }
                 return;
             }
             if (wasClosing) {
                 if (entering &&
-                    renderer.animateRoot(0.0f, 0.0f, resumeOffsetY, 0.0f, resumeOpacity, 1.0f,
-                                         static_cast<float>(resumeDurationMs) / 1000.0f) &&
+                    renderer.animateRoot(resumeOffsetX, 0.0f, resumeOffsetY, 0.0f, resumeOpacity,
+                                         1.0f, static_cast<float>(resumeDurationMs) / 1000.0f) &&
                     renderer.commit()) {
                     SetTimer(hwnd, kEnterTimer, resumeDurationMs, nullptr);
                 } else {
                     entering = false;
                     renderer.resetRoot();
                     renderer.commit();
-                    updateScrollTimer();
+                    updateFrameTimer();
                 }
             }
-            SetTimer(hwnd, kAutoHideTimer,
-                     static_cast<UINT>(std::clamp(durationSec, 1, 10)) * 1000, nullptr);
             return;
         }
         killTimers();
+        clearInteractionState();
         backdropDirty = true;
         entering = clientAnimations;
+        countdownTotalMs = std::max(1000u, durationMs);
+        countdownRemainingMs = countdownTotalMs;
+        countdownResumeTickMs = 0;
         if (!layoutAndPosition() || !render()) {
             entering = false;
+            killTimers();
             return;
         }
 
         // 窗口保持固定位置，只让 DirectComposition 根视觉滑入 + 淡入；
-        // 中上时从上方滑入，与中下方向相反。
+        // 中上/中下沿垂直方向进出，四角沿水平方向从屏幕外侧微滑入。
         renderer.resetRoot();
-        const float travel = (placementTop ? -kEnterTravelDip : kEnterTravelDip) * scale();
-        if (clientAnimations && !renderer.animateRoot(0.0f, 0.0f, travel, 0.0f, 0.0f, 1.0f,
+        const D2D1_POINT_2F travelDip = travelVectorDip(position, kEnterTravelDip);
+        const float travelX = travelDip.x * scale();
+        const float travelY = travelDip.y * scale();
+        if (clientAnimations &&
+            !renderer.animateRoot(travelX, 0.0f, travelY, 0.0f, 0.0f, 1.0f,
                                   static_cast<float>(kEnterAnimationMs) / 1000.0f)) {
             entering = false;
             renderer.resetRoot();
@@ -1089,12 +1510,11 @@ struct SongToast::Impl {
         renderer.commit();
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         visible = true;
+        startCountdown(durationMs, false);
         if (entering)
             SetTimer(hwnd, kEnterTimer, kEnterAnimationMs, nullptr);
         else
-            updateScrollTimer();
-        SetTimer(hwnd, kAutoHideTimer,
-                 static_cast<UINT>(std::clamp(durationSec, 1, 10)) * 1000, nullptr);
+            updateFrameTimer();
     }
 
     void hideAnimated() {
@@ -1108,13 +1528,18 @@ struct SongToast::Impl {
         contentStartMs = 0;
         KillTimer(hwnd, kEnterTimer);
         KillTimer(hwnd, kAutoHideTimer);
-        KillTimer(hwnd, kScrollTimer);
-        scrollTimerRunning = false;
+        KillTimer(hwnd, kFrameTimer);
+        frameTimerRunning = false;
+        countdownResumeTickMs = 0;
+        countdownRemainingMs = 0;
+        clearInteractionState();
         entering = false;
         closing = true;
-        // 原地轻微偏移 + 淡出；中上时向上收起，方向与入场一致。
-        const float travel = (placementTop ? -kExitTravelDip : kExitTravelDip) * scale();
-        if (!renderer.animateRoot(0.0f, 0.0f, 0.0f, travel, 1.0f, 0.0f,
+        // 轻微偏移 + 淡出，方向与入场一致。
+        const D2D1_POINT_2F travelDip = travelVectorDip(position, kExitTravelDip);
+        const float travelX = travelDip.x * scale();
+        const float travelY = travelDip.y * scale();
+        if (!renderer.animateRoot(0.0f, travelX, 0.0f, travelY, 1.0f, 0.0f,
                                   static_cast<float>(kCloseAnimationMs) / 1000.0f) ||
             !renderer.commit() ||
             !SetTimer(hwnd, kCloseTimer, kCloseAnimationMs, nullptr)) {
@@ -1122,7 +1547,8 @@ struct SongToast::Impl {
             return;
         }
         closeStartMs = GetTickCount64();
-        closeTravelPx = travel;
+        closeTravelPxX = travelX;
+        closeTravelPxY = travelY;
     }
 
     void hideImmediate() {
@@ -1133,6 +1559,7 @@ struct SongToast::Impl {
         if (!hwnd)
             return;
         killTimers();
+        clearInteractionState();
         ShowWindow(hwnd, SW_HIDE);
         // 画面立即回收；短时间连续切歌复用设备，闲置后再释放设备链。
         releaseDeviceResources();
@@ -1163,17 +1590,17 @@ struct SongToast::Impl {
             }
             return;
         }
+        const bool keepPaused = interactive && (hovered || pressedButton >= 0);
         killTimers();
         releaseDrawingResources();
+        startCountdown(configuredDurationMs(), keepPaused);
         if (!render()) {
             hideImmediate();
             return;
         }
         renderer.resetRoot();
         renderer.commit();
-        updateScrollTimer();
-        SetTimer(hwnd, kAutoHideTimer,
-                 static_cast<UINT>(std::clamp(durationSec, 1, 10)) * 1000, nullptr);
+        updateFrameTimer();
     }
 
     void setMedia(const OverlayMediaInfo& info) {
@@ -1186,6 +1613,14 @@ struct SongToast::Impl {
                                  info.album != media.album;
         const bool coverChanged = info.thumbnail != media.thumbnail;
         const bool sourceChanged = info.sourceAppUserModelId != media.sourceAppUserModelId;
+        const bool colorChanged = info.hasDominantColor != media.hasDominantColor ||
+                                  info.dominantColor != media.dominantColor ||
+                                  info.albumPalette != media.albumPalette;
+        const bool controlsChanged = info.playing != media.playing ||
+                                     info.canPrev != media.canPrev ||
+                                     info.canPlayPause != media.canPlayPause ||
+                                     info.canNext != media.canNext ||
+                                     info.sessionGeneration != media.sessionGeneration;
         media = info;
         if (coverChanged)
             coverDirty = true;
@@ -1193,19 +1628,143 @@ struct SongToast::Impl {
             sourceIconDirty = true;
         if (textChanged)
             textDirty = true;
+        if (colorChanged || controlsChanged)
+            mediaDirty = true;
         if (!visible || entering || closing)
             return;
-        render();
+        if (textChanged || coverChanged || sourceChanged || colorChanged || controlsChanged)
+            render();
     }
 
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
         case WM_CREATE:
             return 0;
-        case WM_NCHITTEST:
-            return HTTRANSPARENT; // 固定鼠标穿透
+        case WM_NCHITTEST: {
+            if (!interactive || !visible)
+                return HTTRANSPARENT;
+            POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd, &pt);
+            float cardX = 0.0f;
+            float cardY = 0.0f;
+            return pointInCardClientPx(pt.x, pt.y, cardX, cardY) ? HTCLIENT : HTTRANSPARENT;
+        }
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT) {
+                const bool hand = interactive && hoverButton >= 0 && buttonEnabled(hoverButton);
+                SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
+                return TRUE;
+            }
+            break;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
+        case WM_MOUSEMOVE: {
+            if (!interactive || !visible)
+                return 0;
+            float cardX = 0.0f;
+            float cardY = 0.0f;
+            const bool inside = pointInCardClientPx(GET_X_LPARAM(lp), GET_Y_LPARAM(lp),
+                                                    cardX, cardY);
+            if (!inside && pressedButton < 0)
+                return 0;
+            if (closing) {
+                resumeFromClosing(cardX, cardY);
+                return 0;
+            }
+            bool changed = false;
+            if (!hovered && inside) {
+                hovered = true;
+                changed = true;
+                pauseCountdown();
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&tme);
+            }
+            const int hitBtn = inside ? hitControlButton(cardX, cardY) : -1;
+            if (hitBtn != hoverButton) {
+                hoverButton = hitBtn;
+                changed = true;
+            }
+            if (changed) {
+                updateFrameTimer();
+                if (!entering && !closing)
+                    render();
+                else if (entering)
+                    mediaDirty = true;
+            }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            if (!interactive)
+                return 0;
+            hovered = false;
+            hoverButton = -1;
+            if (pressedButton < 0) {
+                if (visible && !closing)
+                    resumeCountdown(true);
+                updateFrameTimer();
+                if (visible && !entering && !closing)
+                    render();
+                else if (visible && entering)
+                    mediaDirty = true;
+            }
+            return 0;
+        case WM_LBUTTONDOWN: {
+            if (!interactive || !visible || closing)
+                return 0;
+            float cardX = 0.0f;
+            float cardY = 0.0f;
+            if (!pointInCardClientPx(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), cardX, cardY))
+                return 0;
+            const int hitBtn = hitControlButton(cardX, cardY);
+            if (hitBtn >= 0 && buttonEnabled(hitBtn)) {
+                pressedButton = hitBtn;
+                pressedSession = media.sessionGeneration;
+                SetCapture(hwnd);
+                if (!entering)
+                    render();
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            if (pressedButton < 0)
+                return 0;
+            const int btn = pressedButton;
+            const uint64_t session = pressedSession;
+            pressedButton = -1;
+            pressedSession = 0;
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            float cardX = 0.0f;
+            float cardY = 0.0f;
+            const bool inside = pointInCardClientPx(GET_X_LPARAM(lp), GET_Y_LPARAM(lp),
+                                                    cardX, cardY);
+            const int hitBtn = inside ? hitControlButton(cardX, cardY) : -1;
+            hoverButton = hitBtn;
+            if (!inside) {
+                hovered = false;
+                if (visible && !closing)
+                    resumeCountdown(true);
+            }
+            if (hitBtn == btn && buttonEnabled(btn) && session == media.sessionGeneration &&
+                onControl) {
+                onControl(static_cast<MediaControl>(btn), session);
+            }
+            updateFrameTimer();
+            if (visible && !entering && !closing)
+                render();
+            return 0;
+        }
+        case WM_CAPTURECHANGED:
+            if (pressedButton >= 0) {
+                pressedButton = -1;
+                pressedSession = 0;
+                if (!hovered && visible && !closing && countdownResumeTickMs == 0)
+                    resumeCountdown(true);
+                updateFrameTimer();
+                if (visible && !entering && !closing)
+                    render();
+            }
+            return 0;
         case WM_TIMER:
             if (wp == kDeviceIdleTimer) {
                 if (!visible && deviceReleaseAt != 0 && GetTickCount64() >= deviceReleaseAt) {
@@ -1225,20 +1784,22 @@ struct SongToast::Impl {
                 KillTimer(hwnd, kEnterTimer);
                 entering = false;
                 // 入场期间 setMedia 或主题刷新只标记失效；结束后必须补交最新内容，
-                // 不能依赖文字溢出才会启动的滚动定时器刷新迟到封面或主题色。
+                // 不能依赖文字溢出才会启动的定时器刷新迟到封面、主色或播放状态。
                 if (visible && !closing &&
-                    (coverDirty || sourceIconDirty || textDirty || themeRefreshPending))
+                    (coverDirty || sourceIconDirty || textDirty || mediaDirty ||
+                     themeRefreshPending))
                     render();
                 else
-                    updateScrollTimer();
+                    updateFrameTimer();
             } else if (wp == kAutoHideTimer) {
                 KillTimer(hwnd, kAutoHideTimer);
-                hideAnimated();
+                if (!interactive || (!hovered && pressedButton < 0))
+                    hideAnimated();
             } else if (wp == kCloseTimer) {
                 KillTimer(hwnd, kCloseTimer);
                 if (closing)
                     hideImmediate();
-            } else if (wp == kScrollTimer) {
+            } else if (wp == kFrameTimer) {
                 if (entering || closing || !visible)
                     return 0;
                 advanceTextScroll();
@@ -1289,6 +1850,7 @@ struct SongToast::Impl {
             return 0;
         case WM_DESTROY:
             killTimers();
+            clearInteractionState();
             releaseAll();
             hwnd = nullptr;
             return 0;
@@ -1297,7 +1859,9 @@ struct SongToast::Impl {
     }
 };
 
-SongToast::SongToast() : thread_(std::make_unique<UiThread>(L"song-toast")) {
+SongToast::SongToast()
+    : callbacks_(std::make_unique<UiDispatcher>()),
+      thread_(std::make_unique<UiThread>(L"song-toast")) {
     thread_->invoke([this] {
         impl_ = std::make_unique<Impl>();
         runtime_log::writef(L"[ui][thread] role=song-toast thread=%lu", GetCurrentThreadId());
@@ -1305,6 +1869,7 @@ SongToast::SongToast() : thread_(std::make_unique<UiThread>(L"song-toast")) {
 }
 
 SongToast::~SongToast() {
+    callbacks_->close();
     destroy();
     thread_->invoke([this] { impl_.reset(); });
 }
@@ -1333,8 +1898,10 @@ bool SongToast::create(HINSTANCE inst) {
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         RegisterClassExW(&wc);
 
-        const DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED |
-                              WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+        DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED |
+                        WS_EX_NOREDIRECTIONBITMAP;
+        if (!impl_->interactive)
+            exStyle |= WS_EX_TRANSPARENT;
         impl_->hwnd = CreateWindowExW(exStyle, kWndClassName, L"QQMusicLyricSongToast", WS_POPUP,
                                       0, 0, 1, 1, nullptr, nullptr, inst, impl_.get());
         if (!impl_->hwnd)
@@ -1371,11 +1938,11 @@ void SongToast::setDurationSec(int seconds) {
     post([this, seconds] { impl_->durationSec = std::clamp(seconds, 1, 10); });
 }
 
-void SongToast::setPlacementTop(bool top) {
-    post([this, top] {
-        if (impl_->placementTop == top)
+void SongToast::setPosition(SongToastPosition position) {
+    post([this, position] {
+        if (impl_->position == position)
             return;
-        impl_->placementTop = top;
+        impl_->position = position;
         if (impl_->visible) {
             // 位置改变需要重新抓背后内容
             impl_->backdropDirty = true;
@@ -1383,6 +1950,30 @@ void SongToast::setPlacementTop(bool top) {
             impl_->render();
         }
     });
+}
+
+void SongToast::setInteractive(bool interactive) {
+    post([this, interactive] {
+        if (impl_->interactive == interactive)
+            return;
+        impl_->interactive = interactive;
+        impl_->applyInteractiveStyle();
+        if (!interactive) {
+            const bool wasPaused = impl_->hovered || impl_->pressedButton >= 0;
+            impl_->clearInteractionState();
+            if (wasPaused && impl_->visible && !impl_->closing &&
+                impl_->countdownResumeTickMs == 0)
+                impl_->resumeCountdown(false);
+            impl_->updateFrameTimer();
+            if (impl_->visible && !impl_->entering && !impl_->closing)
+                impl_->render();
+        }
+    });
+}
+
+void SongToast::setControlCallback(std::function<void(MediaControl, uint64_t)> cb) {
+    cb = callbacks_->callback(std::move(cb));
+    post([this, cb = std::move(cb)]() mutable { impl_->onControl = std::move(cb); });
 }
 
 void SongToast::showSong(const OverlayMediaInfo& info) {
