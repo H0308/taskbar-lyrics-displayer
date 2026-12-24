@@ -209,9 +209,9 @@ constexpr float kNativeTaskbarCrossMarginDip = 4.0f;
 constexpr float kImmersiveSpectrumClockGap = 10.0f;
 constexpr float kDockResourceZoneGap = 10.0f;
 constexpr float kDockResourceRightPadding = 3.0f;
-// 听歌座位比角色宽，右侧留给头部旁飘出的粒子。
-constexpr float kDockPetSeatW = 56.0f;
-constexpr float kEmbeddedPetSeatW = 56.0f;
+// 听歌座位比角色宽，右侧刚好容下头部旁飘出的粒子（最远约到座位 46 DIP 处）。
+constexpr float kDockPetSeatW = 48.0f;
+constexpr float kEmbeddedPetSeatW = 48.0f;
 // 空闲入口由宠物代替音符时的窗口长度，宠物只做漫游，不需要粒子空间。
 constexpr float kIdlePetEntryW = 44.0f;
 constexpr float kPetLaneMinWidthDip = 44.0f;
