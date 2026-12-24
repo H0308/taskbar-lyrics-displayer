@@ -84,6 +84,8 @@ using taskbar_detail::VerticalLayout;
 #include "ui/taskbar/cover_image.h"
 #include "dock_backdrop.h"
 #include "graphics/album_glow.h"
+#include "graphics/color_contrast.h"
+#include "graphics/pixel_luminance.h"
 #include "util/dominant_color.h"
 #include "platform_icon.h"
 #include "progress_popup.h"
@@ -284,7 +286,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         context.customColor = spectrumCustomColor_;
         context.color = spectrumColor_;
         context.followAlbum = spectrumFollowAlbum_;
-        context.albumColor = spectrumAlbumColor_;
+        context.albumColor = (spectrumFollowAlbum_ && spectrumAlbumColorAvailable_)
+                                 ? graphics::adaptColorRefForBackdrop(
+                                       spectrumAlbumColor_, effectiveBackdropContext(),
+                                       graphics::ColorContrastRole::GraphicAccent)
+                                 : spectrumAlbumColor_;
         context.hasAlbumColor = spectrumAlbumColorAvailable_;
         context.gradient = spectrumGradient_;
         context.effects = spectrumEffects_;
@@ -559,7 +565,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!appearance_ || appearance_->fontColors != value.fontColors)
             setFontColors(value.fontColors.played, value.fontColors.unplayed,
                           value.fontColors.unplayedAlphaPct, value.fontColors.secondary,
-                          value.fontColors.secondaryCustomized);
+                          value.fontColors.secondaryCustomized, value.fontColors.followAlbum,
+                          value.fontColors.albumColor, value.fontColors.albumColorAvailable);
         if (!appearance_ || appearance_->fontGlow != value.fontGlow)
             setFontGlow(value.fontGlow);
         if (!appearance_ || appearance_->fontOutline != value.fontOutline)
@@ -885,7 +892,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     ULONGLONG repeatHintUntil_ = 0;   // 提示词消失时刻（0 表示未激活）
     taskbar_detail::TaskbarVinylRenderer vinylRenderer_;
     taskbar_detail::TaskbarCoverEffectRenderer coverEffectRenderer_;
-    COLORREF lyricColor_ = RGB(49, 194, 124);         // 已播放颜色，默认 QQ 绿
+    COLORREF rawLyricColor_ = RGB(49, 194, 124);      // 未经 APCA 适配的原始已播放色
+    bool lyricFollowAlbum_ = false;
+    COLORREF lyricAlbumColor_ = RGB(49, 194, 124);
+    bool lyricAlbumColorAvailable_ = false;
+    graphics::BackdropMetrics sampledBackdrop_{};
+    bool hasSampledBackdrop_ = false;
+    ULONGLONG lastBackdropSampleMs_ = 0;
+    RECT lastBackdropSampleRect_{};
+    std::optional<bool> lastLyricPreferDark_;
+    COLORREF lyricColor_ = RGB(49, 194, 124);         // 实际渲染用已播放颜色，默认 QQ 绿
     COLORREF lyricUnplayedColor_ = RGB(49, 194, 124); // 逐字未播放颜色
     int lyricUnplayedAlphaPct_ = 45;                  // 逐字未播放不透明度（%）
     COLORREF lyricGlowColor_ = RGB(49, 194, 124);     // 光晕颜色
@@ -1192,6 +1208,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             songInfoDividerBrush_.Reset();
             lyricTextRenderer_.invalidate();
         }
+        syncAdaptedColors(false);
         requestInvalidation(RenderInvalidation::Paint);
     }
 
@@ -1835,8 +1852,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const bool previousSeekAvailable = media.canSeek && media.durationMs > 0;
         const bool nextSeekAvailable = info.canSeek && info.durationMs > 0;
         const bool canSeekChanged = previousSeekAvailable != nextSeekAvailable;
-        bool durationChanged = info.durationMs != media.durationMs;
+        const bool durationChanged = info.durationMs != media.durationMs;
         media = info;
+        if (dominantColorChanged &&
+            (background_ == TaskbarBackground::CoverBlur ||
+             background_ == TaskbarBackground::AlbumGlow || progressBackgroundActive())) {
+            syncAdaptedColors(true);
+        }
         if ((canRepeatChanged || canSwitchSourceChanged || canSeekChanged) &&
             (isExpandedView() || pinnedInlineControlsConfigured())) {
             requestInvalidation(RenderInvalidation::Layout);
@@ -3557,6 +3579,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         cancelSceneWindowResize();
         requestInvalidation(RenderInvalidation::Layout);
         adjustPosition();
+        syncAdaptedColors(true);
         requestFrameAndFlush();
     }
 
@@ -3619,6 +3642,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         if (!beginSceneWindowResize())
             adjustPosition();
+        if (commit)
+            sampleUnderlyingBackdrop(true);
         requestFrameAndFlush();
     }
 
@@ -3829,6 +3854,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             mediaPopup.setAnchor(hwnd);
         diagLastPlacement_ = placement;
         publishDiagnosticsSnapshot();
+        if (isWindowVisible() &&
+            (!hasSampledBackdrop_ || std::abs(placement.x - lastBackdropSampleRect_.left) >= 32 ||
+             std::abs(placement.y - lastBackdropSampleRect_.top) >= 32)) {
+            sampleUnderlyingBackdrop(false);
+        }
         return true;
     }
 
@@ -4183,6 +4213,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             anchor_ = normalizeAnchor(committedSpec);
         requestInvalidation(RenderInvalidation::Layout);
         adjustPosition();
+        if (hasCommitted)
+            sampleUnderlyingBackdrop(true);
         requestFrameAndFlush();
         if (hasCommitted && onAnchorChanged_)
             onAnchorChanged_(anchor_);
@@ -4432,26 +4464,298 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         spectrum_.updatePlayedColor(color);
     }
 
+    graphics::BackdropContrastContext effectiveBackdropContext() const {
+        float bgY = lightTheme_ ? 0.72f : 0.045f;
+        float spread = 0.15f;
+        if (hasSampledBackdrop_) {
+            bgY = sampledBackdrop_.luminance;
+            spread = sampledBackdrop_.spread;
+        }
+
+        auto applyOverlay = [&](const D2D1_COLOR_F& overlay) {
+            const float a = std::clamp(overlay.a, 0.0f, 1.0f);
+            if (a <= 0.0f)
+                return;
+            bgY = graphics::blendBackdropLuminance(bgY, overlay);
+            spread *= (1.0f - a);
+        };
+
+        if (isFloatingView()) {
+            // 使用非悬停静态底板透明度，避免鼠标掠过透明歌词条时临时改变歌词主色。
+            const float basePanelAlpha = floating_.panelAlpha(true, false, false);
+            if (basePanelAlpha > 0.0f) {
+                applyOverlay(lightTheme_ ? D2D1::ColorF(0.98f, 0.98f, 0.98f, basePanelAlpha)
+                                         : D2D1::ColorF(0.13f, 0.13f, 0.13f, basePanelAlpha));
+            }
+        } else if (isExpandedView()) {
+            applyOverlay(lightTheme_ ? D2D1::ColorF(0.95f, 0.95f, 0.95f, 0.38f)
+                                     : D2D1::ColorF(0.12f, 0.12f, 0.12f, 0.42f));
+        }
+
+        if (albumGlowActive()) {
+            const float glowOpacity =
+                isFloatingView() ? floating_.panelAlpha(true, false, false) : 1.0f;
+            if (glowOpacity > 0.0f) {
+                const auto& pal =
+                    media.hasDominantColor ? media.albumPalette : deriveAlbumPalette(fluent::accentColor());
+                double sumY = 0.0;
+                for (COLORREF c : pal)
+                    sumY += graphics::apcaLuminance(c);
+                const float avgY =
+                    static_cast<float>(sumY / static_cast<double>(std::max<size_t>(1, pal.size())));
+                const float baseThemeY = lightTheme_ ? 0.82f : 0.04f;
+                const float glowY = baseThemeY * 0.55f + avgY * 0.45f;
+                const float baseRoot = std::sqrt(std::clamp(bgY, 0.0f, 1.0f));
+                const float glowRoot = std::sqrt(std::clamp(glowY, 0.0f, 1.0f));
+                const float blended = baseRoot * (1.0f - glowOpacity) + glowRoot * glowOpacity;
+                bgY = std::clamp(blended * blended, 0.0f, 1.0f);
+                spread = std::max(spread * (1.0f - glowOpacity * 0.5f), 0.25f);
+            }
+        } else if (!isExpandedView() && background_ == TaskbarBackground::CoverBlur) {
+            if (media.hasDominantColor) {
+                const float coverAlpha = std::clamp(coverBackgroundOpacityPct_ / 100.0f, 0.0f, 1.0f);
+                applyOverlay(graphics::colorFromRef(media.dominantColor, coverAlpha));
+            }
+            applyOverlay(lightTheme_ ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.45f)
+                                     : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.45f));
+            spread = std::max(spread, 0.22f);
+        } else if (!isExpandedView() && background_ == TaskbarBackground::Solid) {
+            applyOverlay(lightTheme_ ? D2D1::ColorF(0.97f, 0.97f, 0.97f, 0.85f)
+                                     : D2D1::ColorF(0.13f, 0.13f, 0.13f, 0.85f));
+        }
+
+        if (!isExpandedView() && progressBackgroundActive()) {
+            const COLORREF rawProgress =
+                media.hasDominantColor ? media.dominantColor : fluent::accentColor();
+            const graphics::BackdropContrastContext progressCtx{bgY, spread, false,
+                                                                lastLyricPreferDark_};
+            const D2D1_COLOR_F progressTint =
+                media.hasDominantColor
+                    ? graphics::adaptColorForBackdrop(rawProgress, progressCtx,
+                                                      graphics::ColorContrastRole::SurfaceTint,
+                                                      progressBackgroundOpacityPct_ / 100.0f * 0.5f)
+                    : graphics::colorFromRef(rawProgress,
+                                             progressBackgroundOpacityPct_ / 100.0f * 0.5f);
+            applyOverlay(progressTint);
+        }
+
+        return {std::clamp(bgY, 0.0f, 1.0f), std::clamp(spread, 0.0f, 1.0f), lyricOutline_,
+                lastLyricPreferDark_};
+    }
+
+    COLORREF resolveAdaptedLyricColor(const graphics::BackdropContrastContext& ctx) const {
+        if (!lyricFollowAlbum_ || !lyricAlbumColorAvailable_)
+            return rawLyricColor_;
+        D2D1_COLOR_F adapted = graphics::adaptColorForBackdrop(
+            lyricAlbumColor_, ctx, graphics::ColorContrastRole::LyricPrimary, 1.0f);
+        const graphics::Oklch seedLch =
+            graphics::oklabToOklch(graphics::srgbToOklab(graphics::colorFromRef(lyricAlbumColor_)));
+        if (seedLch.c < 0.015f) {
+            // 纯白/纯黑无彩度封面保持纯粹深炭灰或雾白，并确保与未播放歌词拉开足够的推进层次。
+            const bool preferDark =
+                graphics::prefersDarkTextOnBackdrop(ctx.luminance, ctx.preferDarkText);
+            const float unplayedAlpha = std::clamp(lyricUnplayedAlphaPct_ / 100.0f, 0.0f, 1.0f);
+            const float unplayedY = graphics::blendBackdropLuminance(
+                ctx.luminance, graphics::colorFromRef(lyricUnplayedColor_, unplayedAlpha));
+            const float playedLc = std::fabs(graphics::apcaContrast(adapted, ctx.luminance));
+            const float unplayedLc = std::fabs(graphics::apcaContrast(unplayedY, ctx.luminance));
+            if (playedLc - unplayedLc < 16.0f) {
+                const float targetL = preferDark ? 0.20f : 0.94f;
+                adapted = graphics::oklabToSrgbGamutMapped({targetL, 0.0f, 0.0f}, 1.0f);
+            }
+        }
+        return graphics::colorToRef(adapted);
+    }
+
+    void syncAdaptedColors(bool animate) {
+        const auto ctx = effectiveBackdropContext();
+        lastLyricPreferDark_ =
+            graphics::prefersDarkTextOnBackdrop(ctx.luminance, lastLyricPreferDark_);
+        const COLORREF nextPlayed = resolveAdaptedLyricColor(ctx);
+        const bool playedChanged = lyricColor_ != nextPlayed;
+        if (playedChanged) {
+            lyricColor_ = nextPlayed;
+            if (!lyricColorTransition_.initialized()) {
+                lyricColorTransition_.setTarget(nextPlayed, false, monotonicNowMs());
+            } else {
+                const bool shouldAnimate = animate && allowLyricColorAnimation();
+                lyricColorTransition_.setTarget(nextPlayed, shouldAnimate, monotonicNowMs());
+            }
+            if (updateDepth_ != 0) {
+                brushesPending_ = true;
+            } else if (brushLyric_.Get()) {
+                applyAnimatedLyricColor(!lyricColorTransition_.active());
+                refreshFrameTimer();
+                requestFrameAndFlush();
+            }
+        }
+        if (spectrumFollowAlbum_ && !spectrumCustomColor_ && spectrumAlbumColorAvailable_) {
+            if (updateDepth_ != 0) {
+                brushesPending_ = true;
+            } else if (auto* rt = renderer.renderTarget()) {
+                spectrum_.setContext(spectrumContext(rt));
+                spectrum_.createBrushes();
+            }
+        }
+    }
+
+    // 低频、无闪烁地采样宿主紧邻外缘的桌面或任务栏像素，作为半透明磨砂底板的真实亮度依据。
+    void sampleUnderlyingBackdrop(bool force) {
+        if (!hwnd || destroying_ || !IsWindow(hwnd))
+            return;
+        const ULONGLONG now = monotonicNowMs();
+        if (!force && lastBackdropSampleMs_ != 0 && now - lastBackdropSampleMs_ < 400)
+            return;
+
+        RECT winRect{};
+        if (!GetWindowRect(hwnd, &winRect))
+            return;
+        if (winRect.right <= winRect.left || winRect.bottom <= winRect.top)
+            return;
+
+        const LONG desktopLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const LONG desktopTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        const LONG desktopRight = desktopLeft + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        const LONG desktopBottom = desktopTop + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        RECT bounds{desktopLeft, desktopTop, desktopRight, desktopBottom};
+        if (HMONITOR mon = MonitorFromRect(&winRect, MONITOR_DEFAULTTONEAREST)) {
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(mon, &mi))
+                bounds = mi.rcMonitor;
+        }
+
+        auto intersectRect = [](const RECT& a, const RECT& b) {
+            RECT r{std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right),
+                   std::min(a.bottom, b.bottom)};
+            return r;
+        };
+        auto validRect = [](const RECT& r) {
+            return (r.right - r.left) >= 4 && (r.bottom - r.top) >= 4;
+        };
+
+        RECT sampleRect{};
+        if (viewMode_ == TaskbarViewMode::Embedded && taskbar_ && IsWindow(taskbar_)) {
+            RECT rcTaskbar{};
+            if (GetWindowRect(taskbar_, &rcTaskbar)) {
+                const RECT tbBounds = intersectRect(rcTaskbar, bounds);
+                constexpr LONG kStrip = 24;
+                constexpr LONG kGap = 4;
+                if (isVerticalTaskbar()) {
+                    RECT topStrip = intersectRect(
+                        {tbBounds.left, winRect.top - kGap - kStrip, tbBounds.right, winRect.top - kGap},
+                        tbBounds);
+                    RECT botStrip = intersectRect(
+                        {tbBounds.left, winRect.bottom + kGap, tbBounds.right, winRect.bottom + kGap + kStrip},
+                        tbBounds);
+                    sampleRect = validRect(topStrip) ? topStrip : botStrip;
+                } else {
+                    RECT leftStrip = intersectRect(
+                        {winRect.left - kGap - kStrip, tbBounds.top, winRect.left - kGap, tbBounds.bottom},
+                        tbBounds);
+                    RECT rightStrip = intersectRect(
+                        {winRect.right + kGap, tbBounds.top, winRect.right + kGap + kStrip, tbBounds.bottom},
+                        tbBounds);
+                    sampleRect = validRect(leftStrip) ? leftStrip : rightStrip;
+                }
+            }
+        } else {
+            constexpr LONG kStrip = 16;
+            constexpr LONG kGap = 4;
+            const RECT candidates[4] = {
+                intersectRect({winRect.left, winRect.top - kGap - kStrip, winRect.right, winRect.top - kGap},
+                              bounds),
+                intersectRect({winRect.left, winRect.bottom + kGap, winRect.right, winRect.bottom + kGap + kStrip},
+                              bounds),
+                intersectRect({winRect.left - kGap - kStrip, winRect.top, winRect.left - kGap, winRect.bottom},
+                              bounds),
+                intersectRect({winRect.right + kGap, winRect.top, winRect.right + kGap + kStrip, winRect.bottom},
+                              bounds),
+            };
+            for (const RECT& c : candidates) {
+                if (validRect(c)) {
+                    sampleRect = c;
+                    break;
+                }
+            }
+        }
+
+        if (!validRect(sampleRect))
+            return;
+
+        const int w = std::min<int>(sampleRect.right - sampleRect.left, 512);
+        const int h = std::min<int>(sampleRect.bottom - sampleRect.top, 256);
+        HDC screenDc = GetDC(nullptr);
+        if (!screenDc)
+            return;
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* pixels = nullptr;
+        HBITMAP dib = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        HDC memDc = dib ? CreateCompatibleDC(screenDc) : nullptr;
+        HGDIOBJ oldBmp = nullptr;
+        bool copied = false;
+        if (memDc && dib) {
+            oldBmp = SelectObject(memDc, dib);
+            if (oldBmp && oldBmp != HGDI_ERROR) {
+                copied = BitBlt(memDc, 0, 0, w, h, screenDc, sampleRect.left, sampleRect.top,
+                                SRCCOPY) != FALSE;
+            }
+        }
+        if (oldBmp && oldBmp != HGDI_ERROR)
+            SelectObject(memDc, oldBmp);
+        if (memDc)
+            DeleteDC(memDc);
+        ReleaseDC(nullptr, screenDc);
+
+        if (copied && pixels) {
+            sampledBackdrop_ = graphics::sampleBackdropMetrics(pixels, w, h, w);
+            hasSampledBackdrop_ = true;
+            lastBackdropSampleMs_ = now;
+            lastBackdropSampleRect_ = winRect;
+        }
+        if (dib)
+            DeleteObject(dib);
+
+        if (copied)
+            syncAdaptedColors(true);
+    }
+
     void setFontColors(COLORREF played, COLORREF unplayed, int unplayedAlphaPct,
-                       COLORREF secondary, bool secondaryCustom) {
+                       COLORREF secondary, bool secondaryCustom, bool followAlbum = false,
+                       COLORREF albumColor = RGB(49, 194, 124), bool albumColorAvailable = false) {
         const bool firstInit = !lyricColorTransition_.initialized();
-        const bool playedChanged = lyricColor_ != played;
+        rawLyricColor_ = played;
+        lyricFollowAlbum_ = followAlbum;
+        lyricAlbumColor_ = albumColor;
+        lyricAlbumColorAvailable_ = albumColorAvailable;
         const bool otherColorsChanged = lyricUnplayedColor_ != unplayed ||
                                         lyricUnplayedAlphaPct_ != unplayedAlphaPct ||
                                         lyricSecondaryColor_ != secondary ||
                                         lyricSecondaryCustom_ != secondaryCustom;
-        if (firstInit)
-            lyricColorTransition_.setTarget(played, false, monotonicNowMs());
-        if (!playedChanged && !otherColorsChanged)
-            return;
-        lyricColor_ = played;
         lyricUnplayedColor_ = unplayed;
         lyricUnplayedAlphaPct_ = unplayedAlphaPct;
         lyricSecondaryColor_ = secondary;
         lyricSecondaryCustom_ = secondaryCustom;
+
+        const auto ctx = effectiveBackdropContext();
+        lastLyricPreferDark_ =
+            graphics::prefersDarkTextOnBackdrop(ctx.luminance, lastLyricPreferDark_);
+        const COLORREF effectivePlayed = resolveAdaptedLyricColor(ctx);
+        const bool playedChanged = lyricColor_ != effectivePlayed;
+        if (firstInit)
+            lyricColorTransition_.setTarget(effectivePlayed, false, monotonicNowMs());
+        if (!playedChanged && !otherColorsChanged)
+            return;
+        lyricColor_ = effectivePlayed;
         if (!firstInit && playedChanged) {
             const bool shouldAnimate = allowLyricColorAnimation();
-            lyricColorTransition_.setTarget(played, shouldAnimate, monotonicNowMs());
+            lyricColorTransition_.setTarget(effectivePlayed, shouldAnimate, monotonicNowMs());
         }
         if (otherColorsChanged || !brushLyric_.Get()) {
             createLyricBrushes();
@@ -4478,6 +4782,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (lyricOutline_ == on)
             return;
         lyricOutline_ = on;
+        syncAdaptedColors(true);
         if (compactTaskbarHeight_ > 0.0f)
             recreateFormats();
         else if (isVerticalTaskbar() && (translationEnabled_ || romanizationEnabled_))
@@ -4914,6 +5219,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (progressBackground_ == on)
             return;
         progressBackground_ = on;
+        syncAdaptedColors(true);
         requestFrameAndFlush();
     }
 
@@ -4922,8 +5228,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (progressBackgroundOpacityPct_ == next)
             return;
         progressBackgroundOpacityPct_ = next;
-        if (progressBackgroundActive())
+        if (progressBackgroundActive()) {
+            syncAdaptedColors(true);
             requestFrameAndFlush();
+        }
     }
 
     void setBackground(TaskbarBackground mode) {
@@ -4934,6 +5242,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             releaseCoverBackgroundResources();
         if (mode != TaskbarBackground::AlbumGlow)
             albumGlow_.discardDeviceResources();
+        syncAdaptedColors(true);
         requestFrameAndFlush();
     }
 
@@ -4964,8 +5273,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (coverBackgroundOpacityPct_ == next)
             return;
         coverBackgroundOpacityPct_ = next;
-        if (background_ == TaskbarBackground::CoverBlur)
+        if (background_ == TaskbarBackground::CoverBlur) {
+            syncAdaptedColors(true);
             requestFrameAndFlush();
+        }
     }
 
     void setViewMode(TaskbarViewMode mode) {
@@ -5067,6 +5378,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         adjustPosition();
         syncFloatingPanelRegion();
         reconcileWindowVisibility();
+        hasSampledBackdrop_ = false;
+        sampleUnderlyingBackdrop(true);
         requestFrameAndFlush();
     }
 
@@ -6514,7 +6827,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void drawAlbumCover(ID2D1DeviceContext* rt, float coverX, float coverY, float s,
                         float radius) {
         const COLORREF effectColor =
-            media.hasDominantColor ? media.dominantColor : currentLyricColorRef();
+            media.hasDominantColor
+                ? graphics::adaptColorRefForBackdrop(media.dominantColor,
+                                                     effectiveBackdropContext(),
+                                                     graphics::ColorContrastRole::GraphicAccent)
+                : currentLyricColorRef();
         switch (albumCoverEffect_) {
         case AlbumCoverEffect::Vinyl:
             drawVinylCover(coverX, coverY, s);
@@ -7064,6 +7381,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         app_icon::applyTaskbarIcon(hwnd);
         updateBackdropSolidColor();
         syncEffectiveTheme();
+        sampleUnderlyingBackdrop(true);
         // 媒体卡片属于普通悬浮窗，使用 Window 主题，而不是任务栏主题。
         mediaPopup.refreshTheme();
         if (isWindowVisible())
@@ -9294,7 +9612,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 lyricColorAnimating(),
                 brushLyric_.Get(),
                 liquidFill,
-                liquidPhase};
+                liquidPhase,
+                effectiveBackdropContext()};
     }
 
     void drawScrollingText(IDWriteTextLayout* layout, float textW, float textH, float areaW,
@@ -10378,10 +10697,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                            0.0, 1.0));
             const float fillExtent = progressExtent * fraction;
             if (fillExtent > 0.5f) {
-                const COLORREF c =
+                const COLORREF rawProgress =
                     media.hasDominantColor ? media.dominantColor : fluent::accentColor();
-                brushProgressBg_->SetColor(
-                    fluent::toD2D(c, progressBackgroundOpacityPct_ / 100.0f));
+                const D2D1_COLOR_F progressColor =
+                    media.hasDominantColor
+                        ? graphics::adaptColorForBackdrop(rawProgress, effectiveBackdropContext(),
+                                                          graphics::ColorContrastRole::SurfaceTint,
+                                                          progressBackgroundOpacityPct_ / 100.0f)
+                        : fluent::toD2D(rawProgress, progressBackgroundOpacityPct_ / 100.0f);
+                brushProgressBg_->SetColor(progressColor);
                 const float fillRadius = vertical
                                              ? std::min({bg.radiusX, fillExtent * 0.5f, w * 0.5f})
                                              : std::min({bg.radiusX, fillExtent * 0.5f, h * 0.5f});
@@ -12005,6 +12329,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             // 任务栏几何重算安全区，并让 renderer.bind() 在下一帧同步交换链尺寸。
             requestInvalidation(toMask(RenderInvalidation::Layout) |
                                 toMask(RenderInvalidation::Geometry));
+            hasSampledBackdrop_ = false;
+            sampleUnderlyingBackdrop(true);
             requestFrameAndFlush();
             return 0;
         }

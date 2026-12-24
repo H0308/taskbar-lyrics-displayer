@@ -27,6 +27,7 @@ void MediaPopupBackdrop::releaseCaptureResources() {
     blur_.Reset();
     sourceRect_ = {};
     lastLuminance_ = -1.0f;
+    lastSpread_ = 0.0f;
     dirty_ = true;
 }
 
@@ -100,6 +101,7 @@ bool MediaPopupBackdrop::capture(HWND hwnd, HWND anchor, const RECT& cardRect, U
     bmp_.Reset();
     sourceRect_ = {};
     lastLuminance_ = -1.0f;
+    lastSpread_ = 0.0f;
     if ((!force && !frostedActive) || !hwnd)
         return true;
 
@@ -213,7 +215,10 @@ bool MediaPopupBackdrop::capture(HWND hwnd, HWND anchor, const RECT& cardRect, U
 
     const auto* cardPixels = static_cast<const uint8_t*>(pixels) +
         (static_cast<size_t>(cardTop) * width + cardLeft) * 4;
-    lastLuminance_ = graphics::backdropLuminance(cardPixels, cardWidthPx, cardHeightPx, width);
+    const auto metrics =
+        graphics::sampleBackdropMetrics(cardPixels, cardWidthPx, cardHeightPx, width);
+    lastLuminance_ = metrics.luminance;
+    lastSpread_ = metrics.spread;
 
     if (!rt) {
         DeleteObject(dib);

@@ -130,10 +130,14 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
     result.petVisible = settings.petVisible_;
     result.petEmbeddedVisible = settings.petEmbeddedVisible_;
     result.petRemarkFrequency = settings.petRemarkFrequency_;
-    result.fontColors = {context.playedColor, context.lyricAppearance.unplayed,
+    result.fontColors = {context.playedColor,
+                         context.lyricAppearance.unplayed,
                          context.lyricAppearance.unplayedAlphaPct,
                          context.lyricAppearance.secondaryColor,
-                         context.lyricAppearance.secondaryCustom};
+                         context.lyricAppearance.secondaryCustom,
+                         settings.lyricFollowAlbum_,
+                         context.albumColor,
+                         context.lyricAlbumColorAvailable};
     result.fontGlow = context.lyricAppearance.glowOn;
     result.fontOutline = context.lyricAppearance.outlineOn;
     result.fontGlowColors = {context.lyricAppearance.glowColor,

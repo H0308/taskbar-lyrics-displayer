@@ -14,6 +14,7 @@ public:
 
     bool hasBackdrop() const { return bmp_ != nullptr; }
     float lastLuminance() const { return lastLuminance_; }
+    float lastSpread() const { return lastSpread_; }
     bool hasContrastReady() const { return bmp_ != nullptr && lastLuminance_ >= 0.0f; }
 
     /// 判断本次捕获是否需要重置文字对比度（非脏或正在使用历史快照互切时跳过）。
@@ -48,6 +49,7 @@ private:
     bool dirty_ = true;
     bool dynamicBackgroundDirty_ = true;
     float lastLuminance_ = -1.0f;
+    float lastSpread_ = 0.0f;
     float clipWidthDip_ = 0.0f;
     float clipHeightDip_ = 0.0f;
     D2D1_RECT_F sourceRect_{};

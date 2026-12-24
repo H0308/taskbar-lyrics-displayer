@@ -93,6 +93,9 @@ struct TaskbarAppearance {
         int unplayedAlphaPct{};
         COLORREF secondary{};
         bool secondaryCustomized{};
+        bool followAlbum{};
+        COLORREF albumColor{};
+        bool albumColorAvailable{};
         bool operator==(const FontColors&) const = default;
     } fontColors;
     bool fontGlow{};
@@ -115,6 +118,7 @@ struct AppearanceContext {
     COLORREF playedColor = RGB(49, 194, 124);
     COLORREF albumColor = RGB(49, 194, 124);
     bool albumColorAvailable = false;
+    bool lyricAlbumColorAvailable = false;
     COLORREF floatingCardBackground = RGB(255, 255, 255);
     LyricEggFestival festival = LyricEggFestival::None;
 };

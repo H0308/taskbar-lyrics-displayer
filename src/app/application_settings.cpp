@@ -956,6 +956,8 @@ TaskbarAppearance App::appearanceForHost(bool vertical, RenderMode mode,
     context.playedColor = effectivePlayedColor(context.lyricAppearance);
     context.albumColor = playback_.state().albumColor_;
     context.albumColorAvailable = playback_.state().hasAlbumColor_;
+    context.lyricAlbumColorAvailable =
+        playback_.state().hasAlbumColor_ || playback_.state().hasRetainedAlbumColor_;
     context.floatingCardBackground = effectiveFloatingCardBackgroundColor();
     context.festival = lyricEggFestival_;
     return resolveTaskbarAppearance(settings_, context);

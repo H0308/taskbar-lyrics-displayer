@@ -9,6 +9,7 @@
 #include "ui/media_popup/lyric_panel.h"
 #include "ui/taskbar/frame_scheduler.h"
 
+#include "graphics/color_contrast.h"
 #include "graphics/pixel_luminance.h"
 #include "graphics/album_glow.h"
 #include "util/dominant_color.h"
@@ -46,8 +47,6 @@ using namespace media_popup_detail;
 using media_popup_paint::sourceLabel;
 
 namespace {
-using graphics::backdropLuminance;
-
 constexpr wchar_t kWndClassName[] = L"QQMusicLyricMediaPopup";
 constexpr UINT_PTR kShowTimer = 1;
 constexpr UINT_PTR kHideTimer = 2;
@@ -584,6 +583,8 @@ struct MediaPopup::Impl {
                backgroundMode == MediaPopupBackground::Frosted;
     }
 
+    std::optional<bool> lastPreferDarkText;
+
     MediaPopupBackground activeBackgroundMode() const {
         return backgroundModeForPage(currentPage());
     }
@@ -633,6 +634,39 @@ struct MediaPopup::Impl {
             brushSecondary->SetColor(p.textSecondary);
         if (brushDisabled)
             brushDisabled->SetColor(p.disabled);
+        if (brushAccent)
+            brushAccent->SetColor(p.accent);
+        if (brushAccentHover)
+            brushAccentHover->SetColor(p.accentHover);
+        if (brushTextOnAccent)
+            brushTextOnAccent->SetColor(p.textOnAccent);
+    }
+
+    D2D1_COLOR_F dynamicAlbumTintColor(float baseLuminance, float baseSpread) const {
+        const COLORREF source =
+            media.hasDominantColor ? media.dominantColor : fluent::accentColor();
+        const graphics::BackdropContrastContext tintCtx{baseLuminance, baseSpread, false,
+                                                        lastPreferDarkText};
+        return media.hasDominantColor
+                   ? graphics::adaptColorForBackdrop(source, tintCtx,
+                                                     graphics::ColorContrastRole::SurfaceTint,
+                                                     kAlbumTintAlpha)
+                   : colorFromRef(source, kAlbumTintAlpha);
+    }
+
+    graphics::BackdropContrastContext effectiveBackdropContextForPage(float luminance, float spread,
+                                                                      PopupPage page) const {
+        float bgY = std::clamp(luminance, 0.0f, 1.0f);
+        float bgSpread = std::clamp(spread, 0.0f, 1.0f);
+        const D2D1_COLOR_F fill = cardFillForPage(page);
+        bgY = graphics::blendBackdropLuminance(bgY, fill);
+        bgSpread *= (1.0f - std::clamp(fill.a, 0.0f, 1.0f));
+        if (dynamicBackgroundEnabledForPage(page)) {
+            const D2D1_COLOR_F tint = dynamicAlbumTintColor(bgY, bgSpread);
+            bgY = graphics::blendBackdropLuminance(bgY, tint);
+            bgSpread *= (1.0f - std::clamp(tint.a, 0.0f, 1.0f));
+        }
+        return {bgY, std::clamp(bgSpread, 0.0f, 1.0f), false, lastPreferDarkText};
     }
 
     void applyBackdropTextContrastForPage(float luminance, PopupPage page) {
@@ -640,26 +674,12 @@ struct MediaPopup::Impl {
             resetBackdropTextColors();
             return;
         }
-        // 自动对比度同时考虑磨砂上的底色，避免加深背景后仍按原截图选黑字。
-        auto applyTint = [&luminance](D2D1_COLOR_F tint) {
-            const float alpha = std::clamp(tint.a, 0.0f, 1.0f);
-            if (alpha <= 0.0f)
-                return;
-            const uint8_t tintPixel[] = {
-                static_cast<uint8_t>(std::lround(std::clamp(tint.b, 0.0f, 1.0f) * 255.0f)),
-                static_cast<uint8_t>(std::lround(std::clamp(tint.g, 0.0f, 1.0f) * 255.0f)),
-                static_cast<uint8_t>(std::lround(std::clamp(tint.r, 0.0f, 1.0f) * 255.0f)), 255};
-            const float baseRoot = std::sqrt(std::clamp(luminance, 0.0f, 1.0f));
-            const float tintRoot =
-                std::sqrt(std::clamp(backdropLuminance(tintPixel, 1, 1), 0.0f, 1.0f));
-            const float blendedRoot = baseRoot * (1.0f - alpha) + tintRoot * alpha;
-            luminance = blendedRoot * blendedRoot;
-        };
-        applyTint(cardFillForPage(page));
-        if (dynamicBackgroundEnabledForPage(page))
-            applyTint(colorFromRef(media.dominantColor, kAlbumTintAlpha));
-        constexpr float kBlackTextLuminanceThreshold = 0.32f;
-        const bool useBlack = luminance >= kBlackTextLuminanceThreshold;
+        // 自动对比度同时考虑磨砂上的底色与专辑叠色，并采用 APCA 双极性余量判定黑白字。
+        const auto ctx =
+            effectiveBackdropContextForPage(luminance, backdrop.lastSpread(), page);
+        const bool useBlack =
+            graphics::prefersDarkTextOnBackdrop(ctx.luminance, lastPreferDarkText);
+        lastPreferDarkText = useBlack;
         const D2D1_COLOR_F text = useBlack ? D2D1::ColorF(D2D1::ColorF::Black)
                                             : D2D1::ColorF(D2D1::ColorF::White);
         const D2D1_COLOR_F secondary =
@@ -674,6 +694,26 @@ struct MediaPopup::Impl {
             brushSecondary->SetColor(secondary);
         if (brushDisabled)
             brushDisabled->SetColor(disabled);
+
+        // 磨砂背景下同步约束强调色（进度条/主按钮）的 APCA 对比度，并按按钮底色选择黑/白图标。
+        const auto& p = fluent::palette(fluent::ThemeTarget::Window);
+        const COLORREF accentSeed = graphics::colorToRef(p.accent);
+        const D2D1_COLOR_F adaptedAccent = graphics::adaptColorForBackdrop(
+            accentSeed, ctx, graphics::ColorContrastRole::UiAccent, 1.0f);
+        graphics::Oklch hoverLch = graphics::oklabToOklch(graphics::srgbToOklab(adaptedAccent));
+        hoverLch.l = std::clamp(hoverLch.l + (useBlack ? -0.05f : 0.06f), 0.04f, 0.96f);
+        const D2D1_COLOR_F adaptedHover =
+            graphics::oklabToSrgbGamutMapped(graphics::oklchToOklab(hoverLch), 1.0f);
+        const bool darkOnAccent =
+            graphics::prefersDarkTextOnBackdrop(graphics::apcaLuminance(adaptedAccent));
+        if (brushAccent)
+            brushAccent->SetColor(adaptedAccent);
+        if (brushAccentHover)
+            brushAccentHover->SetColor(adaptedHover);
+        if (brushTextOnAccent) {
+            brushTextOnAccent->SetColor(darkOnAccent ? D2D1::ColorF(D2D1::ColorF::Black)
+                                                     : D2D1::ColorF(D2D1::ColorF::White));
+        }
     }
 
     void applyBackdropTextContrast(float luminance) {
@@ -1223,9 +1263,11 @@ struct MediaPopup::Impl {
         if (!rt)
             return false;
 
-        const COLORREF color = media.hasDominantColor ? media.dominantColor
-                                                       : fluent::accentColor();
-        return backdrop.ensureDynamicTintBrush(rt, colorFromRef(color, kAlbumTintAlpha));
+        const float baseY = backdrop.hasContrastReady()
+                                ? backdrop.lastLuminance()
+                                : (fluent::isDarkMode(fluent::ThemeTarget::Window) ? 0.045f : 0.72f);
+        const float baseSpread = backdrop.hasContrastReady() ? backdrop.lastSpread() : 0.0f;
+        return backdrop.ensureDynamicTintBrush(rt, dynamicAlbumTintColor(baseY, baseSpread));
     }
 
     bool createDynamicBackgroundResources() {
@@ -2616,12 +2658,22 @@ struct MediaPopup::Impl {
         D2D1_COLOR_F previousText{};
         D2D1_COLOR_F previousSecondary{};
         D2D1_COLOR_F previousDisabled{};
+        D2D1_COLOR_F previousAccent{};
+        D2D1_COLOR_F previousAccentHover{};
+        D2D1_COLOR_F previousTextOnAccent{};
         if (brushText)
             previousText = brushText->GetColor();
         if (brushSecondary)
             previousSecondary = brushSecondary->GetColor();
         if (brushDisabled)
             previousDisabled = brushDisabled->GetColor();
+        if (brushAccent)
+            previousAccent = brushAccent->GetColor();
+        if (brushAccentHover)
+            previousAccentHover = brushAccentHover->GetColor();
+        if (brushTextOnAccent)
+            previousTextOnAccent = brushTextOnAccent->GetColor();
+        const auto previousPreferDark = lastPreferDarkText;
 
         if (hasBackdropTextContrastForPage(page)) {
             applyBackdropTextContrastForPage(backdrop.lastLuminance(), page);
@@ -2644,6 +2696,13 @@ struct MediaPopup::Impl {
             brushSecondary->SetColor(previousSecondary);
         if (brushDisabled)
             brushDisabled->SetColor(previousDisabled);
+        if (brushAccent)
+            brushAccent->SetColor(previousAccent);
+        if (brushAccentHover)
+            brushAccentHover->SetColor(previousAccentHover);
+        if (brushTextOnAccent)
+            brushTextOnAccent->SetColor(previousTextOnAccent);
+        lastPreferDarkText = previousPreferDark;
     }
 
     void drawCategoryContent(ID2D1DeviceContext* rt, float w, float cardH) {

@@ -1,4 +1,5 @@
 #pragma once
+#include "graphics/color_contrast.h"
 #include "ui/taskbar/lyric_typesetter.h"
 #include "ui/taskbar/lyric_effects_renderer.h"
 #include "ui/taskbar/text_effects_cache.h"
@@ -20,6 +21,7 @@ struct LyricTextDrawContext {
     ID2D1Brush* playedTextBrush = nullptr;
     bool liquidFill = false;
     float liquidPhase = 0.0f;
+    graphics::BackdropContrastContext backdropContrast{};
 };
 
 // 独占文字离屏缓存、渐隐画刷和裁剪层；输入只在当前同步绘制期间借用。
@@ -90,6 +92,9 @@ private:
     LyricTextEffectsCache textEffectsCache_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> playedGradientBrush_;
     D2D1_COLOR_F playedGradientColor_{};
+    float playedGradientBgLuminance_ = -1.0f;
+    float playedGradientBgSpread_ = -1.0f;
+    bool playedGradientOutline_ = false;
     bool playedGradientColorValid_ = false;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> lyricEdgeFadeBrush_, lyricRightFadeBrush_;
     Microsoft::WRL::ComPtr<ID2D1Layer> lyricEdgeFadeLayer_, lyricRightFadeLayer_;

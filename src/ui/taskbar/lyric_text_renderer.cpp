@@ -1,6 +1,5 @@
 #include "ui/taskbar/lyric_text_renderer.h"
 #include "ui/taskbar/layout.h"
-#include "ui/spectrum_effects.h"
 #include <algorithm>
 #include <cmath>
 #include <array>
@@ -19,18 +18,21 @@ ID2D1Brush* LyricTextRenderer::playedBrush(const LyricTextDrawContext& context,
                                          D2D1_POINT_2F top) {
     if (!context.playedGradient || !solid)
         return solid;
+    const bool backdropChanged =
+        std::fabs(playedGradientBgLuminance_ - context.backdropContrast.luminance) > 0.01f ||
+        std::fabs(playedGradientBgSpread_ - context.backdropContrast.spread) > 0.02f ||
+        playedGradientOutline_ != context.backdropContrast.hasTextOutline;
     if (!playedGradientBrush_ || !playedGradientColorValid_ ||
-        !sameColorF(playedGradientColor_, context.playedColor)) {
+        !sameColorF(playedGradientColor_, context.playedColor) || backdropChanged) {
         playedGradientBrush_.Reset();
         const auto base = D2D1::ColorF(context.playedColor.r, context.playedColor.g,
                                        context.playedColor.b, 1.0f);
+        const auto [bottomColor, topColor] = graphics::adaptGradientEndpoints(
+            base, context.backdropContrast, graphics::ColorContrastRole::LyricPrimary);
         const D2D1_GRADIENT_STOP stops[] = {
-            {0.0f, D2D1::ColorF(base.r * kSpectrumBarGradientDarkFactor,
-                                base.g * kSpectrumBarGradientDarkFactor,
-                                base.b * kSpectrumBarGradientDarkFactor)},
-            {1.0f, D2D1::ColorF(base.r + (1.0f - base.r) * kSpectrumBarGradientLightMix,
-                                base.g + (1.0f - base.g) * kSpectrumBarGradientLightMix,
-                                base.b + (1.0f - base.b) * kSpectrumBarGradientLightMix)}};
+            {0.0f, bottomColor},
+            {1.0f, topColor},
+        };
         Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
         if (SUCCEEDED(context.target->CreateGradientStopCollection(
                 stops, _countof(stops), collection.GetAddressOf()))) {
@@ -41,6 +43,9 @@ ID2D1Brush* LyricTextRenderer::playedBrush(const LyricTextDrawContext& context,
         if (!playedGradientBrush_)
             return solid;
         playedGradientColor_ = context.playedColor;
+        playedGradientBgLuminance_ = context.backdropContrast.luminance;
+        playedGradientBgSpread_ = context.backdropContrast.spread;
+        playedGradientOutline_ = context.backdropContrast.hasTextOutline;
         playedGradientColorValid_ = true;
     }
     playedGradientBrush_->SetStartPoint(bottom);

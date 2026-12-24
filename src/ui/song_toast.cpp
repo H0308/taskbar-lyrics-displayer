@@ -2,6 +2,7 @@
 #include "ui/font_sizes.h"
 
 #include "util/com_release.h"
+#include "graphics/color_contrast.h"
 #include "graphics/pixel_luminance.h"
 
 #include "fluent_theme.h"
@@ -21,11 +22,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 namespace {
-using graphics::backdropLuminance;
-
 constexpr wchar_t kWndClassName[] = L"QQMusicLyricSongToast";
 constexpr UINT_PTR kEnterTimer = 1;
 constexpr UINT_PTR kAutoHideTimer = 2;
@@ -72,8 +72,6 @@ constexpr float kEdgeMarginDip = 20.0f;
 constexpr float kEnterTravelDip = 12.0f;
 constexpr float kExitTravelDip = 6.0f;
 
-constexpr float kBlackTextLuminanceThreshold = 0.32f;
-
 bool isTopPosition(SongToastPosition pos) {
     return pos == SongToastPosition::TopLeft || pos == SongToastPosition::TopCenter ||
            pos == SongToastPosition::TopRight;
@@ -94,31 +92,6 @@ D2D1_POINT_2F travelVectorDip(SongToastPosition pos, float distance) {
     if (isRightPosition(pos))
         return D2D1::Point2F(distance, 0.0f);
     return D2D1::Point2F(0.0f, isTopPosition(pos) ? -distance : distance);
-}
-
-// 根据背景明暗对专辑主色/强调色做亮度钳制：深色底提亮防发黑，浅色底略压暗防发白。
-D2D1_COLOR_F adaptiveAccentColor(COLORREF color, bool darkBackdrop) {
-    D2D1_COLOR_F tint = fluent::toD2D(color);
-    if (darkBackdrop) {
-        constexpr float kMinPeak = 0.62f;
-        const float peak = std::max({tint.r, tint.g, tint.b});
-        if (peak < kMinPeak) {
-            const float lift = (kMinPeak - peak) / std::max(0.001f, 1.0f - peak);
-            tint.r += (1.0f - tint.r) * lift;
-            tint.g += (1.0f - tint.g) * lift;
-            tint.b += (1.0f - tint.b) * lift;
-        }
-    } else {
-        const float lum = 0.2126f * tint.r + 0.7152f * tint.g + 0.0722f * tint.b;
-        constexpr float kMaxLum = 0.56f;
-        if (lum > kMaxLum) {
-            const float factor = kMaxLum / lum;
-            tint.r *= factor;
-            tint.g *= factor;
-            tint.b *= factor;
-        }
-    }
-    return tint;
 }
 
 bool rectContains(const D2D1_RECT_F& rect, float x, float y) {
@@ -202,6 +175,7 @@ struct SongToast::Impl {
     bool accentStrokeValid = false;
     COLORREF accentStrokeColor = 0;
     bool accentStrokeDark = true;
+    int accentStrokeBgKey = -1;
     float accentStrokeWidthDip = 0.0f;
     media_control::Geometry controlIcons{};
 
@@ -224,8 +198,10 @@ struct SongToast::Impl {
     ID2D1Bitmap* backdropBmp = nullptr;
     ID2D1Effect* backdropBlur = nullptr;
     float lastBackdropLuminance = 0.0f;
+    float lastBackdropSpread = 0.0f;
     bool hasBackdropLuminance = false;
     bool darkBackdrop = true;
+    std::optional<bool> lastPreferDarkText;
 
     static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         Impl* self = nullptr;
@@ -514,7 +490,9 @@ struct SongToast::Impl {
         releaseCom(backdropBlur);
         backdropDirty = true;
         lastBackdropLuminance = 0.0f;
+        lastBackdropSpread = 0.0f;
         hasBackdropLuminance = false;
+        lastPreferDarkText.reset();
         releaseCom(brushBackground);
         releaseCom(brushStroke);
         releaseCom(brushText);
@@ -620,16 +598,22 @@ struct SongToast::Impl {
         }
     }
 
-    // 专辑主色微光主描边：封面侧高光平滑过渡至右侧柔和边框，按色/明暗/宽缓存避免逐帧重建。
-    void ensureAccentStrokeBrush(ID2D1DeviceContext* rt, COLORREF color, bool dark, float widthDip) {
+    // 专辑主色微光主描边：封面侧高光平滑过渡至右侧柔和边框，按色/明暗/背景/宽缓存避免逐帧重建。
+    void ensureAccentStrokeBrush(ID2D1DeviceContext* rt, COLORREF color,
+                                 const graphics::BackdropContrastContext& backdropCtx,
+                                 bool dark, float widthDip) {
         if (!rt)
             return;
+        const int bgKey = static_cast<int>(std::lround(backdropCtx.luminance * 100.0f)) * 100 +
+                          static_cast<int>(std::lround(backdropCtx.spread * 20.0f));
         if (brushAccentStroke && accentStrokeValid && accentStrokeColor == color &&
-            accentStrokeDark == dark && std::fabs(accentStrokeWidthDip - widthDip) < 0.1f)
+            accentStrokeDark == dark && accentStrokeBgKey == bgKey &&
+            std::fabs(accentStrokeWidthDip - widthDip) < 0.1f)
             return;
         releaseCom(brushAccentStroke);
         accentStrokeValid = false;
-        const D2D1_COLOR_F accent = adaptiveAccentColor(color, dark);
+        const D2D1_COLOR_F accent = graphics::adaptColorForBackdrop(
+            color, backdropCtx, graphics::ColorContrastRole::UiAccent, 1.0f);
         D2D1_COLOR_F startColor = accent;
         startColor.a = dark ? 0.72f : 0.62f;
         D2D1_COLOR_F midColor = accent;
@@ -650,6 +634,7 @@ struct SongToast::Impl {
                 accentStrokeValid = true;
                 accentStrokeColor = color;
                 accentStrokeDark = dark;
+                accentStrokeBgKey = bgKey;
                 accentStrokeWidthDip = widthDip;
             }
             collection->Release();
@@ -706,26 +691,41 @@ struct SongToast::Impl {
         return true;
     }
 
-    // 文字颜色固定跟随背景明暗，不提供关闭选项。
+    D2D1_COLOR_F toastAlbumTintColor(float baseY, float baseSpread) const {
+        const graphics::BackdropContrastContext tintCtx{baseY, baseSpread, false,
+                                                        lastPreferDarkText};
+        return graphics::adaptColorForBackdrop(media.dominantColor, tintCtx,
+                                               graphics::ColorContrastRole::SurfaceTint, 0.08f);
+    }
+
+    graphics::BackdropContrastContext effectiveBackdropContext(float baseLuminance,
+                                                               float baseSpread) const {
+        float bgY = std::clamp(baseLuminance, 0.0f, 1.0f);
+        float bgSpread = std::clamp(baseSpread, 0.0f, 1.0f);
+        const D2D1_COLOR_F fill = cardFillColor();
+        bgY = graphics::blendBackdropLuminance(bgY, fill);
+        bgSpread *= (1.0f - std::clamp(fill.a, 0.0f, 1.0f));
+        if (media.hasDominantColor) {
+            const D2D1_COLOR_F tint = toastAlbumTintColor(bgY, bgSpread);
+            bgY = graphics::blendBackdropLuminance(bgY, tint);
+            bgSpread *= (1.0f - std::clamp(tint.a, 0.0f, 1.0f));
+        }
+        return {bgY, std::clamp(bgSpread, 0.0f, 1.0f), false, lastPreferDarkText};
+    }
+
+    graphics::BackdropContrastContext currentBackdropContext() const {
+        if (hasBackdropLuminance)
+            return effectiveBackdropContext(lastBackdropLuminance, lastBackdropSpread);
+        const bool dark = fluent::isDarkMode(fluent::ThemeTarget::Window);
+        return effectiveBackdropContext(dark ? 0.045f : 0.72f, 0.15f);
+    }
+
+    // 文字颜色固定跟随背景明暗，采用 APCA 双极性余量判定黑白字。
     void applyBackdropTextContrast(float luminance) {
-        auto applyTint = [&luminance](D2D1_COLOR_F tint) {
-            const float alpha = std::clamp(tint.a, 0.0f, 1.0f);
-            if (alpha <= 0.0f)
-                return;
-            const uint8_t tintPixel[] = {
-                static_cast<uint8_t>(std::lround(std::clamp(tint.b, 0.0f, 1.0f) * 255.0f)),
-                static_cast<uint8_t>(std::lround(std::clamp(tint.g, 0.0f, 1.0f) * 255.0f)),
-                static_cast<uint8_t>(std::lround(std::clamp(tint.r, 0.0f, 1.0f) * 255.0f)), 255};
-            const float baseRoot = std::sqrt(std::clamp(luminance, 0.0f, 1.0f));
-            const float tintRoot =
-                std::sqrt(std::clamp(backdropLuminance(tintPixel, 1, 1), 0.0f, 1.0f));
-            const float blendedRoot = baseRoot * (1.0f - alpha) + tintRoot * alpha;
-            luminance = blendedRoot * blendedRoot;
-        };
-        applyTint(cardFillColor());
-        if (media.hasDominantColor)
-            applyTint(fluent::toD2D(media.dominantColor, 0.08f));
-        const bool useBlack = luminance >= kBlackTextLuminanceThreshold;
+        const auto ctx = effectiveBackdropContext(luminance, lastBackdropSpread);
+        const bool useBlack =
+            graphics::prefersDarkTextOnBackdrop(ctx.luminance, lastPreferDarkText);
+        lastPreferDarkText = useBlack;
         darkBackdrop = !useBlack;
         const D2D1_COLOR_F text = useBlack ? D2D1::ColorF(D2D1::ColorF::Black)
                                            : D2D1::ColorF(D2D1::ColorF::White);
@@ -802,15 +802,17 @@ struct SongToast::Impl {
         const int shadowPx = std::max(0, static_cast<int>(std::lround(kShadowPaddingDip * scale())));
         const int cardWidth = width - shadowPx * 2;
         const int cardHeight = height - shadowPx * 2;
-        float sampledLuminance = 0.0f;
+        graphics::BackdropMetrics sampledMetrics{};
         if (cardWidth > 0 && cardHeight > 0) {
             const auto* cardPixels = static_cast<const uint8_t*>(pixels) +
                                      (static_cast<size_t>(shadowPx) * width + shadowPx) * 4;
-            sampledLuminance = backdropLuminance(cardPixels, cardWidth, cardHeight, width);
+            sampledMetrics =
+                graphics::sampleBackdropMetrics(cardPixels, cardWidth, cardHeight, width);
         } else {
-            sampledLuminance = backdropLuminance(pixels, width, height);
+            sampledMetrics = graphics::sampleBackdropMetrics(pixels, width, height);
         }
-        lastBackdropLuminance = sampledLuminance;
+        lastBackdropLuminance = sampledMetrics.luminance;
+        lastBackdropSpread = sampledMetrics.spread;
         hasBackdropLuminance = true;
 
         auto* rt = renderer.renderTarget();
@@ -833,7 +835,7 @@ struct SongToast::Impl {
         }
         DeleteObject(dib);
         backdropBmp = captured;
-        applyBackdropTextContrast(sampledLuminance);
+        applyBackdropTextContrast(sampledMetrics.luminance);
 
         ID2D1Effect* blur = nullptr;
         HRESULT hr = rt->CreateEffect(kGaussianBlurClsid, &blur);
@@ -1167,10 +1169,17 @@ struct SongToast::Impl {
                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
         }
 
+        const auto toastBackdropCtx = currentBackdropContext();
         const auto card = D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, w, h), radius, radius);
         rt->FillRoundedRectangle(card, brushBackground);
         if (media.hasDominantColor) {
-            brushTint->SetColor(fluent::toD2D(media.dominantColor, 0.08f));
+            const float rawY =
+                hasBackdropLuminance ? lastBackdropLuminance : (darkBackdrop ? 0.045f : 0.72f);
+            const float rawSpread = hasBackdropLuminance ? lastBackdropSpread : 0.15f;
+            const D2D1_COLOR_F fill = cardFillColor();
+            const float fillY = graphics::blendBackdropLuminance(rawY, fill);
+            const float fillSpread = rawSpread * (1.0f - std::clamp(fill.a, 0.0f, 1.0f));
+            brushTint->SetColor(toastAlbumTintColor(fillY, fillSpread));
             rt->FillRoundedRectangle(card, brushTint);
         }
 
@@ -1178,7 +1187,8 @@ struct SongToast::Impl {
         if (brushAccent) {
             const COLORREF barSource =
                 media.hasDominantColor ? media.dominantColor : fluent::accentColor();
-            const D2D1_COLOR_F baseAccent = adaptiveAccentColor(barSource, darkBackdrop);
+            const D2D1_COLOR_F baseAccent = graphics::adaptColorForBackdrop(
+                barSource, toastBackdropCtx, graphics::ColorContrastRole::UiAccent, 1.0f);
             const float progressTop = h - kProgressHeightDip;
             D2D1_COLOR_F trackColor =
                 darkBackdrop ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f)
@@ -1200,7 +1210,8 @@ struct SongToast::Impl {
 
         // 专辑主色微光描边（无主色时回退中性边框）
         if (media.hasDominantColor && brushAccent) {
-            const D2D1_COLOR_F glowBase = adaptiveAccentColor(media.dominantColor, darkBackdrop);
+            const D2D1_COLOR_F glowBase = graphics::adaptColorForBackdrop(
+                media.dominantColor, toastBackdropCtx, graphics::ColorContrastRole::UiAccent, 1.0f);
             D2D1_COLOR_F outerGlow = glowBase;
             outerGlow.a = darkBackdrop ? 0.14f : 0.09f;
             brushAccent->SetColor(outerGlow);
@@ -1217,7 +1228,7 @@ struct SongToast::Impl {
                                   radius + 0.5f, radius + 0.5f),
                 brushAccent, 1.5f);
 
-            ensureAccentStrokeBrush(rt, media.dominantColor, darkBackdrop, w);
+            ensureAccentStrokeBrush(rt, media.dominantColor, toastBackdropCtx, darkBackdrop, w);
             ID2D1Brush* edgeBrush =
                 brushAccentStroke ? static_cast<ID2D1Brush*>(brushAccentStroke) : brushStroke;
             rt->DrawRoundedRectangle(

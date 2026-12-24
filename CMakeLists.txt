@@ -79,6 +79,7 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/diagnostics/redaction.cpp
     src/diagnostics/self_healing.cpp
     src/diagnostics/zip_writer.cpp
+    src/graphics/color_contrast.cpp
     src/graphics/gdiplus_runtime.cpp
     src/graphics/pixel_luminance.cpp
     src/idle/holiday_festival.cpp
