@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <sstream>
+#include <thread>
 #include <unordered_set>
 
 namespace lyric_detail {
@@ -59,29 +61,43 @@ bool kugouSearchLyric(CURL* curl, const std::string& hash, int64_t durationMs,
     out.clear();
     const std::string url = "http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&hash=" + hash +
                             "&duration=" + std::to_string(durationMs);
-    std::string body;
-    if (!httpGet(curl, url, nullptr, body, request, nullptr, nullptr, cancel, timeoutMs))
-        return false;
-    try {
-        auto j = nlohmann::json::parse(body, nullptr, false);
-        if (j.is_discarded())
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if ((request && request->cancelled()) || (cancel && cancel->load()))
             return false;
-        auto& cands = j["candidates"];
-        if (!cands.is_array())
+        std::string body;
+        if (!httpGet(curl, url, nullptr, body, request, nullptr, nullptr, cancel, timeoutMs))
             return false;
-        for (auto& c : cands) {
-            std::string id = c.value("id", std::string());
-            std::string accesskey = c.value("accesskey", std::string());
-            if (!id.empty() && !accesskey.empty())
-                out.emplace_back(std::move(id), std::move(accesskey));
-            if (out.size() >= 3)
-                break;
+        try {
+            auto j = nlohmann::json::parse(body, nullptr, false);
+            if (j.is_discarded())
+                return false;
+            auto& cands = j["candidates"];
+            if (cands.is_array()) {
+                for (auto& c : cands) {
+                    std::string id = c.value("id", std::string());
+                    std::string accesskey = c.value("accesskey", std::string());
+                    if (!id.empty() && !accesskey.empty())
+                        out.emplace_back(std::move(id), std::move(accesskey));
+                    if (out.size() >= 3)
+                        break;
+                }
+            }
+            if (!out.empty())
+                return true;
+        } catch (const nlohmann::json::exception&) {
+            out.clear();
+            return false;
         }
-        return !out.empty();
-    } catch (const nlohmann::json::exception&) {
-        out.clear();
-        return false;
+        // 酷狗歌词搜索接口偶发首次返回空列表，短延迟后补查一次。
+        if (attempt == 0) {
+            for (int slept = 0; slept < 150; slept += 25) {
+                if ((request && request->cancelled()) || (cancel && cancel->load()))
+                    return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            }
+        }
     }
+    return false;
 }
 
 bool kugouDownloadKrc(CURL* curl, const std::string& id, const std::string& accesskey,

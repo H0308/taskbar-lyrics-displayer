@@ -818,6 +818,7 @@ struct LyricProvider::Impl {
             bool done = false;
             bool ok = false;
             bool isWordSync = false;
+            int matchScore = 0;
             std::vector<LyricLine> lines;
             SongInfo info;
         };
@@ -844,6 +845,7 @@ struct LyricProvider::Impl {
             wave1Threads.emplace_back([&]() {
                 lyric_detail::ScopedDiagnosticsCollector diagGuard(diagCollector);
                 bool ok = false;
+                int localMatchScore = 0;
                 std::vector<LyricLine> lines;
                 SongInfo localInfo;
                 const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(
@@ -866,7 +868,6 @@ struct LyricProvider::Impl {
                             continue;
                         const auto ranked = lyric_detail::rankKugouCandidates(q, songs);
                         for (const auto& [score, song] : ranked) {
-                            (void)score;
                             if (request.cancelled() || wave1Cancel.load())
                                 break;
                             if (!attemptedHashes.insert(song->hash).second)
@@ -882,6 +883,7 @@ struct LyricProvider::Impl {
                                 localInfo.matchedTitle = song->name;
                                 localInfo.matchedArtist = song->singer;
                                 localInfo.matchedDurationMs = song->durationMs;
+                                localMatchScore = score;
                                 ok = true;
                                 break;
                             }
@@ -895,6 +897,7 @@ struct LyricProvider::Impl {
                     kugouOutcome.done = true;
                     kugouOutcome.ok = ok;
                     kugouOutcome.isWordSync = ok;
+                    kugouOutcome.matchScore = localMatchScore;
                     if (ok) {
                         kugouOutcome.lines = std::move(lines);
                         kugouOutcome.info = std::move(localInfo);
@@ -907,6 +910,7 @@ struct LyricProvider::Impl {
                 lyric_detail::ScopedDiagnosticsCollector diagGuard(diagCollector);
                 bool ok = false;
                 bool isQrc = false;
+                int localMatchScore = 0;
                 std::vector<LyricLine> lines;
                 SongInfo localInfo;
                 std::string seenSongmid;
@@ -939,7 +943,6 @@ struct LyricProvider::Impl {
                             seenAlbummid = ranked.front().second->albummid;
                         }
                         for (const auto& [score, candidate] : ranked) {
-                            (void)score;
                             if (request.cancelled() || wave1Cancel.load())
                                 break;
                             if (candidate->songid.empty() ||
@@ -950,7 +953,10 @@ struct LyricProvider::Impl {
                                                             &request, &wave1Cancel,
                                                             kAutoOnlineTimeoutMs) &&
                                 !lines.empty()) {
-                                if (!request.cancelled() && !wave1Cancel.load()) {
+                                // downloadQqQrc 已尝试从同响应提取 contentts/contentroma；
+                                // 仅当两项辅助歌词均缺失时才补发 fcg_query_lyric_new.fcg 请求。
+                                if (!linesHaveSecondary(lines) && !request.cancelled() &&
+                                    !wave1Cancel.load()) {
                                     lyric_detail::attachQqSecondary(
                                         curl, candidate->songmid, lines, &request, &wave1Cancel,
                                         kSecondaryAttachTimeoutMs);
@@ -961,6 +967,7 @@ struct LyricProvider::Impl {
                                 localInfo.matchedTitle = candidate->name;
                                 localInfo.matchedArtist = candidate->singer;
                                 localInfo.matchedDurationMs = candidate->intervalMs;
+                                localMatchScore = score;
                                 ok = true;
                                 isQrc = true;
                                 break;
@@ -976,7 +983,6 @@ struct LyricProvider::Impl {
                                 break;
                             const auto ranked = lyric_detail::rankQqCandidates(q, cands);
                             for (const auto& [score, candidate] : ranked) {
-                                (void)score;
                                 if (request.cancelled() || wave1Cancel.load())
                                     break;
                                 if (candidate->songmid.empty() ||
@@ -993,6 +999,7 @@ struct LyricProvider::Impl {
                                     localInfo.matchedTitle = candidate->name;
                                     localInfo.matchedArtist = candidate->singer;
                                     localInfo.matchedDurationMs = candidate->intervalMs;
+                                    localMatchScore = score;
                                     ok = true;
                                     isQrc = false;
                                     break;
@@ -1013,6 +1020,7 @@ struct LyricProvider::Impl {
                     qqOutcome.done = true;
                     qqOutcome.ok = ok;
                     qqOutcome.isWordSync = isQrc;
+                    qqOutcome.matchScore = localMatchScore;
                     if (ok) {
                         qqOutcome.lines = std::move(lines);
                         qqOutcome.info = std::move(localInfo);
@@ -1025,15 +1033,16 @@ struct LyricProvider::Impl {
                 wave1Threads.emplace_back([&]() {
                     lyric_detail::ScopedDiagnosticsCollector diagGuard(diagCollector);
                     bool ok = false;
+                    int localMatchScore = 0;
                     std::vector<LyricLine> lines;
                     SongInfo localInfo;
                     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(
                         curl_easy_init(), curl_easy_cleanup);
                     CURL* curl = handle.get();
                     if (curl && !request.cancelled() && !wave1Cancel.load()) {
-                        ok = lyric_detail::fetchNeteaseByMetadata(curl, q, lines, request,
-                                                                  localInfo, &wave1Cancel,
-                                                                  kAutoOnlineTimeoutMs);
+                        ok = lyric_detail::fetchNeteaseByMetadata(
+                            curl, q, lines, request, localInfo, &wave1Cancel, kAutoOnlineTimeoutMs,
+                            &localMatchScore);
                         if (ok)
                             localInfo.lyricOrigin = LyricOrigin::Netease;
                     }
@@ -1041,6 +1050,7 @@ struct LyricProvider::Impl {
                         std::lock_guard<std::mutex> lk(waveMtx);
                         neteaseOutcome.done = true;
                         neteaseOutcome.ok = ok;
+                        neteaseOutcome.matchScore = localMatchScore;
                         if (ok) {
                             neteaseOutcome.lines = std::move(lines);
                             neteaseOutcome.info = std::move(localInfo);
@@ -1054,6 +1064,9 @@ struct LyricProvider::Impl {
             Chosen chosen = Chosen::None;
             std::chrono::steady_clock::time_point qrcGraceDeadline{};
             bool qrcGraceArmed = false;
+            const auto isHighConfidence = [](const WorkerOutcome& outcome) {
+                return outcome.ok && outcome.matchScore >= lyric_detail::kImmediateAcceptScore;
+            };
 
             {
                 std::unique_lock<std::mutex> lk(waveMtx);
@@ -1062,22 +1075,26 @@ struct LyricProvider::Impl {
                         wave1Cancel.store(true);
                         break;
                     }
-                    if (kugouOutcome.ok) {
+                    // 首选源达到高可信门槛才立即早停；低分命中则等待其余源，
+                    // 防止快速返回的弱匹配抢占后续高可信原版歌词。
+                    if (isHighConfidence(kugouOutcome)) {
                         chosen = Chosen::Kugou;
                         wave1Cancel.store(true);
                         break;
                     }
-                    if (kugouOutcome.done && qqOutcome.ok) {
+                    if (kugouOutcome.done && !isHighConfidence(kugouOutcome) &&
+                        isHighConfidence(qqOutcome)) {
                         chosen = Chosen::Qq;
                         wave1Cancel.store(true);
                         break;
                     }
-                    if (kugouOutcome.done && qqOutcome.done && neteaseOutcome.ok) {
+                    if (kugouOutcome.done && qqOutcome.done && !kugouOutcome.ok && !qqOutcome.ok &&
+                        neteaseOutcome.ok) {
                         chosen = Chosen::Netease;
                         wave1Cancel.store(true);
                         break;
                     }
-                    if (qqOutcome.ok && qqOutcome.isWordSync && !kugouOutcome.done) {
+                    if (isHighConfidence(qqOutcome) && qqOutcome.isWordSync && !kugouOutcome.done) {
                         const auto now = std::chrono::steady_clock::now();
                         if (!qrcGraceArmed) {
                             qrcGraceArmed = true;
@@ -1104,6 +1121,29 @@ struct LyricProvider::Impl {
 
             if (request.cancelled())
                 return false;
+
+            // 未触发早停且全部结束时：优先在高可信集合内按 酷狗 > QQ > 网易云 选择，
+            // 无高可信结果时再在全部及格结果中按同一顺序选择。
+            if (chosen == Chosen::None) {
+                const bool hasHighConfidence = isHighConfidence(kugouOutcome) ||
+                                               isHighConfidence(qqOutcome) ||
+                                               isHighConfidence(neteaseOutcome);
+                if (hasHighConfidence) {
+                    if (isHighConfidence(kugouOutcome))
+                        chosen = Chosen::Kugou;
+                    else if (isHighConfidence(qqOutcome))
+                        chosen = Chosen::Qq;
+                    else if (isHighConfidence(neteaseOutcome))
+                        chosen = Chosen::Netease;
+                } else {
+                    if (kugouOutcome.ok)
+                        chosen = Chosen::Kugou;
+                    else if (qqOutcome.ok)
+                        chosen = Chosen::Qq;
+                    else if (neteaseOutcome.ok)
+                        chosen = Chosen::Netease;
+                }
+            }
 
             if (chosen == Chosen::Kugou) {
                 out = std::move(kugouOutcome.lines);
@@ -2053,7 +2093,8 @@ void LyricProvider::fetchLyricAsync(const SearchCandidate& cand, FetchCallback c
             } else {
                 ok = lyric_detail::downloadQqLrc(curl, lyric_detail::toUtf8(cand.songmid), lines);
             }
-            if (ok && cand.source != LyricSource::Lrc && !cand.songmid.empty())
+            if (ok && cand.source != LyricSource::Lrc && !cand.songmid.empty() &&
+                !linesHaveSecondary(lines))
                 lyric_detail::attachQqSecondary(curl, lyric_detail::toUtf8(cand.songmid), lines);
             curl_easy_cleanup(curl);
         }

@@ -10,6 +10,7 @@
 #include <cwchar>
 #include <cwctype>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <unordered_set>
 #include <utility>
@@ -198,6 +199,123 @@ bool isMatchSeparator(wchar_t ch) {
     }
 }
 
+bool isLatinCombiningDiacritic(wchar_t ch) {
+    return (ch >= 0x0300 && ch <= 0x036F) || (ch >= 0x1AB0 && ch <= 0x1AFF) ||
+           (ch >= 0x1DC0 && ch <= 0x1DFF) || (ch >= 0xFE20 && ch <= 0xFE2F);
+}
+
+bool isLatinPrecomposedRange(wchar_t ch) {
+    return (ch >= 0x00C0 && ch <= 0x024F) || (ch >= 0x1E00 && ch <= 0x1EFF);
+}
+
+// 仅对拉丁扩展字符做组合分解并剔除拉丁组合变音符（如 Café -> Cafe、Björk -> Bjork），
+// 保留日文假名浊音/半浊音与其他非拉丁文字不受影响。
+std::wstring removeLatinDiacritics(const std::wstring& text) {
+    bool needsFold = false;
+    for (wchar_t ch : text) {
+        if (isLatinPrecomposedRange(ch) || isLatinCombiningDiacritic(ch)) {
+            needsFold = true;
+            break;
+        }
+    }
+    if (!needsFold)
+        return text;
+
+    std::wstring out;
+    out.reserve(text.size());
+    wchar_t folded[8]{};
+    for (wchar_t ch : text) {
+        if (isLatinCombiningDiacritic(ch))
+            continue;
+        if (isLatinPrecomposedRange(ch)) {
+            const int len = FoldStringW(MAP_COMPOSITE, &ch, 1, folded,
+                                        static_cast<int>(std::size(folded)));
+            if (len > 0) {
+                for (int i = 0; i < len; ++i) {
+                    if (!isLatinCombiningDiacritic(folded[i]))
+                        out.push_back(folded[i]);
+                }
+                continue;
+            }
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
+
+// 部分平台会把名称按字符加空格排版（如「R I T U A L」），把连续的单字符 token
+// 折叠成整词，两侧对称应用，避免 Jaro-Winkler 与别名匹配被空格打散。
+std::wstring collapseSpacedCharacterRuns(const std::wstring& value) {
+    if (value.find(L' ') == std::wstring::npos)
+        return value;
+
+    std::wstring out;
+    out.reserve(value.size());
+    std::wstring run;
+    auto flushRun = [&]() {
+        if (run.empty())
+            return;
+        if (!out.empty())
+            out.push_back(L' ');
+        out += run;
+        run.clear();
+    };
+
+    size_t pos = 0;
+    while (pos < value.size()) {
+        while (pos < value.size() && value[pos] == L' ')
+            ++pos;
+        if (pos >= value.size())
+            break;
+        size_t end = value.find(L' ', pos);
+        if (end == std::wstring::npos)
+            end = value.size();
+        const size_t len = end - pos;
+        if (len == 1) {
+            run.push_back(value[pos]);
+        } else {
+            flushRun();
+            if (!out.empty())
+                out.push_back(L' ');
+            out.append(value, pos, len);
+        }
+        pos = end;
+    }
+    flushRun();
+    return out;
+}
+
+ArtistScriptKind classifyLetterScript(wchar_t ch) {
+    if ((ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z') ||
+        (ch >= 0x00C0 && ch <= 0x024F) || (ch >= 0x1E00 && ch <= 0x1EFF))
+        return ArtistScriptKind::Latin;
+    if ((ch >= 0x3040 && ch <= 0x30FF) || (ch >= 0x3400 && ch <= 0x4DBF) ||
+        (ch >= 0x4E00 && ch <= 0x9FFF) || (ch >= 0xAC00 && ch <= 0xD7AF) ||
+        (ch >= 0xF900 && ch <= 0xFAFF))
+        return ArtistScriptKind::Cjk;
+    return ArtistScriptKind::None;
+}
+
+ArtistScriptKind detectPureArtistScript(const std::wstring& normalizedArtist) {
+    ArtistScriptKind found = ArtistScriptKind::None;
+    for (wchar_t ch : normalizedArtist) {
+        if (std::iswspace(ch) || (ch >= L'0' && ch <= L'9') || isMatchSeparator(ch))
+            continue;
+        const ArtistScriptKind script = classifyLetterScript(ch);
+        if (script == ArtistScriptKind::None)
+            return ArtistScriptKind::None;
+        if (found == ArtistScriptKind::None)
+            found = script;
+        else if (found != script)
+            return ArtistScriptKind::None;
+    }
+    return found;
+}
+
+bool isCrossScriptArtists(ArtistScriptKind left, ArtistScriptKind right) {
+    return left != ArtistScriptKind::None && right != ArtistScriptKind::None && left != right;
+}
+
 bool isArtistDelimiter(wchar_t ch) {
     return ch == L'/' || ch == L'、' || ch == L'&' || ch == L';' || ch == L'；' ||
            ch == L',' || ch == L'，' || ch == L'×';
@@ -238,7 +356,7 @@ std::vector<size_t> matchArtistBrackets(const std::wstring& s) {
 }
 
 std::wstring normalizeArtistToken(const std::wstring& s) {
-    const std::wstring source = simplifiedChinese(s);
+    const std::wstring source = removeLatinDiacritics(simplifiedChinese(s));
     std::wstring out;
     out.reserve(source.size());
     bool prevSpace = true;
@@ -255,7 +373,7 @@ std::wstring normalizeArtistToken(const std::wstring& s) {
     }
     while (!out.empty() && out.back() == L' ')
         out.pop_back();
-    return out;
+    return collapseSpacedCharacterRuns(out);
 }
 
 // 仅用于过滤括号内的角色、版本或泛称，避免不同歌手因相同附注词误匹配。
@@ -630,7 +748,7 @@ void stripTrailingBrackets(std::wstring& s, std::vector<std::wstring>* tagsOut) 
 }
 
 std::wstring normalizeTitle(const std::wstring& s) {
-    const std::wstring source = stripFeatureSuffix(simplifiedChinese(s));
+    const std::wstring source = removeLatinDiacritics(stripFeatureSuffix(simplifiedChinese(s)));
     std::wstring out;
     out.reserve(source.size());
     std::wstring absentClosers;
@@ -684,7 +802,7 @@ std::wstring normalizeTitle(const std::wstring& s) {
     }
     while (!out.empty() && out.back() == L' ')
         out.pop_back();
-    return out;
+    return collapseSpacedCharacterRuns(out);
 }
 
 std::vector<std::wstring> extractVersionTags(const std::wstring& s) {
@@ -874,6 +992,7 @@ PreparedArtistQuery prepareArtistQuery(const std::wstring& artist) {
     prepared.valid = true;
     prepared.normalized = normalizeTitle(artist);
     prepared.normalizedWithSlashes = normalizeArtistCollabText(artist);
+    prepared.pureScript = detectPureArtistScript(prepared.normalized);
     prepared.flatAliases = flattenSortedAliases(prepared.entries);
     return prepared;
 }
@@ -1048,23 +1167,34 @@ int scoreCandidatePrepared(const PreparedMatchQuery& q, const std::wstring& cand
     if (t == 0)
         return 0;
     const bool hasArtist = q.artist.useful && isUsefulArtist(singer);
-    const int s = hasArtist ? singerSimilarityPrepared(q.artist, singer) : 0;
-    if (hasArtist && s == 0)
+    int s = hasArtist ? singerSimilarityPrepared(q.artist, singer) : 0;
+    // 跨文字系统的歌手名（如「周杰伦」vs「Jay Chou」、「魚韻」vs「sakanaction」）
+    // 通常是同一艺人的不同语种别名；将其降级为缺失歌手证据并封顶在立即录用线之下。
+    bool artistsCrossScript = false;
+    if (hasArtist && s == 0 && q.artist.pureScript != ArtistScriptKind::None) {
+        const ArtistScriptKind candScript = detectPureArtistScript(normalizeTitle(singer));
+        artistsCrossScript = isCrossScriptArtists(q.artist.pureScript, candScript);
+    }
+    if (hasArtist && s == 0 && !artistsCrossScript)
         return 0;
 
+    const bool scoreArtist = hasArtist && !artistsCrossScript;
     const bool hasDuration = q.raw.durationMs > 0 && candDurationMs > 0;
     const double titleScore = t / 100.0;
-    const double artistScore = hasArtist ? s / 100.0 : 0.0;
+    const double artistScore = scoreArtist ? s / 100.0 : 0.0;
     const double durationScore = hasDuration ? durationSimilarity(q.raw.durationMs, candDurationMs)
                                              : 0.0;
     double total = titleScore;
-    if (hasArtist && hasDuration)
+    if (scoreArtist && hasDuration)
         total = titleScore * 0.50 + artistScore * 0.30 + durationScore * 0.20;
-    else if (hasArtist)
+    else if (scoreArtist)
         total = titleScore * 0.60 + artistScore * 0.40;
     else if (hasDuration)
         total = titleScore * 0.75 + durationScore * 0.25;
-    return static_cast<int>(std::lround(std::clamp(total, 0.0, 1.0) * 100.0));
+    int score = static_cast<int>(std::lround(std::clamp(total, 0.0, 1.0) * 100.0));
+    if (artistsCrossScript)
+        score = std::min(score, kCrossScriptArtistMaxScore);
+    return score;
 }
 
 int scoreCandidate(const PreparedMatchQuery& q, const std::wstring& name,

@@ -78,6 +78,12 @@ bool httpGet(CURL* curl, const std::string& url, const char* referer, std::strin
              const char* userAgent = nullptr, const std::atomic<bool>* cancel = nullptr,
              long timeoutMs = 0);
 
+bool httpPost(CURL* curl, const std::string& url, const char* referer,
+              const std::string& postBody, const char* contentType, std::string& out,
+              const LyricRequest* request = nullptr, const char* userAgent = nullptr,
+              const std::atomic<bool>* cancel = nullptr, long timeoutMs = 0,
+              const char* origin = nullptr);
+
 // 将独立 LRC 时间轴附着到最近的主歌词行（偏差超过 1500ms 忽略）。
 void attachSecondary(std::vector<LyricLine>& mainLines, const std::vector<LyricLine>& secondary,
                      bool translation);

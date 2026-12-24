@@ -23,6 +23,10 @@ struct QqCandidate {
     int64_t intervalMs = 0;
 };
 
+bool parseQqSearchV2Response(const std::string& body, std::vector<QqCandidate>& out,
+                             int* apiCodeOut = nullptr);
+bool parseQqDownloadResponse(const std::string& body, std::vector<LyricLine>& out);
+
 bool searchQqSongs(CURL* curl, const std::wstring& query, std::vector<QqCandidate>& out,
                    const LyricRequest* request = nullptr,
                    const std::atomic<bool>* cancel = nullptr, long timeoutMs = 0);

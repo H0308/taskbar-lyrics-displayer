@@ -7,6 +7,10 @@
 namespace lyric_detail {
 
 constexpr int kScoreThreshold = 80;
+constexpr int kImmediateAcceptScore = 95;
+// 跨文字系统歌手（如纯拉丁 vs 纯 CJK）视为未验证的别名假设，封顶在立即录用线之下，
+// 避免其压过歌手证据确凿的同语言候选。
+constexpr int kCrossScriptArtistMaxScore = kImmediateAcceptScore - 1;
 
 struct MatchQuery {
     std::wstring title;
@@ -22,10 +26,17 @@ struct SearchVariant {
 
 using ArtistAliases = std::vector<std::wstring>;
 
+enum class ArtistScriptKind {
+    None,
+    Latin,
+    Cjk,
+};
+
 struct PreparedArtistQuery {
     std::wstring raw;
     bool useful = false;
     bool valid = false;
+    ArtistScriptKind pureScript = ArtistScriptKind::None;
     std::wstring normalized;
     std::wstring normalizedWithSlashes;
     std::vector<ArtistAliases> entries;

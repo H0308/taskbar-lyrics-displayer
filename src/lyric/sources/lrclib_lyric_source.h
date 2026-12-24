@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lyric/lyric_http.h"
+#include "lyric/lyric_matching.h"
 #include "lyric/lyric_provider.h"
 
 #include <curl/curl.h>
@@ -18,6 +19,10 @@ nlohmann::json getLrclib(CURL* curl, const std::string& resource,
                        const std::atomic<bool>* cancel = nullptr, long timeoutMs = 0);
 
 std::vector<LyricLine> parseLrclibLyrics(const nlohmann::json& record);
+
+bool selectLrclibSearchRecord(const nlohmann::json& records, const PreparedMatchQuery& prepared,
+                              std::vector<LyricLine>& out, SongInfo& info,
+                              bool* instrumentalOut = nullptr);
 
 std::vector<LyricLine> fetchLrclib(const std::wstring& title, const std::wstring& artist,
                                    const std::wstring& album, int64_t durationMs,

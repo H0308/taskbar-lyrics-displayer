@@ -270,7 +270,10 @@ bool downloadNeteaseLyric(CURL* curl, const std::wstring& songId,
 
 bool fetchNeteaseByMetadata(CURL* curl, const MatchQuery& query,
                             std::vector<LyricLine>& out, const LyricRequest& request,
-                            SongInfo& info, const std::atomic<bool>* cancel, long timeoutMs) {
+                            SongInfo& info, const std::atomic<bool>* cancel, long timeoutMs,
+                            int* matchedScoreOut) {
+    if (matchedScoreOut)
+        *matchedScoreOut = 0;
     const PreparedMatchQuery prepared = prepareMatchQuery(query);
     std::unordered_set<std::wstring> searched;
     std::unordered_set<std::string> attempted;
@@ -292,7 +295,6 @@ bool fetchNeteaseByMetadata(CURL* curl, const MatchQuery& query,
         std::stable_sort(ranked.begin(), ranked.end(),
                          [](const auto& left, const auto& right) { return left.first > right.first; });
         for (const auto& [score, song] : ranked) {
-            (void)score;
             if (request.cancelled() || (cancel && cancel->load()))
                 return false;
             if (!attempted.insert(song->id).second)
@@ -301,8 +303,10 @@ bool fetchNeteaseByMetadata(CURL* curl, const MatchQuery& query,
                 info.matchedTitle = song->name;
                 info.matchedArtist = song->singer;
                 info.matchedDurationMs = song->durationMs;
-                runtime_log::writef(L"[lyric][source=netease] matched songid=%S lines=%zu",
-                                    song->id.c_str(), out.size());
+                if (matchedScoreOut)
+                    *matchedScoreOut = score;
+                runtime_log::writef(L"[lyric][source=netease] matched songid=%S score=%d lines=%zu",
+                                    song->id.c_str(), score, out.size());
                 return true;
             }
         }

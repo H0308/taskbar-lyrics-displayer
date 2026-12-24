@@ -33,6 +33,6 @@ bool downloadNeteaseLyric(CURL* curl, const std::wstring& songId,
 bool fetchNeteaseByMetadata(CURL* curl, const MatchQuery& query,
                             std::vector<LyricLine>& out, const LyricRequest& request,
                             SongInfo& info, const std::atomic<bool>* cancel = nullptr,
-                            long timeoutMs = 0);
+                            long timeoutMs = 0, int* matchedScoreOut = nullptr);
 
 } // namespace lyric_detail
