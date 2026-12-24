@@ -198,7 +198,6 @@
                   <div class="demo-card-title" data-demo-title>微风里的晴天</div>
                   <div class="demo-card-artist" data-demo-artist>林夕夜 · 城市晚风</div>
                 </div>
-                <div class="demo-card-pet" aria-hidden="true" title="伴听宠物"></div>
               </div>
               <div class="demo-card-progress">
                 <span id="demoCardCur">1:08</span>
@@ -331,7 +330,7 @@
           <article class="bento-card bento-span-7">
             <div class="bento-body">
               <h3>逐字跟唱、辅助歌词与特效</h3>
-              <p>平滑填充逐字歌词并自动修正缺失词长，普通逐行 LRC 也可模拟逐字推进。支持翻译、罗马音与双行预览，星尘跟唱、逐字浮波、跟唱流光与笔触下划线可自由组合。</p>
+              <p>平滑填充逐字歌词并自动修正缺失词长，普通逐行 LRC 也可模拟逐字推进。支持翻译、罗马音、双行预览与四种长间奏进唱指示器，星尘跟唱、逐字浮波、跟唱流光、笔触下划线与逐字液态填充可自由组合。</p>
               <a class="bento-link" href="docs.html#settings-lyric-effects">了解歌词与特效配置</a>
             </div>
             <div>
@@ -390,7 +389,7 @@
           <article class="bento-card bento-span-4">
             <div class="bento-body">
               <h3>AI 辅助服务</h3>
-              <p>接入自备的 OpenAI 兼容接口，按歌词语境生成翻译（含诗意与方言版本）与罗马音，估算逐字节奏、识别缺失歌名，并触发语境彩蛋动画。</p>
+              <p>接入自备的 OpenAI 兼容接口，支持翻译（含诗意与方言）、罗马音、逐字节奏估算、歌名识别、语境彩蛋与伴听宠物随歌表演及评论；可按功能独立选模型，同模型分析自动合并请求。</p>
               <a class="bento-link" href="docs.html#settings-ai">配置 AI 接口</a>
             </div>
             <div class="bento-motif" aria-hidden="true">
@@ -399,8 +398,8 @@
               <div class="motif-tags">
                 <span>多语翻译</span>
                 <span>罗马音</span>
-                <span>节奏估算</span>
                 <span>语境彩蛋</span>
+                <span>宠物编排与评论</span>
               </div>
             </div>
           </article>
@@ -409,8 +408,8 @@
           <article class="bento-card bento-span-4">
             <div class="bento-body">
               <h3>伴听宠物</h3>
-              <p>在 Dock、沉浸模式与媒体卡片中安静相伴：空闲时漫游，听歌时随曲风切换动作与情绪，偶尔说一句贴合歌曲的短评；不需要时可一键关闭且不占空间。</p>
-              <a class="bento-link" href="docs.html#settings-idle">管理伴听宠物</a>
+              <p>在沉浸、Dock 与横向内嵌任务栏中安静相伴：空闲时漫游，听歌时随曲风切换动作与情绪，开启 AI 评论后偶尔在头顶气泡点评歌曲；不需要时可一键关闭且不占空间。</p>
+              <a class="bento-link" href="docs.html#settings-display">管理伴听宠物</a>
             </div>
             <div class="bento-motif motif-pet" aria-hidden="true">
               <div class="motif-pet-sprite"></div>
@@ -422,7 +421,7 @@
           <article class="bento-card bento-span-4">
             <div class="bento-body">
               <h3>多源匹配与手动搜词</h3>
-              <p>结合本地 .lrc、音频内嵌歌词、QQ 本地缓存与五大在线歌词源接力查找，支持繁体转简体显示，匹配不准时可跨源预览候选并微调时间轴。</p>
+              <p>结合本地 .lrc、音频内嵌歌词、QQ 本地缓存与五大在线歌词源并发择优匹配，支持繁体转简体与磁盘缓存；匹配不准时可跨源流式搜索预览并微调时间轴。</p>
               <a class="bento-link" href="docs.html#lyric-reading-order">查看读取优先级</a>
             </div>
             <div class="bento-motif" aria-hidden="true">
@@ -442,19 +441,19 @@
         <div class="capability-strip">
           <div class="capability-item">
             <h4>任务栏资源监视<sup class="hero-footnote"><a href="#windows10-note" aria-label="查看 Windows 10 兼容性提示">2</a></sup></h4>
-            <p>Dock 与内嵌模式均支持显示 CPU、内存、网络上下行、GPU 与频率，6 项指标自由勾选与滚轮翻页。</p>
+            <p>Dock 与内嵌模式均支持显示 CPU、内存、网络上下行、GPU 与频率，6 项指标自由勾选、滚轮翻页，标签可选文字、图标或隐藏。</p>
           </div>
           <div class="capability-item">
-            <h4>四边与小任务栏适配</h4>
-            <p>支持 Windows 11 上、下、左、右四边任务栏与竖排布局；任务栏变矮时自动简化显示并在恢复后还原。</p>
+            <h4>四边、小任务栏与暂停收起</h4>
+            <p>支持四边任务栏与竖排布局、歌曲信息位置自定义及暂停时隐藏指定内容；任务栏变矮时自动简化并在恢复后还原。</p>
           </div>
           <div class="capability-item">
-            <h4>四档性能与省内存模式</h4>
-            <p>可选 30 / 60 Hz 或跟随高刷，全屏应用时自动切换性能模式；内存紧张时可开启软件光栅省内存渲染。</p>
+            <h4>性能模式、节电与缓存治理</h4>
+            <p>可选 30 / 60 Hz 或高刷，自动适配息屏休眠、系统节电与全屏切换；支持省内存渲染与媒体／AI 缓存 LRU 容量治理。</p>
           </div>
           <div class="capability-item">
-            <h4>自启、日志与双源更新</h4>
-            <p>免管理员权限开机自启动；内置诊断日志面板与 FPS 监控，支持 GitHub 与 Gitee 双源检查更新。</p>
+            <h4>诊断包、日志与双源更新</h4>
+            <p>免管理员权限开机自启，支持一键导出脱敏诊断包与崩溃转储捕获，内置运行日志与 GitHub / Gitee 双源检查更新。</p>
           </div>
         </div>
       </div>
@@ -490,7 +489,7 @@
           <div class="arch-metric">
             <span class="arch-value">Direct2D</span>
             <span class="arch-label">DirectComposition 合成</span>
-            <p>硬件加速文本与磨砂合成，支持 30 Hz、60 Hz 及高刷显示器流畅跟唱。</p>
+            <p>硬件加速合成与合成器时钟帧调度，接入 Oklch / APCA 感知色彩自适应，流畅支持高刷显示。</p>
           </div>
           <div class="arch-metric">
             <span class="arch-value">进程隔离</span>
@@ -608,7 +607,7 @@
         <div class="site-notice-inner">
           <ol class="site-notice-list">
             <li id="memory-note">20–90 MB 仅指任务栏歌词核心功能在后台常驻运行时的日常内存占用（具体随是否开启音频频谱、动态背景、歌词特效、封面模糊及沉浸／Dock 多显示器模式而波动），不包括打开设置、字体选择、字体颜色、手动搜索歌词、关于或运行日志等图形界面后的情况；上述独立窗口开启后会初始化额外的 Mica 与 Direct2D／DirectWrite 绘制表面及预览、字体枚举或日志缓存，关闭窗口后对应界面资源即会释放。</li>
-            <li id="windows10-note">Windows 10 22H2 任务栏防遮挡可能无法正常工作；沉浸模式与 Dock 模式尚未在 Windows 10 22H2 实机验证。</li>
+            <li id="windows10-note">Windows 10 22H2 已加入经典任务栏原生兜底避让探测（待实机复测）；沉浸模式与 Dock 模式尚未在 Windows 10 22H2 实机验证。</li>
           </ol>
         </div>
       </div>

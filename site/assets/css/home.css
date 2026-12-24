@@ -476,15 +476,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.demo-card-pet {
-  width: 44px;
-  height: 36px;
-  flex-shrink: 0;
-  background-image: url("../img/pet-sprites.webp");
-  background-repeat: no-repeat;
-  background-size: 178px 192.5px;
-  background-position: -49.5px -84.5px;
-}
 .demo-card-progress {
   display: flex;
   align-items: center;
