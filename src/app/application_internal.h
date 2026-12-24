@@ -740,7 +740,7 @@ private:
 
     void applyDockResourceSmallFont(bool on);
 
-    void applyDockResourceHideLabels(bool on);
+    void applyDockResourceLabelStyle(int style);
 
     void applyDockResourcePlacement(int placement);
 

@@ -5492,18 +5492,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         const bool wasMonitoring = resourceMonitoringEnabled();
         const bool fontChanged = resourcePanel_.visibility().smallFont != visibility.smallFont;
-        const bool hideLabelsChanged =
-            resourcePanel_.visibility().hideLabels != visibility.hideLabels;
+        const bool labelStyleChanged =
+            resourcePanel_.visibility().labelStyle != visibility.labelStyle;
         const bool placementChanged = resourcePanel_.visibility().placement != visibility.placement;
         resourcePanel_.setVisibility(visibility);
         const bool nowMonitoring = resourceMonitoringEnabled();
-        if (visibility.hideLabels && nowMonitoring)
+        if (visibility.hideLabels() && nowMonitoring)
             resourcePanel_.triggerTransientLabels(monotonicNowMs());
         if (placementChanged) {
             resetLyricTransition();
             clearSongTransitionLayers();
         }
-        if (fontChanged || hideLabelsChanged || isVerticalTaskbar())
+        if (fontChanged || labelStyleChanged || isVerticalTaskbar())
             recreateResourceFormat(); // 字号、标签显示或竖向窄栏拟合依赖已启用指标，必须清缓存重建
         else
             updateResourceColumnWidths();
@@ -12502,7 +12502,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             resourceHovered_ = pointInResourceArea(mouseX, mouseY);
             verticalResourceHovered_ = isVerticalTaskbar() && resourceHovered_;
             const bool triggeredResourceLabels =
-                !wasOverResource && resourceHovered_ && resourcePanel_.visibility().hideLabels;
+                !wasOverResource && resourceHovered_ && resourcePanel_.visibility().hideLabels();
             if (triggeredResourceLabels)
                 resourcePanel_.triggerTransientLabels(monotonicNowMs());
             bool wasOver = mouseOver_;

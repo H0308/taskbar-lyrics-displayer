@@ -303,7 +303,7 @@ MonitorTaskbarSettings AppSettings::defaultMonitorTaskbarSettings(const std::wst
     profile.dockResourceUpload = dockResourceUpload_;
     profile.dockResourceCpuFrequency = dockResourceCpuFrequency_;
     profile.dockResourceSmallFont = dockResourceSmallFont_;
-    profile.dockResourceHideLabels = dockResourceHideLabels_;
+    profile.dockResourceLabelStyle = dockResourceLabelStyle_;
     profile.dockResourcePlacement = dockResourcePlacement_;
     return profile;
 }
@@ -347,7 +347,7 @@ void AppSettings::syncLegacyTaskbarFieldsFromMonitor(const MonitorTaskbarSetting
     dockResourceUpload_ = profile.dockResourceUpload;
     dockResourceCpuFrequency_ = profile.dockResourceCpuFrequency;
     dockResourceSmallFont_ = profile.dockResourceSmallFont;
-    dockResourceHideLabels_ = profile.dockResourceHideLabels;
+    dockResourceLabelStyle_ = profile.dockResourceLabelStyle;
     dockResourcePlacement_ = profile.dockResourcePlacement;
 }
 
@@ -465,9 +465,24 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
         std::clamp(j.value("dockBackgroundBlurLevel", legacyDockBlurLevel), 0, 100);
     immersiveBackgroundAdjustment_ = std::clamp(j.value("immersiveBackgroundAdjustment", 0), 0, 1);
     dockBackgroundAdjustment_ = std::clamp(j.value("dockBackgroundAdjustment", 0), 0, 1);
+    auto parseResourceLabelStyle = [](const nlohmann::json& obj, ResourceLabelStyle fallback) {
+        if (obj.contains("dockResourceLabelStyle") &&
+            obj["dockResourceLabelStyle"].is_number_integer()) {
+            const int raw = obj["dockResourceLabelStyle"].get<int>();
+            return raw == 1   ? ResourceLabelStyle::Icon
+                   : raw == 2 ? ResourceLabelStyle::Hidden
+                              : ResourceLabelStyle::Text;
+        }
+        if (obj.contains("dockResourceHideLabels") &&
+            obj["dockResourceHideLabels"].is_boolean()) {
+            return obj["dockResourceHideLabels"].get<bool>() ? ResourceLabelStyle::Hidden
+                                                             : ResourceLabelStyle::Text;
+        }
+        return fallback;
+    };
     embeddedResourceMonitor_ = j.value("embeddedResourceMonitor", false);
     dockResourceSmallFont_ = j.value("dockResourceSmallFont", false);
-    dockResourceHideLabels_ = j.value("dockResourceHideLabels", false);
+    dockResourceLabelStyle_ = parseResourceLabelStyle(j, ResourceLabelStyle::Text);
     dockResourcePlacement_ =
         j.value("dockResourcePlacement", 1) == 0 ? ResourcePlacement::Start : ResourcePlacement::End;
     dockResourceCpuUsage_ = j.value("dockResourceCpu", true);
@@ -593,8 +608,8 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
                 entry.value("embeddedResourceMonitor", embeddedResourceMonitor_);
             profile.dockResourceSmallFont =
                 entry.value("dockResourceSmallFont", dockResourceSmallFont_);
-            profile.dockResourceHideLabels =
-                entry.value("dockResourceHideLabels", dockResourceHideLabels_);
+            profile.dockResourceLabelStyle =
+                parseResourceLabelStyle(entry, dockResourceLabelStyle_);
             profile.dockResourcePlacement =
                 entry.value("dockResourcePlacement",
                             dockResourcePlacement_ == ResourcePlacement::Start ? 0 : 1) == 0
@@ -1015,7 +1030,8 @@ nlohmann::json AppSettings::toJson() const {
     j.erase("dockBackgroundBlur");
     j["embeddedResourceMonitor"] = embeddedResourceMonitor_;
     j["dockResourceSmallFont"] = dockResourceSmallFont_;
-    j["dockResourceHideLabels"] = dockResourceHideLabels_;
+    j["dockResourceLabelStyle"] = static_cast<int>(dockResourceLabelStyle_);
+    j.erase("dockResourceHideLabels");
     j["dockResourcePlacement"] = dockResourcePlacement_ == ResourcePlacement::Start ? 0 : 1;
     j["dockResourceCpu"] = dockResourceCpuUsage_;
     j["dockResourceMemory"] = dockResourceMemoryUsage_;
@@ -1073,7 +1089,7 @@ nlohmann::json AppSettings::toJson() const {
                 {"dockBackgroundAdjustment", profile.dockBackgroundAdjustment},
                 {"embeddedResourceMonitor", profile.embeddedResourceMonitor},
                 {"dockResourceSmallFont", profile.dockResourceSmallFont},
-                {"dockResourceHideLabels", profile.dockResourceHideLabels},
+                {"dockResourceLabelStyle", static_cast<int>(profile.dockResourceLabelStyle)},
                 {"dockResourcePlacement",
                  profile.dockResourcePlacement == ResourcePlacement::Start ? 0 : 1},
                 {"dockResourceCpu", profile.dockResourceCpuUsage},

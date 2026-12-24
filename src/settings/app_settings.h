@@ -33,7 +33,7 @@ struct MonitorTaskbarSettings {
     bool dockResourceUpload = true;
     bool dockResourceCpuFrequency = false;
     bool dockResourceSmallFont = false;
-    bool dockResourceHideLabels = false;
+    ResourceLabelStyle dockResourceLabelStyle = ResourceLabelStyle::Text;
     ResourcePlacement dockResourcePlacement = ResourcePlacement::End;
 
     constexpr bool hasAnyResourceMetric() const noexcept {
@@ -106,7 +106,7 @@ struct AppSettings {
     bool dockResourceUpload_ = true;
     bool dockResourceCpuFrequency_ = false;
     bool dockResourceSmallFont_ = false; // 性能监测小字模式
-    bool dockResourceHideLabels_ = false; // 性能监测隐藏标签，仅翻页或悬停时短暂提示
+    ResourceLabelStyle dockResourceLabelStyle_ = ResourceLabelStyle::Text; // 性能监测标签样式：文字/图标/隐藏
     ResourcePlacement dockResourcePlacement_ = ResourcePlacement::End; // 仅内嵌模式生效
     bool taskbarContextMenuEnabled_ = true;
     bool petVisible_ = true; // 沉浸与 Dock 任务栏中的伴听宠物

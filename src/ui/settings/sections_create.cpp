@@ -289,22 +289,19 @@ void SettingsSections::createTaskbarModeRows() {
         kTaskbarModePage, kIdDockResourceMetrics, L"显示监控项", L"", L"选择监控项…", kRowTallH);
     resourceMetrics.options = {L"CPU 使用率", L"内存使用率", L"上行速度",
                                L"下行速度",   L"GPU 使用率", L"CPU 频率"};
+    const bool resourceExtrasEnabled =
+        state.taskbarViewMode == 2 ||
+        (state.taskbarViewMode == 0 && state.embeddedResourceMonitor);
     Row& dockResourceSmallFont =
         addRow(kTaskbarModePage, kIdDockResourceSmallFont, ControlKind::Toggle, L"紧凑显示",
                L"缩小资源监视字号，收紧双行布局的行距。", 40.0f, kRowTallH);
     dockResourceSmallFont.checked = state.dockResourceSmallFont;
-    Row& dockResourceHideLabels =
-        addRow(kTaskbarModePage, kIdDockResourceHideLabels, ControlKind::Toggle, L"隐藏监控标签",
-               L"只显示数值，翻页或悬停时短暂显示指标名称。",
-               40.0f, kRowTallH);
-    dockResourceHideLabels.checked = state.dockResourceHideLabels;
-    const bool resourceExtrasEnabled =
-        state.taskbarViewMode == 2 ||
-        (state.taskbarViewMode == 0 && state.embeddedResourceMonitor);
+    addRadio(kTaskbarModePage, kIdDockResourceLabelStyle, L"监控标签",
+             L"选择显示文字或图标；隐藏时仅显示数值，翻页或悬停时短暂提示名称。",
+             {L"文字", L"图标", L"隐藏"}, std::clamp(state.dockResourceLabelStyle, 0, 2),
+             resourceExtrasEnabled, kRowTallH);
     resourceMetrics.enabled = resourceExtrasEnabled;
     if (auto* row = findRow(kIdDockResourceSmallFont))
-        row->enabled = resourceExtrasEnabled;
-    if (auto* row = findRow(kIdDockResourceHideLabels))
         row->enabled = resourceExtrasEnabled;
 }
 

@@ -105,12 +105,12 @@ TaskbarAppearance resolveTaskbarAppearance(const AppSettings& settings,
                                  monitor->dockResourceMemoryUsage, monitor->dockResourceDownload,
                                  monitor->dockResourceUpload, monitor->dockResourceGpuUsage,
                                  monitor->dockResourceCpuFrequency, monitor->dockResourceSmallFont,
-                                 monitor->dockResourceHideLabels, monitor->dockResourcePlacement}
+                                 monitor->dockResourceLabelStyle, monitor->dockResourcePlacement}
         : DockResourceVisibility{settings.embeddedResourceMonitor_, settings.dockResourceCpuUsage_,
                                  settings.dockResourceMemoryUsage_, settings.dockResourceDownload_,
                                  settings.dockResourceUpload_, settings.dockResourceGpuUsage_,
                                  settings.dockResourceCpuFrequency_, settings.dockResourceSmallFont_,
-                                 settings.dockResourceHideLabels_, settings.dockResourcePlacement_};
+                                 settings.dockResourceLabelStyle_, settings.dockResourcePlacement_};
     result.floatingLayout = monitor ? monitor->floating : FloatingLayout{};
     result.embeddedWidthPercent =
         monitor ? std::clamp(monitor->embeddedWidthPercent, kEmbeddedWidthPercentMin,

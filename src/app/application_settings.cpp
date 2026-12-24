@@ -912,14 +912,16 @@ void App::applyDockResourceSmallFont(bool on) {
     saveSettings();
 }
 
-void App::applyDockResourceHideLabels(bool on) {
+void App::applyDockResourceLabelStyle(int style) {
+    const int clamped = std::clamp(style, 0, 2);
+    const ResourceLabelStyle value = static_cast<ResourceLabelStyle>(clamped);
     const auto displays = enumerateTaskbarDisplays();
     const std::wstring targetId = resolveEditingMonitorDeviceName(displays);
-    updateMonitorSettings(targetId, [on](MonitorTaskbarSettings& profile) {
-        profile.dockResourceHideLabels = on;
+    updateMonitorSettings(targetId, [value](MonitorTaskbarSettings& profile) {
+        profile.dockResourceLabelStyle = value;
     });
     applyDockResourceVisibility();
-    logSettingBool(L"dock-resource-hide-labels", on);
+    logSettingInt(L"dock-resource-label-style", clamped);
     saveSettings();
 }
 
@@ -3173,7 +3175,7 @@ SettingsState App::currentSettingsState() const {
     st.dockResourceUpload = editingProfile.dockResourceUpload;
     st.dockResourceCpuFrequency = editingProfile.dockResourceCpuFrequency;
     st.dockResourceSmallFont = editingProfile.dockResourceSmallFont;
-    st.dockResourceHideLabels = editingProfile.dockResourceHideLabels;
+    st.dockResourceLabelStyle = static_cast<int>(editingProfile.dockResourceLabelStyle);
     st.dockResourcePlacement =
         editingProfile.dockResourcePlacement == ResourcePlacement::Start ? 0 : 1;
     st.songInfoVisible = view.songInfoVisible;
@@ -3434,7 +3436,7 @@ SettingsActions App::buildSettingsActions() {
     act.onDockResourceUpload = [this](bool on) { applyDockResourceNetwork(false, on); };
     act.onDockResourceCpuFrequency = [this](bool on) { applyDockResourceCpuFrequency(on); };
     act.onDockResourceSmallFont = [this](bool on) { applyDockResourceSmallFont(on); };
-    act.onDockResourceHideLabels = [this](bool on) { applyDockResourceHideLabels(on); };
+    act.onDockResourceLabelStyle = [this](int style) { applyDockResourceLabelStyle(style); };
     act.onDockResourcePlacement = [this](int placement) { applyDockResourcePlacement(placement); };
     act.onSpectrum = [this](bool on) { applySpectrumOn(on); };
     act.onSpectrumStyle = [this](int style) { applySpectrumStyle(style); };

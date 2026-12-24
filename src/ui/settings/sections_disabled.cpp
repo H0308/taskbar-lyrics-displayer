@@ -447,7 +447,7 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
                                                            : NoticeParts{};
     case kIdDockResourceMetrics:
     case kIdDockResourceSmallFont:
-    case kIdDockResourceHideLabels: {
+    case kIdDockResourceLabelStyle: {
         const bool resourceVisible =
             viewMode == 2 || (hasTaskbar && viewMode == 0 && state.embeddedResourceMonitor);
         if (!resourceVisible) {

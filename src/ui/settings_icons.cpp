@@ -789,12 +789,11 @@ void draw(ID2D1RenderTarget* target, Kind kind, const D2D1_RECT_F& bounds, ID2D1
         c.line(3.0f, 11.5f, 17.0f, 11.5f);
         c.polyline({pt(7.5f, 17.0f), pt(10.0f, 14.5f), pt(12.5f, 17.0f)});
         break;
-    case Kind::TagOff:
+    case Kind::Tag:
         c.polyline({pt(3.0f, 3.0f), pt(10.0f, 3.0f), pt(17.0f, 10.0f), pt(10.0f, 17.0f),
                     pt(3.0f, 10.0f)},
                    true);
         c.dot(6.6f, 6.6f, 1.1f);
-        c.line(4.0f, 16.0f, 16.0f, 4.0f);
         break;
     case Kind::Frosted:
         c.rounded(3.0f, 3.0f, 17.0f, 17.0f, 2.5f);

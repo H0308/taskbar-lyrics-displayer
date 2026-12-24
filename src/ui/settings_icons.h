@@ -92,7 +92,7 @@ enum class Kind {
     Chip,
     Checklist,
     Compact,
-    TagOff,
+    Tag,
     Frosted,
     Swatch,
     Dropper,

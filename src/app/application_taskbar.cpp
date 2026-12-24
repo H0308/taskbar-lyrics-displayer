@@ -311,7 +311,7 @@ void App::applyMonitorSettingsToAll() {
         profile.dockResourceUpload = source.dockResourceUpload;
         profile.dockResourceCpuFrequency = source.dockResourceCpuFrequency;
         profile.dockResourceSmallFont = source.dockResourceSmallFont;
-        profile.dockResourceHideLabels = source.dockResourceHideLabels;
+        profile.dockResourceLabelStyle = source.dockResourceLabelStyle;
         profile.dockResourcePlacement = source.dockResourcePlacement;
         if (display.primary)
             settings_.syncLegacyTaskbarFieldsFromMonitor(profile);

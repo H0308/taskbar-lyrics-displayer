@@ -330,6 +330,7 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     disp1.viewMode = TaskbarViewMode::Embedded;
     disp1.setAnchor(TaskbarAnchorSpec::relative(0.35, TaskbarAnchorEdge::Start));
     disp1.embeddedResourceMonitor = true;
+    disp1.dockResourceLabelStyle = ResourceLabelStyle::Icon;
     disp1.dockResourcePlacement = ResourcePlacement::Start;
     disp1.dockResourceGpuUsage = true;
     disp1.embeddedWidthPercent = 150;
@@ -346,6 +347,7 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     disp2.dockResourceMemoryUsage = false;
     disp2.dockResourceDownload = false;
     disp2.dockResourceCpuFrequency = true;
+    disp2.dockResourceLabelStyle = ResourceLabelStyle::Hidden;
     disp2.embeddedWidthPercent = 999;
     disp2.embeddedVerticalLengthPercent = 1;
 
@@ -360,6 +362,7 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     EXPECT_EQ(loadedDisp1.viewMode, TaskbarViewMode::Embedded);
     EXPECT_EQ(loadedDisp1.taskbarPosition, 2);
     EXPECT_TRUE(loadedDisp1.embeddedResourceMonitor);
+    EXPECT_EQ(loadedDisp1.dockResourceLabelStyle, ResourceLabelStyle::Icon);
     EXPECT_EQ(loadedDisp1.dockResourcePlacement, ResourcePlacement::Start);
     EXPECT_TRUE(loadedDisp1.dockResourceCpuUsage);
     EXPECT_TRUE(loadedDisp1.dockResourceMemoryUsage);
@@ -377,6 +380,7 @@ TEST_CASE("app_settings.per_monitor_profiles_and_appearance_override") {
     EXPECT_FALSE(loadedDisp2.dockResourceMemoryUsage);
     EXPECT_FALSE(loadedDisp2.dockResourceDownload);
     EXPECT_TRUE(loadedDisp2.dockResourceCpuFrequency);
+    EXPECT_EQ(loadedDisp2.dockResourceLabelStyle, ResourceLabelStyle::Hidden);
     // 越界值读取时收敛到允许范围
     EXPECT_EQ(loadedDisp2.embeddedWidthPercent, kEmbeddedWidthPercentMax);
     EXPECT_EQ(loadedDisp2.embeddedVerticalLengthPercent, kEmbeddedVerticalLengthPercentMin);

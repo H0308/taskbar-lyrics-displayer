@@ -112,7 +112,7 @@ struct SettingsState {
     bool dockResourceMemoryUsage = true;
     bool dockResourceGpuUsage = false;
     bool dockResourceSmallFont = false; // 性能监测用小一号字，块与块更紧凑
-    bool dockResourceHideLabels = false; // 隐藏指标标签，常态仅显示数值，翻页或悬停时短暂提示
+    int dockResourceLabelStyle = 0; // 0 文字 1 图标 2 隐藏（常态仅显示数值，翻页或悬停时短暂提示）
     int dockResourcePlacement = 1; // 0 横向左侧/竖向顶部 1 横向右侧/竖向底部（仅内嵌模式）
     bool dockResourceDownload = true;
     bool dockResourceUpload = true;
@@ -296,7 +296,7 @@ struct SettingsActions {
     std::function<void(bool)> onDockResourceMemoryUsage;
     std::function<void(bool)> onDockResourceGpuUsage;
     std::function<void(bool)> onDockResourceSmallFont;
-    std::function<void(bool)> onDockResourceHideLabels;
+    std::function<void(int)> onDockResourceLabelStyle;
     std::function<void(int)> onDockResourcePlacement;
     std::function<void(bool)> onDockResourceDownload;
     std::function<void(bool)> onDockResourceUpload;

@@ -185,6 +185,7 @@ target_link_libraries(WindowsTaskbarLyricsCore PUBLIC
 
 add_executable(WindowsTaskbarLyrics
     src/main.cpp
+    src/ui/taskbar/resource_icons.cpp
     src/ui/taskbar/resource_panel.cpp
     src/ui/taskbar/cover_image.cpp
     src/ui/taskbar/floating_renderer.cpp

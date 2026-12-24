@@ -293,7 +293,7 @@ void SettingsSections::updateImmersiveRowsEnabled() {
     syncResourceMetricsRow(resourceExtrasEnabled, appBarEnabled);
     if (auto* row = findRow(kIdDockResourceSmallFont))
         row->enabled = resourceExtrasEnabled && anyResourceMetric;
-    if (auto* row = findRow(kIdDockResourceHideLabels))
+    if (auto* row = findRow(kIdDockResourceLabelStyle))
         row->enabled = resourceExtrasEnabled && anyResourceMetric;
     updateMediaControlRowsEnabled();
 }
@@ -671,8 +671,8 @@ void SettingsSections::syncTaskbarModeRows(const SettingsState& s) {
     }
     if (auto* row = findRow(kIdDockResourceSmallFont))
         row->checked = s.dockResourceSmallFont;
-    if (auto* row = findRow(kIdDockResourceHideLabels))
-        row->checked = s.dockResourceHideLabels;
+    if (auto* row = findRow(kIdDockResourceLabelStyle))
+        row->selected = std::clamp(s.dockResourceLabelStyle, 0, 2);
     updateImmersiveRowsEnabled();
     settings_ui::updateSpectrumRows(rows[kSpectrumPage], s);
 }

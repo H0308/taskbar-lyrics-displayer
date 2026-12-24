@@ -569,9 +569,11 @@ TEST_CASE("resource_monitor.zero_metrics_layout_and_settings_guard") {
     const auto* metrics = sections.findRow(settings_ui::kIdDockResourceMetrics);
     const auto* placement = sections.findRow(settings_ui::kIdDockResourcePlacement);
     const auto* smallFont = sections.findRow(settings_ui::kIdDockResourceSmallFont);
-    const auto* hideLabels = sections.findRow(settings_ui::kIdDockResourceHideLabels);
+    const auto* labelStyle = sections.findRow(settings_ui::kIdDockResourceLabelStyle);
     EXPECT_TRUE(embedded != nullptr && metrics != nullptr && placement != nullptr &&
-                smallFont != nullptr && hideLabels != nullptr);
+                smallFont != nullptr && labelStyle != nullptr);
+    EXPECT_EQ(labelStyle->kind, settings_ui::ControlKind::Radio);
+    EXPECT_EQ(labelStyle->options.size(), 3u);
     EXPECT_EQ(metrics->kind, settings_ui::ControlKind::Button);
     EXPECT_EQ(metrics->controlText, L"已选 2/6 项");
     EXPECT_TRUE(metrics->hint.find(L"已选 2 项") != std::wstring::npos);
@@ -589,7 +591,7 @@ TEST_CASE("resource_monitor.zero_metrics_layout_and_settings_guard") {
     EXPECT_TRUE(metrics->enabled);
     EXPECT_FALSE(placement->enabled);
     EXPECT_FALSE(smallFont->enabled);
-    EXPECT_FALSE(hideLabels->enabled);
+    EXPECT_FALSE(labelStyle->enabled);
 
     // 重新勾选任意一项后立即恢复样式项、按钮计数与摘要提示
     sections.onCommand(settings_ui::kIdDockResourceMetrics, settings_ui::kDockResourceMetricCpu);
@@ -598,7 +600,7 @@ TEST_CASE("resource_monitor.zero_metrics_layout_and_settings_guard") {
     EXPECT_TRUE(metrics->hint.find(L"已选 1 项：CPU") != std::wstring::npos);
     EXPECT_TRUE(placement->enabled);
     EXPECT_TRUE(smallFont->enabled);
-    EXPECT_TRUE(hideLabels->enabled);
+    EXPECT_TRUE(labelStyle->enabled);
     EXPECT_TRUE(embedded->hint.find(L"未勾选任何监控项") == std::wstring::npos);
 
     // 关闭资源监视开关时禁用监控项选择按钮

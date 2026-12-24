@@ -9,6 +9,9 @@
 namespace {
 constexpr float kDockResourceZoneGap = 4.0f;
 constexpr float kCompactResourceZoneGap = 3.0f;
+constexpr float kResourceIconGap = 3.5f;
+constexpr float kCompactResourceIconGap = 3.0f;
+constexpr float kVerticalResourceIconGap = 3.0f;
 constexpr float kResourceCellSafetyPadding = 0.0f;
 constexpr float kVerticalResourceInset = 2.0f;
 constexpr float kVerticalResourceLabelGap = 1.0f;
@@ -21,6 +24,14 @@ using taskbar_detail::monotonicNowMs;
 
 float ResourcePanel::columnGap() const {
     return dockResourceVisibility_.smallFont ? kCompactResourceZoneGap : kDockResourceZoneGap;
+}
+
+float ResourcePanel::iconGap() const {
+    return dockResourceVisibility_.smallFont ? kCompactResourceIconGap : kResourceIconGap;
+}
+
+float ResourcePanel::iconSizeForFont(float fontSize) {
+    return std::clamp(std::round(fontSize * 1.12f), 10.0f, 18.0f);
 }
 
 float ResourcePanel::width() const {
@@ -47,28 +58,30 @@ float ResourcePanel::width() const {
 std::vector<ResourcePanel::Reading> ResourcePanel::readings() const {
     std::vector<Reading> result;
     if (dockResourceVisibility_.cpuUsage)
-        result.push_back({L"CPU", resourceCpuText_});
+        result.push_back({resource_icon::Kind::Cpu, L"CPU", resourceCpuText_});
     if (dockResourceVisibility_.memoryUsage)
-        result.push_back({L"内存", resourceMemoryText_});
+        result.push_back({resource_icon::Kind::Memory, L"内存", resourceMemoryText_});
     if (dockResourceVisibility_.upload)
-        result.push_back({L"上行", resourceUploadText_});
+        result.push_back({resource_icon::Kind::Upload, L"上行", resourceUploadText_});
     if (dockResourceVisibility_.download)
-        result.push_back({L"下行", resourceDownloadText_});
+        result.push_back({resource_icon::Kind::Download, L"下行", resourceDownloadText_});
     if (dockResourceVisibility_.gpuUsage)
-        result.push_back({L"GPU", resourceGpuText_});
+        result.push_back({resource_icon::Kind::Gpu, L"GPU", resourceGpuText_});
     if (dockResourceVisibility_.cpuFrequency)
-        result.push_back({L"频率", resourceCpuFrequencyText_});
+        result.push_back({resource_icon::Kind::CpuFrequency, L"频率", resourceCpuFrequencyText_});
     return result;
 }
 
 std::vector<ResourcePanel::DockResourceRow> ResourcePanel::rows() const {
     std::vector<DockResourceCell> cells;
-    const bool hideLabels = dockResourceVisibility_.hideLabels;
+    const ResourceLabelStyle labelStyle = dockResourceVisibility_.labelStyle;
     for (const auto& reading : readings()) {
-        if (hideLabels)
-            cells.push_back({reading.value, reading.label});
+        if (labelStyle == ResourceLabelStyle::Hidden)
+            cells.push_back({reading.value, reading.label, {}, std::nullopt});
+        else if (labelStyle == ResourceLabelStyle::Icon)
+            cells.push_back({reading.value, {}, {}, reading.icon});
         else
-            cells.push_back({reading.value, {}, std::wstring(reading.label) + L": "});
+            cells.push_back({reading.value, {}, std::wstring(reading.label) + L": ", std::nullopt});
     }
     std::vector<DockResourceRow> rows;
     if (compact_) {
@@ -109,7 +122,7 @@ float ResourcePanel::verticalHeight(float width) const {
         return 0.0f;
     const size_t items = std::min<size_t>(2, count);
     const float gaps = items > 1 ? kVerticalResourceGroupGap : 0.0f;
-    if (dockResourceVisibility_.hideLabels)
+    if (dockResourceVisibility_.hideLabels())
         return static_cast<float>(items) * verticalLineHeight_ + gaps;
     if (available < verticalInlineWidth_)
         return static_cast<float>(items) * (2.0f * verticalLineHeight_ + kVerticalResourceLabelGap) +
@@ -126,27 +139,38 @@ void ResourcePanel::drawVertical(ID2D1DeviceContext* rt, IDWriteTextFormat* form
     if (values.empty())
         return;
     const size_t first = std::min(dockResourcePage_, (values.size() - 1) / 2) * 2;
-    const bool hideLabels = dockResourceVisibility_.hideLabels;
-    const bool stacked =
-        !hideLabels && verticalAvailableWidth(area.right - area.left) < verticalInlineWidth_;
+    const ResourceLabelStyle labelStyle = dockResourceVisibility_.labelStyle;
+    const bool hideLabels = labelStyle == ResourceLabelStyle::Hidden;
+    const bool iconLabels = labelStyle == ResourceLabelStyle::Icon;
+    const float areaWidth = area.right - area.left;
+    const float available = verticalAvailableWidth(areaWidth);
+    const bool stacked = !hideLabels && available < verticalInlineWidth_;
     float top = area.top;
     const auto previousAlignment = format->GetTextAlignment();
     format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     // 堆叠和隐藏标签模式文本均已水平居中且窗口外侧已有任务栏边距，不再二次内缩裁剪。
     const float inset = (stacked || hideLabels) ? 0.0f : kVerticalResourceInset;
-    const auto drawText = [&](std::wstring_view text, float y, float opacityScale) {
-        if (text.empty() || opacityScale <= 0.001f)
+    const auto drawTextInRect = [&](std::wstring_view text, const D2D1_RECT_F& rect,
+                                    float opacityScale, DWRITE_TEXT_ALIGNMENT alignment) {
+        if (text.empty() || opacityScale <= 0.001f || rect.right <= rect.left)
             return;
         const float previousOpacity = brush->GetOpacity();
         if (opacityScale < 0.999f)
             brush->SetOpacity(previousOpacity * opacityScale);
-        rt->DrawTextW(text.data(), static_cast<UINT32>(text.size()), format,
-                      D2D1::RectF(area.left + inset, y,
-                                  area.right - inset, y + verticalLineHeight_),
-                      brush, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        format->SetTextAlignment(alignment);
+        rt->DrawTextW(text.data(), static_cast<UINT32>(text.size()), format, rect, brush,
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
         if (opacityScale < 0.999f)
             brush->SetOpacity(previousOpacity);
     };
+    const auto drawText = [&](std::wstring_view text, float y, float opacityScale) {
+        drawTextInRect(text,
+                       D2D1::RectF(area.left + inset, y, area.right - inset,
+                                   y + verticalLineHeight_),
+                       opacityScale, DWRITE_TEXT_ALIGNMENT_CENTER);
+    };
+    const float inlineBlockW = std::min(std::max(0.0f, available), verticalInlineWidth_);
+    const float inlineBlockLeft = area.left + (areaWidth - inlineBlockW) * 0.5f;
     for (size_t index = first; index < std::min(first + 2, values.size()); ++index) {
         const auto& reading = values[index];
         if (hideLabels) {
@@ -157,6 +181,29 @@ void ResourcePanel::drawVertical(ID2D1DeviceContext* rt, IDWriteTextFormat* form
                 drawText(shortVerticalValue(reading.value), top, 1.0f - labelAlpha);
             if (labelAlpha > 0.001f)
                 drawText(reading.label, top, labelAlpha);
+            top += verticalLineHeight_;
+        } else if (iconLabels && stacked) {
+            if (index != first)
+                top += kVerticalResourceGroupGap;
+            const float iconLeft = area.left + (areaWidth - iconSize_) * 0.5f;
+            const float iconTop = top + (verticalLineHeight_ - iconSize_) * 0.5f;
+            resource_icon::draw(
+                rt, reading.icon,
+                D2D1::RectF(iconLeft, iconTop, iconLeft + iconSize_, iconTop + iconSize_), brush);
+            top += verticalLineHeight_ + kVerticalResourceLabelGap;
+            drawText(shortVerticalValue(reading.value), top, 1.0f);
+            top += verticalLineHeight_;
+        } else if (iconLabels) {
+            const float iconTop = top + (verticalLineHeight_ - iconSize_) * 0.5f;
+            resource_icon::draw(rt, reading.icon,
+                                D2D1::RectF(inlineBlockLeft, iconTop, inlineBlockLeft + iconSize_,
+                                            iconTop + iconSize_),
+                                brush);
+            drawTextInRect(
+                reading.value,
+                D2D1::RectF(inlineBlockLeft + iconSize_ + kVerticalResourceIconGap, top,
+                            inlineBlockLeft + inlineBlockW, top + verticalLineHeight_),
+                1.0f, DWRITE_TEXT_ALIGNMENT_LEADING);
             top += verticalLineHeight_;
         } else if (stacked) {
             if (index != first)
@@ -226,7 +273,7 @@ void ResourcePanel::stop() {
 }
 
 void ResourcePanel::triggerTransientLabels(ULONGLONG now) {
-    if (!dockResourceVisibility_.hideLabels)
+    if (!dockResourceVisibility_.hideLabels())
         return;
     transientLabelActive_ = true;
     transientLabelStartMs_ = now != 0 ? now : monotonicNowMs();
@@ -311,13 +358,14 @@ void ResourcePanel::draw(ID2D1DeviceContext* rt, IDWriteTextFormat* format, ID2D
         return;
     const size_t page = std::min(dockResourcePage_, pageCount - 1);
     const float gap = columnGap();
-    const bool hideLabels = dockResourceVisibility_.hideLabels;
+    const float labelIconGap = iconGap();
+    const ResourceLabelStyle labelStyle = dockResourceVisibility_.labelStyle;
     const auto previousAlignment = format->GetTextAlignment();
 
     auto drawText = [&](const std::wstring& text, const D2D1_RECT_F& rect,
                         D2D1_DRAW_TEXT_OPTIONS options, float opacityScale,
                         DWRITE_TEXT_ALIGNMENT alignment) {
-        if (text.empty() || opacityScale <= 0.001f)
+        if (text.empty() || opacityScale <= 0.001f || rect.right <= rect.left)
             return;
         const float previousOpacity = brush->GetOpacity();
         if (opacityScale < 0.999f)
@@ -334,7 +382,7 @@ void ResourcePanel::draw(ID2D1DeviceContext* rt, IDWriteTextFormat* format, ID2D
     // 右列标签位置固定、数值贴右边缘，让列宽预留的余量落在列内而不是面板右侧。
     auto drawCell = [&](const DockResourceCell& cell, float left, float rowTop, float cellW,
                         float cellH, D2D1_DRAW_TEXT_OPTIONS options, bool alignValueEnd) {
-        if (cell.value.empty() && cell.label.empty())
+        if (cell.value.empty() && cell.label.empty() && !cell.icon)
             return;
         if (cellW <= 0.0f || cellH <= 0.0f)
             return;
@@ -345,7 +393,23 @@ void ResourcePanel::draw(ID2D1DeviceContext* rt, IDWriteTextFormat* format, ID2D
                           : rect;
         const DWRITE_TEXT_ALIGNMENT valueAlignment =
             alignValueEnd ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING;
-        if (!hideLabels) {
+        if (labelStyle == ResourceLabelStyle::Icon) {
+            if (cell.icon) {
+                const float iconSize = std::min(iconSize_, cellH);
+                const float iconLeft = left + (iconSize_ - iconSize) * 0.5f;
+                const float iconTop = rowTop + (cellH - iconSize) * 0.5f;
+                resource_icon::draw(
+                    rt, *cell.icon,
+                    D2D1::RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize), brush);
+            }
+            const float textLeft = left + (cell.icon ? iconSize_ + labelIconGap : 0.0f);
+            const float textRight =
+                alignValueEnd ? rect.right - trailingInkOverhang_ : rect.right;
+            drawText(cell.value, D2D1::RectF(textLeft, rowTop, textRight, rowTop + cellH), options,
+                     1.0f, valueAlignment);
+            return;
+        }
+        if (labelStyle == ResourceLabelStyle::Text) {
             if (alignValueEnd) {
                 drawText(cell.prefix, rect, options, 1.0f, DWRITE_TEXT_ALIGNMENT_LEADING);
                 drawText(cell.value, valueRect, options, 1.0f, valueAlignment);
@@ -367,7 +431,7 @@ void ResourcePanel::draw(ID2D1DeviceContext* rt, IDWriteTextFormat* format, ID2D
         rt->PushAxisAlignedClip(D2D1::RectF(x, 0.0f, x + width, h), D2D1_ANTIALIAS_MODE_ALIASED);
         float cellX = x;
         for (size_t i = 0; i < cells.size(); ++i) {
-            if (cells[i]->value.empty() && cells[i]->label.empty())
+            if (cells[i]->value.empty() && cells[i]->label.empty() && !cells[i]->icon)
                 continue;
             const float cellRight = std::min(x + width, cellX + resourceSingleLineWidths_[i]);
             if (cellRight <= cellX)
@@ -398,14 +462,18 @@ void ResourcePanel::draw(ID2D1DeviceContext* rt, IDWriteTextFormat* format, ID2D
     const bool fullWidth = width >= ResourcePanel::width();
     const D2D1_DRAW_TEXT_OPTIONS drawOptions =
         fullWidth ? D2D1_DRAW_TEXT_OPTIONS_NONE : D2D1_DRAW_TEXT_OPTIONS_CLIP;
+    const bool clipIcons = !fullWidth && labelStyle == ResourceLabelStyle::Icon;
+    if (clipIcons)
+        rt->PushAxisAlignedClip(D2D1::RectF(x, 0.0f, x + width, h), D2D1_ANTIALIAS_MODE_ALIASED);
 
     const bool singleRow =
         visibleRows[1].left.value.empty() && visibleRows[1].left.label.empty() &&
-        visibleRows[1].right.value.empty() && visibleRows[1].right.label.empty();
+        !visibleRows[1].left.icon && visibleRows[1].right.value.empty() &&
+        visibleRows[1].right.label.empty() && !visibleRows[1].right.icon;
     for (size_t row = 0; row < (singleRow ? 1u : visibleRows.size()); ++row) {
         const auto& current = visibleRows[row];
         const float rowTop = singleRow ? top + (blockH - rowH) * 0.5f : top + row * rowH;
-        if (current.right.value.empty() && current.right.label.empty()) {
+        if (current.right.value.empty() && current.right.label.empty() && !current.right.icon) {
             drawCell(current.left, x, rowTop, width, rowH, drawOptions, false);
         } else {
             drawCell(current.left, x, rowTop, leftColumnW, rowH, drawOptions, false);
@@ -413,6 +481,8 @@ void ResourcePanel::draw(ID2D1DeviceContext* rt, IDWriteTextFormat* format, ID2D
                      fullWidth);
         }
     }
+    if (clipIcons)
+        rt->PopAxisAlignedClip();
 }
 
 float ResourcePanel::measureResourceTextWidth(IDWriteFactory* dwrite, IDWriteTextFormat* format,
@@ -469,10 +539,15 @@ ResourcePanel::ColumnMetrics ResourcePanel::measureColumnMetrics(IDWriteFactory*
     const auto values = readings();
     if (values.empty())
         return result;
+    const float iconSize = iconSizeForFont(format->GetFontSize());
+    const float labelIconGap = iconGap();
+    const ResourceLabelStyle labelStyle = dockResourceVisibility_.labelStyle;
+    const bool hideLabels = labelStyle == ResourceLabelStyle::Hidden;
+    const bool iconLabels = labelStyle == ResourceLabelStyle::Icon;
     float verticalInlineWidth = 0.0f;
     float verticalStackedWidth = 0.0f;
     float verticalMinWidth = 0.0f;
-    float verticalLineHeight = 0.0f;
+    float verticalLineHeight = iconLabels ? iconSize : 0.0f;
     float trailingOverhang = 0.0f;
     size_t cellIndex = 0;
     auto measureCell = [&](const std::vector<std::wstring>& samples) {
@@ -480,30 +555,42 @@ ResourcePanel::ColumnMetrics ResourcePanel::measureColumnMetrics(IDWriteFactory*
         if (indexInPage == 0)
             result.pageColumnWidths.push_back({});
         float& columnWidth = result.pageColumnWidths.back()[indexInPage / 2];
-        const bool hideLabels = dockResourceVisibility_.hideLabels;
         const auto& reading = values[cellIndex];
         const std::wstring label = reading.label;
         const std::wstring prefix = label + L": ";
-        const float labelWidth = measureResourceTextWidth(dwrite, format, label, &verticalLineHeight);
-        verticalMinWidth = std::max(verticalMinWidth, labelWidth);
-        verticalStackedWidth = std::max(verticalStackedWidth, labelWidth);
-        if (hideLabels) {
-            measureResourceTextWidth(dwrite, format, label, nullptr, &trailingOverhang);
-            columnWidth = std::max(columnWidth, labelWidth);
-            result.singleLineWidths[cellIndex % 2] =
-                std::max(result.singleLineWidths[cellIndex % 2], labelWidth);
+        if (iconLabels) {
+            verticalMinWidth = std::max(verticalMinWidth, iconSize);
+            verticalStackedWidth = std::max(verticalStackedWidth, iconSize);
+        } else {
+            const float labelWidth =
+                measureResourceTextWidth(dwrite, format, label, &verticalLineHeight);
+            verticalMinWidth = std::max(verticalMinWidth, labelWidth);
+            verticalStackedWidth = std::max(verticalStackedWidth, labelWidth);
+            if (hideLabels) {
+                measureResourceTextWidth(dwrite, format, label, nullptr, &trailingOverhang);
+                columnWidth = std::max(columnWidth, labelWidth);
+                result.singleLineWidths[cellIndex % 2] =
+                    std::max(result.singleLineWidths[cellIndex % 2], labelWidth);
+            }
         }
         for (size_t i = 0; i < samples.size(); ++i) {
             const auto& sample = samples[i];
-            measureResourceTextWidth(dwrite, format, sample, nullptr, &trailingOverhang);
-            const float measured = measureResourceTextWidth(
-                dwrite, format, hideLabels ? sample : prefix + sample, &verticalLineHeight);
+            const float sampleWidth = measureResourceTextWidth(
+                dwrite, format, sample, &verticalLineHeight, &trailingOverhang);
+            const float measured =
+                iconLabels
+                    ? (iconSize + labelIconGap + sampleWidth)
+                    : (hideLabels ? sampleWidth
+                                  : measureResourceTextWidth(dwrite, format, prefix + sample,
+                                                             &verticalLineHeight));
             columnWidth = std::max(columnWidth, measured);
             result.singleLineWidths[cellIndex % 2] =
                 std::max(result.singleLineWidths[cellIndex % 2], measured);
-            verticalInlineWidth = std::max(
-                verticalInlineWidth, measureResourceTextWidth(
-                    dwrite, format, label + L" " + sample, &verticalLineHeight));
+            const float inlineW =
+                iconLabels ? (iconSize + kVerticalResourceIconGap + sampleWidth)
+                           : measureResourceTextWidth(dwrite, format, label + L" " + sample,
+                                                      &verticalLineHeight);
+            verticalInlineWidth = std::max(verticalInlineWidth, inlineW);
             verticalStackedWidth = std::max(
                 verticalStackedWidth, measureResourceTextWidth(
                     dwrite, format, std::wstring(shortVerticalValue(sample))));
@@ -547,6 +634,7 @@ ResourcePanel::ColumnMetrics ResourcePanel::measureColumnMetrics(IDWriteFactory*
                         kResourceCellSafetyPadding;
     }
 
+    result.iconSize = iconSize;
     result.verticalInlineWidth = std::ceil(verticalInlineWidth);
     result.verticalStackedWidth = verticalStackedWidth;
     result.verticalMinWidth = std::ceil(verticalMinWidth);
@@ -567,6 +655,7 @@ bool ResourcePanel::updateColumnWidths(IDWriteFactory* dwrite, IDWriteTextFormat
     ColumnMetrics measured = measureColumnMetrics(dwrite, format);
     const bool changed = measured.pageColumnWidths != resourcePageColumnWidths_ ||
                          measured.singleLineWidths != resourceSingleLineWidths_ ||
+                         measured.iconSize != iconSize_ ||
                          measured.verticalInlineWidth != verticalInlineWidth_ ||
                          measured.verticalStackedWidth != verticalStackedWidth_ ||
                          measured.verticalMinWidth != verticalMinWidth_ ||
@@ -574,6 +663,7 @@ bool ResourcePanel::updateColumnWidths(IDWriteFactory* dwrite, IDWriteTextFormat
                          measured.trailingInkOverhang != trailingInkOverhang_;
     resourcePageColumnWidths_.swap(measured.pageColumnWidths);
     resourceSingleLineWidths_ = measured.singleLineWidths;
+    iconSize_ = measured.iconSize;
     verticalInlineWidth_ = measured.verticalInlineWidth;
     verticalStackedWidth_ = measured.verticalStackedWidth;
     verticalMinWidth_ = measured.verticalMinWidth;
@@ -593,7 +683,7 @@ bool ResourcePanel::advancePage(int steps) {
     if (next < 0)
         next += count;
     dockResourcePage_ = static_cast<size_t>(next);
-    if (dockResourceVisibility_.hideLabels)
+    if (dockResourceVisibility_.hideLabels())
         triggerTransientLabels(monotonicNowMs());
     return true;
 }

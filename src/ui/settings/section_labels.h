@@ -177,8 +177,8 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Checklist;
     case kIdDockResourceSmallFont:
         return Kind::Compact;
-    case kIdDockResourceHideLabels:
-        return Kind::TagOff;
+    case kIdDockResourceLabelStyle:
+        return Kind::Tag;
     case kIdTaskbarMonitor:
     case kIdMonitorEnabled:
         return Kind::Display;

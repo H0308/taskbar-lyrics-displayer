@@ -757,11 +757,10 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onDockResourceSmallFont)
             actions.onDockResourceSmallFont(row->checked);
         break;
-    case kIdDockResourceHideLabels:
-        row->checked = !row->checked;
-        state.dockResourceHideLabels = row->checked;
-        if (actions.onDockResourceHideLabels)
-            actions.onDockResourceHideLabels(row->checked);
+    case kIdDockResourceLabelStyle:
+        state.dockResourceLabelStyle = std::clamp(row->selected, 0, 2);
+        if (actions.onDockResourceLabelStyle)
+            actions.onDockResourceLabelStyle(state.dockResourceLabelStyle);
         break;
     case kIdTaskbarBackground:
         state.taskbarBackground = row->selected;
