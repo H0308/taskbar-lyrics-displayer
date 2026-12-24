@@ -1610,8 +1610,10 @@ void App::showSettings() {
         if (IsIconic(settingsDialog->hwnd()))
             ShowWindow(settingsDialog->hwnd(), SW_RESTORE);
         SetForegroundWindow(settingsDialog->hwnd());
+        requestCacheUsage();
         return;
     }
+    requestCacheUsage();
     settingsDialog->show();
 }
 

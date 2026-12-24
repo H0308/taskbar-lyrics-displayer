@@ -288,6 +288,7 @@ void App::destroyTray() {
         KillTimer(hwnd, kTimerFullscreenCheck);
         KillTimer(hwnd, kTimerAutoUpdateCheck);
         KillTimer(hwnd, kTimerKugouPluginRemove);
+        KillTimer(hwnd, kTimerCacheStartupEvict);
         taskbarAutoRestorePending_ = false;
         idle_.resetTickTickStartupRetry();
         idle_.setTimerWindow(nullptr);
@@ -1041,6 +1042,10 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_TIMER && wp == kTimerKugouPluginRemove) {
         app->onKugouTimelinePluginRemoveTimer();
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == kTimerCacheStartupEvict) {
+        app->onCacheStartupEvictTimer();
         return 0;
     }
     if (msg == WM_POWERBROADCAST) {

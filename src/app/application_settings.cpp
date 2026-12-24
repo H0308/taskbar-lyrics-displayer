@@ -1974,6 +1974,16 @@ std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& 
     return options;
 }
 
+std::wstring App::onlineLyricsCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\online_lyrics";
+}
+
+std::wstring App::coverCacheDir() const {
+    const std::wstring dir = configDir();
+    return dir.empty() ? std::wstring() : dir + L"\\cover_cache";
+}
+
 std::wstring App::aiSecondaryCacheDir() const {
     const std::wstring dir = configDir();
     return dir.empty() ? std::wstring() : dir + L"\\ai_secondary_lyrics";
@@ -2683,6 +2693,8 @@ void App::loadSettings() {
     settings_.logDirectory_ = runtime_log::RuntimeLogger::defaultDirectory();
     bool migrateLegacyLogDirectory = false;
     playback_.lyricProvider().setManualOverrideDir(dir + L"\\manual_lyrics");
+    playback_.lyricProvider().setOnlineCacheDir(dir + L"\\online_lyrics");
+    playback_.cover().setCacheDir(dir + L"\\cover_cache");
     playback_.lyricProvider().setQqLyricOrderDir(dir + L"\\manual_lyrics_settings");
     playback_.lyricProvider().setCustomLocalLyricOrderDir(dir + L"\\local_lyrics_order");
     fluent::setThemeModes(settings_.taskbarThemeMode_, settings_.windowThemeMode_);
@@ -3268,8 +3280,14 @@ SettingsState App::currentSettingsState() const {
     st.aiApiKeyConfigured = aiApiKeyConfigured_;
     st.aiConnectionTesting = aiConnectionTesting_;
     st.aiConnectionStatus = aiConnectionStatus_;
+    st.mediaCacheLimitMb = settings_.mediaCacheLimitMb_;
+    st.aiCacheLimitMb = settings_.aiCacheLimitMb_;
+    st.cacheUsageLoading = cacheUsageLoading_ && !cacheUsageReady_;
+    st.cacheHasRenewableData = hasAnyRenewableCacheData();
     st.cacheCleanupRunning = cacheCleanupRunning_;
     st.cacheCleanupStatus = cacheCleanupStatus_;
+    st.cacheOverviewSummary = cacheOverviewSummary();
+    st.cacheItems = buildSettingsCacheItems();
     st.qqLocalLyricsEnabled = settings_.qqLocalLyricsEnabled_;
     st.qqLocalLyricsPersistOrder = settings_.qqLocalLyricsPersistOrder_;
     st.qqLocalLyricsPath = settings_.qqLocalLyricsPath_;
@@ -3535,7 +3553,11 @@ SettingsActions App::buildSettingsActions() {
     };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };
     act.onTestAiConnection = [this] { testAiConnection(); };
-    act.onClearCache = [this] { showCacheCleanupMenu(); };
+    act.onClearCache = [this] { clearAllRenewableCaches(); };
+    act.onClearCacheCategory = [this](CacheCategory category) { clearCacheCategory(category); };
+    act.onMediaCacheLimit = [this](int option) { applyMediaCacheLimit(option); };
+    act.onAiCacheLimit = [this](int option) { applyAiCacheLimit(option); };
+    act.onRefreshCacheUsage = [this] { requestCacheUsage(); };
     act.onTickTickEnabled = [this](bool on) { applyTickTickEnabled(on); };
     act.onEditTickTickApiToken = [this] { editTickTickApiToken(); };
     act.onTickTickConnect = [this] { idle_.connectTickTick(); };

@@ -1531,21 +1531,47 @@ void PlaybackController::onAiSongAnalysisReady(std::unique_ptr<AiSongAnalysisPay
         publish_(snap, {.lyricsChanged = true});
 }
 
-void PlaybackController::invalidateAiSecondaryCacheState() {
+void PlaybackController::invalidateAiSecondaryLyricsCacheState() {
     for (uint64_t& token : activeAiSecondaryToken_)
         aiProvider_.cancelRequest(std::exchange(token, 0));
-    aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
-    aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
-    aiPetChoreographyProvider_.cancelRequest(std::exchange(activeAiPetChoreographyToken_, 0));
-    aiPetRemarksProvider_.cancelRequest(std::exchange(activeAiPetRemarksToken_, 0));
-    cancelAllAnalysisBatches();
     ++state_.aiGeneration_;
     state_.aiTranslation_ = {};
     state_.aiRomanization_ = {};
+}
+
+void PlaybackController::invalidateAiSyllableTimingCacheState() {
+    aiSyllableProvider_.cancelRequest(std::exchange(activeAiSyllablesToken_, 0));
+    ++state_.aiGeneration_;
     state_.aiSyllables_ = {};
+}
+
+void PlaybackController::invalidateAiEasterEggsCacheState() {
+    aiEasterEggProvider_.cancelRequest(std::exchange(activeAiEasterEggsToken_, 0));
+    detachAnalysisSubtask(state_.aiEasterEggs_.generation, 0, 0);
+    ++state_.aiGeneration_;
     state_.aiEasterEggs_ = {};
+}
+
+void PlaybackController::invalidateAiPetChoreographyCacheState() {
+    aiPetChoreographyProvider_.cancelRequest(std::exchange(activeAiPetChoreographyToken_, 0));
+    detachAnalysisSubtask(0, state_.aiPetChoreography_.generation, 0);
+    ++state_.aiGeneration_;
     state_.aiPetChoreography_ = {};
+}
+
+void PlaybackController::invalidateAiPetRemarksCacheState() {
+    aiPetRemarksProvider_.cancelRequest(std::exchange(activeAiPetRemarksToken_, 0));
+    detachAnalysisSubtask(0, 0, state_.aiPetRemarks_.generation);
+    ++state_.aiGeneration_;
     state_.aiPetRemarks_ = {};
+}
+
+void PlaybackController::invalidateAiSecondaryCacheState() {
+    invalidateAiSecondaryLyricsCacheState();
+    invalidateAiSyllableTimingCacheState();
+    invalidateAiEasterEggsCacheState();
+    invalidateAiPetChoreographyCacheState();
+    invalidateAiPetRemarksCacheState();
 }
 
 void PlaybackController::invalidateAiTrackMatchCacheState() {

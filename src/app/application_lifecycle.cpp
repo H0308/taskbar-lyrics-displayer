@@ -224,6 +224,13 @@ void App::dispatchAppMessage(const MSG& msg) {
     } else if (msg.message == kMsgCacheCleanupReady) {
         onCacheCleanupReady(std::unique_ptr<CacheCleanupPayload>(
             reinterpret_cast<CacheCleanupPayload*>(msg.lParam)));
+    } else if (msg.message == kMsgCacheEvictNeeded) {
+        const auto index = static_cast<int>(msg.wParam);
+        if (index >= 0 && index < kCacheCategoryCount)
+            scheduleCacheEviction(static_cast<CacheCategory>(index));
+    } else if (msg.message == kMsgCacheEvictReady) {
+        onCacheEvictReady(std::unique_ptr<CacheEvictPayload>(
+            reinterpret_cast<CacheEvictPayload*>(msg.lParam)));
     } else if (msg.message == kMsgCoverReady) {
         playback_.onCoverReady(
             std::unique_ptr<CoverPayload>(reinterpret_cast<CoverPayload*>(msg.lParam)));
@@ -513,6 +520,7 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     playback_.setAiTrackMatchSource([this](const SmtcSnapshot& snap, bool identifyFirst) {
         return aiTrackMatchOptions(snap, identifyFirst);
     });
+    initializeCacheGovernance();
     syncSmtcSelectionConfigToMonitor();
     refreshKugouTimelinePluginInstall();
     applyInstallerKugouTimelinePluginRequest();

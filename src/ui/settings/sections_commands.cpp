@@ -856,9 +856,32 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onChooseFullscreenRenderModeMonitor)
             actions.onChooseFullscreenRenderModeMonitor();
         break;
+    case kIdMediaCacheLimit: {
+        const int idx = std::clamp(row->selected, 0,
+                                   static_cast<int>(kMediaCacheLimitPresetsMb.size()) - 1);
+        state.mediaCacheLimitMb = kMediaCacheLimitPresetsMb[static_cast<size_t>(idx)];
+        if (actions.onMediaCacheLimit)
+            actions.onMediaCacheLimit(idx);
+        break;
+    }
+    case kIdAiCacheLimit: {
+        const int idx =
+            std::clamp(row->selected, 0, static_cast<int>(kAiCacheLimitPresetsMb.size()) - 1);
+        state.aiCacheLimitMb = kAiCacheLimitPresetsMb[static_cast<size_t>(idx)];
+        if (actions.onAiCacheLimit)
+            actions.onAiCacheLimit(idx);
+        break;
+    }
     case kIdCacheCleanup:
         if (actions.onClearCache)
             actions.onClearCache();
+        break;
+    case kIdCacheList:
+        if (option >= 0 && static_cast<size_t>(option) < state.cacheItems.size()) {
+            const auto& item = state.cacheItems[static_cast<size_t>(option)];
+            if (cacheItemActionEnabled(item) && actions.onClearCacheCategory)
+                actions.onClearCacheCategory(item.category);
+        }
         break;
     case kIdFullscreenRenderMode:
         state.fullscreenRenderMode = std::clamp(row->selected, 0, 2);

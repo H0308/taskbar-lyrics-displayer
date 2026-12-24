@@ -4,6 +4,7 @@
 #include "lyric/ai_chat_client.h"
 #include "lyric/ai_request_scheduler.h"
 #include "lyric/lyric_http.h"
+#include "util/cache_cleanup.h"
 
 #include <algorithm>
 #include <atomic>
@@ -150,8 +151,11 @@ bool loadCache(const std::wstring& path, const AiEasterEggRequest& request,
             value.value("version", 0) != kCacheVersion || !value.contains("content") ||
             !value["content"].is_string())
             return false;
-        return ai_easter_eggs::parseResponse(value["content"].get<std::string>(), request.lines,
-                                             result.cues);
+        if (!ai_easter_eggs::parseResponse(value["content"].get<std::string>(), request.lines,
+                                           result.cues))
+            return false;
+        cache_cleanup::touchFileMtimeIfStale(path);
+        return true;
     } catch (...) {
         return false;
     }

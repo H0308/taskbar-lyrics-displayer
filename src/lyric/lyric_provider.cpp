@@ -25,6 +25,7 @@
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -106,6 +107,8 @@ struct LyricProvider::Impl {
     std::unordered_map<std::wstring, CacheEntry> cache;
     std::unordered_map<std::wstring, CacheEntry> manualOverrides; // 已加载的手动歌词（懒加载缓存）
     std::wstring overrideDir; // 手动歌词持久化目录（每首歌一个 JSON 文件），空表示不持久化
+    std::wstring onlineCacheDir; // 在线歌词磁盘缓存目录（每首歌一个 JSON 文件），空表示不落盘
+    std::atomic<uint64_t> onlineCacheClearGeneration{0};
     bool qqLocalLyricsEnabled = false;
     std::wstring qqLocalLyricsDir;
     std::wstring qqLocalLyricOrderDir;
@@ -430,6 +433,153 @@ struct LyricProvider::Impl {
             cache.erase(victim);
             lruIt.erase(victim);
             lru.pop_back();
+        }
+    }
+
+    static std::wstring onlineCacheFilePath(const std::wstring& dir, const std::wstring& key) {
+        if (dir.empty() || key.empty())
+            return {};
+        wchar_t hex[17]{};
+        std::swprintf(hex, std::size(hex), L"%016llx",
+                      static_cast<unsigned long long>(fnv1a64(lyric_detail::toUtf8(key))));
+        return dir + L"\\" + hex + L".json";
+    }
+
+    static bool loadOnlineCacheFile(const std::wstring& path, const std::wstring& expectedKey,
+                                    CacheEntry& entry) {
+        try {
+            std::ifstream f(std::filesystem::path(path), std::ios::binary);
+            if (!f)
+                return false;
+            auto e = nlohmann::json::parse(f, nullptr, false);
+            if (e.is_discarded() || !e.is_object() || e.value("version", 0) != 1)
+                return false;
+            if (lyric_detail::toWide(e.value("key", std::string())) != expectedKey)
+                return false;
+            entry = {};
+            entry.info.songmid = lyric_detail::toWide(e.value("songmid", std::string()));
+            entry.info.albummid = lyric_detail::toWide(e.value("albummid", std::string()));
+            entry.info.neteaseSongId =
+                lyric_detail::toWide(e.value("neteaseSongId", std::string()));
+            const int origin = e.value("lyricOrigin", 0);
+            if (origin >= static_cast<int>(LyricOrigin::Unknown) &&
+                origin <= static_cast<int>(LyricOrigin::LocalAudio))
+                entry.info.lyricOrigin = static_cast<LyricOrigin>(origin);
+            entry.info.matchedTitle = lyric_detail::toWide(e.value("matchedTitle", std::string()));
+            entry.info.matchedArtist =
+                lyric_detail::toWide(e.value("matchedArtist", std::string()));
+            entry.info.matchedDurationMs = e.value("matchedDurationMs", static_cast<int64_t>(0));
+            entry.info.timingOffsetMs = e.value("timingOffsetMs", static_cast<int64_t>(0));
+            entry.info.timingOffsetKnown = e.value("timingOffsetKnown", false);
+            entry.info.sourceOffsetMs = e.value("sourceOffsetMs", static_cast<int64_t>(0));
+            if (!e.contains("lines") || !e["lines"].is_array())
+                return false;
+            for (const auto& l : e["lines"]) {
+                if (!l.is_array() || l.size() < 2)
+                    continue;
+                LyricLine line{l[0].get<int64_t>(),
+                               lyric_detail::toWide(l[1].get<std::string>()), {}};
+                if (l.size() >= 3 && l[2].is_array()) {
+                    for (const auto& c : l[2]) {
+                        if (!c.is_array() || c.size() < 3)
+                            continue;
+                        line.chars.push_back(
+                            {c[0].get<int64_t>(), c[1].get<int64_t>(),
+                             lyric_detail::toWide(c[2].get<std::string>())});
+                    }
+                }
+                if (l.size() >= 4 && l[3].is_string())
+                    line.translation = lyric_detail::toWide(l[3].get<std::string>());
+                if (l.size() >= 5 && l[4].is_string())
+                    line.romanization = lyric_detail::toWide(l[4].get<std::string>());
+                entry.lines.push_back(std::move(line));
+            }
+            return !entry.lines.empty();
+        } catch (...) {
+            return false;
+        }
+    }
+
+    static void saveOnlineCacheFile(const std::wstring& path, const std::wstring& key,
+                                    const CacheEntry& entry) {
+        if (path.empty() || entry.lines.empty())
+            return;
+        try {
+            nlohmann::json e;
+            e["version"] = 1;
+            e["key"] = lyric_detail::toUtf8(key);
+            e["songmid"] = lyric_detail::toUtf8(entry.info.songmid);
+            e["albummid"] = lyric_detail::toUtf8(entry.info.albummid);
+            e["neteaseSongId"] = lyric_detail::toUtf8(entry.info.neteaseSongId);
+            e["lyricOrigin"] = static_cast<int>(entry.info.lyricOrigin);
+            e["matchedTitle"] = lyric_detail::toUtf8(entry.info.matchedTitle);
+            e["matchedArtist"] = lyric_detail::toUtf8(entry.info.matchedArtist);
+            e["matchedDurationMs"] = entry.info.matchedDurationMs;
+            e["timingOffsetMs"] = entry.info.timingOffsetMs;
+            e["timingOffsetKnown"] = entry.info.timingOffsetKnown;
+            e["sourceOffsetMs"] = entry.info.sourceOffsetMs;
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& l : entry.lines) {
+                nlohmann::json chars = nlohmann::json::array();
+                for (const auto& c : l.chars)
+                    chars.push_back({c.startMs, c.endMs, lyric_detail::toUtf8(c.text)});
+                arr.push_back({l.ms, lyric_detail::toUtf8(l.text), std::move(chars),
+                               lyric_detail::toUtf8(l.translation),
+                               lyric_detail::toUtf8(l.romanization)});
+            }
+            e["lines"] = std::move(arr);
+            cache_cleanup::writeFileAtomic(
+                path, e.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        } catch (...) {
+        }
+    }
+
+    // 内存热缓存未命中时无锁读取磁盘缓存并回填内存；命中时节流刷新 mtime 供 LRU 淘汰使用。
+    bool lookupOnlineCache(const std::wstring& key, uint64_t clearGen, CacheEntry& out) {
+        std::wstring diskPath;
+        bool memHit = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            diskPath = onlineCacheFilePath(onlineCacheDir, key);
+            memHit = cacheGet(key, out);
+        }
+        if (memHit) {
+            if (!diskPath.empty())
+                cache_cleanup::touchFileMtimeIfStale(diskPath);
+            return true;
+        }
+        if (diskPath.empty() ||
+            onlineCacheClearGeneration.load(std::memory_order_acquire) != clearGen)
+            return false;
+        CacheEntry diskEntry;
+        if (!loadOnlineCacheFile(diskPath, key, diskEntry))
+            return false;
+        cache_cleanup::touchFileMtimeIfStale(diskPath);
+        if (onlineCacheClearGeneration.load(std::memory_order_acquire) == clearGen) {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (onlineCacheClearGeneration.load(std::memory_order_acquire) == clearGen)
+                cachePut(key, diskEntry);
+        }
+        out = std::move(diskEntry);
+        return true;
+    }
+
+    // 仅在线联网成功的结果调用：写入内存热缓存并在释放锁后原子落盘。
+    void storeOnlineCache(const std::wstring& key, uint64_t clearGen, CacheEntry entry) {
+        if (entry.lines.empty() ||
+            onlineCacheClearGeneration.load(std::memory_order_acquire) != clearGen)
+            return;
+        std::wstring diskPath;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (onlineCacheClearGeneration.load(std::memory_order_acquire) != clearGen)
+                return;
+            diskPath = onlineCacheFilePath(onlineCacheDir, key);
+            cachePut(key, entry);
+        }
+        if (!diskPath.empty() && !lyric_detail::isLyricShuttingDown() &&
+            onlineCacheClearGeneration.load(std::memory_order_acquire) == clearGen) {
+            saveOnlineCacheFile(diskPath, key, entry);
         }
     }
 
@@ -788,6 +938,8 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
                             static_cast<long long>(durationMs));
         const bool customLocalConfigured =
             impl->isCustomLocalAllowed(player, sourceAppUserModelId);
+        const uint64_t clearGen =
+            impl->onlineCacheClearGeneration.load(std::memory_order_acquire);
         bool qqLocalConfigured = false;
         LyricResult ready;
         {
@@ -802,12 +954,15 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
             } else {
                 qqLocalConfigured =
                     !sampled && impl->qqLocalLyricsEnabled && !impl->qqLocalLyricsDir.empty();
-                if (!customLocalConfigured && !qqLocalConfigured && impl->cacheGet(key, entry)) {
-                    ready = {true, std::move(entry.lines), std::move(entry.info)};
-                    ready.fromCache = true;
-                    runtime_log::writef(L"[lyric][source=online-cache][%ls] title=\"%ls\" artist=\"%ls\"",
-                                        requestSource, title.c_str(), artist.c_str());
-                }
+            }
+        }
+        if (!ready.ok && !customLocalConfigured && !qqLocalConfigured) {
+            CacheEntry entry;
+            if (impl->lookupOnlineCache(key, clearGen, entry)) {
+                ready = {true, std::move(entry.lines), std::move(entry.info)};
+                ready.fromCache = true;
+                runtime_log::writef(L"[lyric][source=online-cache][%ls] title=\"%ls\" artist=\"%ls\"",
+                                    requestSource, title.c_str(), artist.c_str());
             }
         }
         if (ready.ok) {
@@ -859,20 +1014,17 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
         };
 
         auto loadOnline = [&]() -> bool {
-            {
-                std::lock_guard<std::mutex> lk(impl->mtx);
-                if (impl->generation != gen)
-                    return false;
-                CacheEntry cached;
-                if (impl->cacheGet(key, cached)) {
-                    result = std::move(cached.lines);
-                    info = std::move(cached.info);
-                    fromCache = true;
-                    runtime_log::writef(
-                        L"[lyric][source=online-cache][%ls] title=\"%ls\" artist=\"%ls\"",
-                        requestSource, title.c_str(), artist.c_str());
-                    return true;
-                }
+            if (impl->generation != gen)
+                return false;
+            CacheEntry cached;
+            if (impl->lookupOnlineCache(key, clearGen, cached)) {
+                result = std::move(cached.lines);
+                info = std::move(cached.info);
+                fromCache = true;
+                runtime_log::writef(
+                    L"[lyric][source=online-cache][%ls] title=\"%ls\" artist=\"%ls\"",
+                    requestSource, title.c_str(), artist.c_str());
+                return true;
             }
             runtime_log::writef(L"[lyric][source=online][%ls] fetching title=\"%ls\" artist=\"%ls\"",
                                 requestSource, title.c_str(), artist.c_str());
@@ -912,14 +1064,11 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
             }
         }
 
-        {
-            std::lock_guard<std::mutex> lk(impl->mtx);
-            if (impl->generation != gen)
-                return;
-            if (ok && !localHit)
-                impl->cachePut(key, CacheEntry{result, info});
-        }
-        if (cb)
+        if (impl->generation != gen)
+            return;
+        if (ok && !localHit && !fromCache)
+            impl->storeOnlineCache(key, clearGen, CacheEntry{result, info});
+        if (impl->generation == gen && cb)
             cb(LyricResult{ok, std::move(result), std::move(info), localHit, false, fromCache});
     });
 }
@@ -948,6 +1097,8 @@ void LyricProvider::requestNeteaseAsync(const std::wstring& songId,
         lyric_detail::RequestDiagnosticsScope diagnostics(cb);
         const bool customLocalConfigured =
             impl->isCustomLocalAllowed(SmtcPlayerType::NetEase, sourceAppUserModelId);
+        const uint64_t clearGen =
+            impl->onlineCacheClearGeneration.load(std::memory_order_acquire);
         LyricResult ready;
         {
             std::lock_guard<std::mutex> lk(impl->mtx);
@@ -959,7 +1110,11 @@ void LyricProvider::requestNeteaseAsync(const std::wstring& songId,
                 ready = {true, std::move(entry.lines), std::move(entry.info), false, true};
                 runtime_log::writef(L"[lyric][source=manual][Netease] songid=\"%ls\"",
                                     songId.c_str());
-            } else if (!customLocalConfigured && impl->cacheGet(key, entry)) {
+            }
+        }
+        if (!ready.ok && !customLocalConfigured) {
+            CacheEntry entry;
+            if (impl->lookupOnlineCache(key, clearGen, entry)) {
                 ready = {true, std::move(entry.lines), std::move(entry.info)};
                 ready.fromCache = true;
                 runtime_log::writef(L"[lyric][source=online-cache][Netease] songid=\"%ls\"",
@@ -1003,19 +1158,16 @@ void LyricProvider::requestNeteaseAsync(const std::wstring& songId,
         };
 
         auto loadOnline = [&]() -> bool {
-            {
-                std::lock_guard<std::mutex> lk(impl->mtx);
-                if (impl->generation != gen)
-                    return false;
-                CacheEntry cached;
-                if (impl->cacheGet(key, cached)) {
-                    result = std::move(cached.lines);
-                    info = std::move(cached.info);
-                    fromCache = true;
-                    runtime_log::writef(L"[lyric][source=online-cache][Netease] songid=\"%ls\"",
-                                        songId.c_str());
-                    return true;
-                }
+            if (impl->generation != gen)
+                return false;
+            CacheEntry cached;
+            if (impl->lookupOnlineCache(key, clearGen, cached)) {
+                result = std::move(cached.lines);
+                info = std::move(cached.info);
+                fromCache = true;
+                runtime_log::writef(L"[lyric][source=online-cache][Netease] songid=\"%ls\"",
+                                    songId.c_str());
+                return true;
             }
             bool ok = !songId.empty() && impl->fetchNetease(songId, result, info);
             if (ok) {
@@ -1053,14 +1205,11 @@ void LyricProvider::requestNeteaseAsync(const std::wstring& songId,
                 ok = localHit;
             }
         }
-        {
-            std::lock_guard<std::mutex> lk(impl->mtx);
-            if (impl->generation != gen)
-                return;
-            if (ok && !localHit)
-                impl->cachePut(key, CacheEntry{result, info});
-        }
-        if (cb)
+        if (impl->generation != gen)
+            return;
+        if (ok && !localHit && !fromCache)
+            impl->storeOnlineCache(key, clearGen, CacheEntry{result, info});
+        if (impl->generation == gen && cb)
             cb(LyricResult{ok, std::move(result), std::move(info), localHit, false, fromCache});
     });
 }
@@ -1092,6 +1241,8 @@ void LyricProvider::requestOnlineQueryAsync(SmtcPlayerType player, const std::ws
     impl->threads.start([impl, gen, key, player, album, durationMs, queryTitle, queryArtist,
                          cb = std::move(cb)](const std::atomic<bool>&) mutable {
         const lyric_detail::LyricRequest request{impl->generation, gen};
+        const uint64_t clearGen =
+            impl->onlineCacheClearGeneration.load(std::memory_order_acquire);
         lyric_detail::RequestDiagnosticsScope diagnostics(cb);
         std::vector<LyricLine> result;
         SongInfo info;
@@ -1103,14 +1254,11 @@ void LyricProvider::requestOnlineQueryAsync(SmtcPlayerType player, const std::ws
                             L"query-artist=\"%ls\" lines=%zu",
                             ok ? L"success" : L"failed", queryTitle.c_str(),
                             queryArtist.c_str(), result.size());
-        {
-            std::lock_guard<std::mutex> lk(impl->mtx);
-            if (request.cancelled())
-                return;
-            if (ok)
-                impl->cachePut(key, CacheEntry{result, info});
-        }
-        if (cb)
+        if (request.cancelled())
+            return;
+        if (ok)
+            impl->storeOnlineCache(key, clearGen, CacheEntry{result, info});
+        if (!request.cancelled() && cb)
             cb(LyricResult{ok, std::move(result), std::move(info)});
     });
 }
@@ -1430,6 +1578,8 @@ void LyricProvider::requestSodaAsync(const std::wstring& title, const std::wstri
         lyric_detail::RequestDiagnosticsScope diagnostics(cb);
         const bool customLocalConfigured =
             impl->isCustomLocalAllowed(SmtcPlayerType::Soda, sourceAppUserModelId);
+        const uint64_t clearGen =
+            impl->onlineCacheClearGeneration.load(std::memory_order_acquire);
         LyricResult ready;
         {
             std::lock_guard<std::mutex> lock(impl->mtx);
@@ -1438,7 +1588,11 @@ void LyricProvider::requestSodaAsync(const std::wstring& title, const std::wstri
             CacheEntry entry;
             if (impl->manualOverrideGet(key, title, artist, SmtcPlayerType::Soda, entry)) {
                 ready = {true, std::move(entry.lines), std::move(entry.info), false, true};
-            } else if (!customLocalConfigured && impl->cacheGet(key, entry)) {
+            }
+        }
+        if (!ready.ok && !customLocalConfigured) {
+            CacheEntry entry;
+            if (impl->lookupOnlineCache(key, clearGen, entry)) {
                 ready = {true, std::move(entry.lines), std::move(entry.info)};
                 ready.fromCache = true;
             }
@@ -1472,17 +1626,14 @@ void LyricProvider::requestSodaAsync(const std::wstring& title, const std::wstri
             };
 
             auto loadOnline = [&]() -> bool {
-                {
-                    std::lock_guard<std::mutex> lock(impl->mtx);
-                    if (request.cancelled())
-                        return false;
-                    CacheEntry cached;
-                    if (impl->cacheGet(key, cached)) {
-                        ready.lines = std::move(cached.lines);
-                        ready.info = std::move(cached.info);
-                        ready.fromCache = true;
-                        return true;
-                    }
+                if (request.cancelled())
+                    return false;
+                CacheEntry cached;
+                if (impl->lookupOnlineCache(key, clearGen, cached)) {
+                    ready.lines = std::move(cached.lines);
+                    ready.info = std::move(cached.info);
+                    ready.fromCache = true;
+                    return true;
                 }
                 // Soda 的歌名和真实时长通常分两批到达，合并这段事件再联网。
                 // 缓存、本地和手动覆盖不等待；新代次同时让旧请求在 curl 中止或循环边界退出。
@@ -1508,11 +1659,10 @@ void LyricProvider::requestSodaAsync(const std::wstring& title, const std::wstri
                     ready.ok = loadLocal();
                 }
             }
-            std::lock_guard<std::mutex> lock(impl->mtx);
             if (request.cancelled())
                 return;
-            if (ready.ok && !ready.fromLocal)
-                impl->cachePut(key, CacheEntry{ready.lines, ready.info});
+            if (ready.ok && !ready.fromLocal && !ready.fromCache)
+                impl->storeOnlineCache(key, clearGen, CacheEntry{ready.lines, ready.info});
         }
         runtime_log::writef(L"[lyric][Soda Music] result=%ls source=%ls lines=%zu",
                             ready.ok ? L"success" : L"failed",
@@ -1556,12 +1706,23 @@ void LyricProvider::setManualOverrideDir(const std::wstring& dir) {
     impl_->overrideDir = dir;
 }
 
+void LyricProvider::setOnlineCacheDir(const std::wstring& dir) {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    impl_->onlineCacheDir = dir;
+}
+
+cache_cleanup::FileRule LyricProvider::onlineCacheFileRule() const {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    return {impl_->onlineCacheDir, L"", L".json", L""};
+}
+
 size_t LyricProvider::onlineCacheCount() const {
     std::lock_guard<std::mutex> lk(impl_->mtx);
     return impl_->cache.size();
 }
 
 size_t LyricProvider::clearOnlineCache() {
+    impl_->onlineCacheClearGeneration.fetch_add(1, std::memory_order_acq_rel);
     std::lock_guard<std::mutex> lk(impl_->mtx);
     const size_t count = impl_->cache.size();
     impl_->cache.clear();

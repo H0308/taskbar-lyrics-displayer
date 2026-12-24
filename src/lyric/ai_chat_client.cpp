@@ -1,6 +1,7 @@
 #include "lyric/ai_chat_client.h"
 
 #include "lyric/lyric_http.h"
+#include "util/cache_cleanup.h"
 
 #include <windows.h>
 
@@ -174,37 +175,7 @@ HttpResponse postChatCompletion(const AiServiceConfig& service, const json& body
 }
 
 bool writeFileAtomic(const std::wstring& path, const std::string& data) {
-    if (path.empty())
-        return false;
-    try {
-        const std::filesystem::path target(path);
-        std::filesystem::create_directories(target.parent_path());
-        static std::atomic<uint64_t> seq{0};
-        const uint64_t id = ++seq;
-        const std::wstring tempPath = path + L".tmp." + std::to_wstring(GetCurrentProcessId()) +
-                                      L"." + std::to_wstring(GetCurrentThreadId()) + L"." +
-                                      std::to_wstring(id);
-        {
-            std::ofstream file(std::filesystem::path(tempPath), std::ios::binary | std::ios::trunc);
-            if (!file)
-                return false;
-            file.write(data.data(), static_cast<std::streamsize>(data.size()));
-            file.flush();
-            if (!file) {
-                file.close();
-                DeleteFileW(tempPath.c_str());
-                return false;
-            }
-        }
-        if (!MoveFileExW(tempPath.c_str(), path.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            DeleteFileW(tempPath.c_str());
-            return false;
-        }
-        return true;
-    } catch (...) {
-        return false;
-    }
+    return cache_cleanup::writeFileAtomic(path, data);
 }
 
 uint64_t hashCacheField(uint64_t hash, const std::wstring& text) {

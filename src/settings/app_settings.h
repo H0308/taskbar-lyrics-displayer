@@ -218,6 +218,9 @@ struct AppSettings {
     bool kugouPluginEnablePrompted_ = false;
     std::wstring logDirectory_;
     int logRetentionDays_ = 30;
+    // 大类缓存容量上限（单位 MB，0 表示不限制）；内部按各桶权重与文件数护栏自动分配。
+    int mediaCacheLimitMb_ = 100;
+    int aiCacheLimitMb_ = 50;
     // 按显示器设备名保存的展示模式与模式专属效果；空时沿用上方全局字段向后兼容。
     std::vector<MonitorTaskbarSettings> monitorTaskbarSettings_;
 

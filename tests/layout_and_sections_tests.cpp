@@ -756,3 +756,65 @@ TEST_CASE("settings_sections.monitor_scope_and_ai_easter_eggs_sync") {
     EXPECT_EQ(offReason.size(), 2u);
     EXPECT_EQ(offReason[1].rowId, settings_ui::kIdAiServiceEnabled);
 }
+
+TEST_CASE("settings_sections.storage_cache_controls_and_per_category_cleanup") {
+    SettingsSections sections;
+    sections.state.mediaCacheLimitMb = 100;
+    sections.state.aiCacheLimitMb = 50;
+    sections.state.cacheHasRenewableData = true;
+    sections.state.cacheOverviewSummary = L"可清理缓存共 12.0 MB（100 个文件），不含手动选择的歌词。";
+    sections.state.cacheItems = {
+        {CacheCategory::OnlineLyrics, L"在线歌词缓存", L"2.0 MB · 40 个文件 · 上限 25 MB", true,
+         false, false, false},
+        {CacheCategory::AlbumCovers, L"专辑封面缓存", L"10.0 MB · 60 个文件 · 上限 75 MB", true,
+         false, false, false},
+        {CacheCategory::ManualLyrics, L"手动选择的歌词", L"无手动歌词 · 不参与自动清理", false,
+         false, false, true},
+    };
+    int mediaLimitSelected = -1;
+    int aiLimitSelected = -1;
+    bool clearedAll = false;
+    CacheCategory clearedCategory = CacheCategory::ManualLyrics;
+    sections.actions.onMediaCacheLimit = [&](int option) { mediaLimitSelected = option; };
+    sections.actions.onAiCacheLimit = [&](int option) { aiLimitSelected = option; };
+    sections.actions.onClearCache = [&] { clearedAll = true; };
+    sections.actions.onClearCacheCategory = [&](CacheCategory cat) { clearedCategory = cat; };
+    sections.create();
+
+    auto* mediaLimit = sections.findRow(settings_ui::kIdMediaCacheLimit);
+    auto* aiLimit = sections.findRow(settings_ui::kIdAiCacheLimit);
+    auto* clearAll = sections.findRow(settings_ui::kIdCacheCleanup);
+    auto* cacheList = sections.findRow(settings_ui::kIdCacheList);
+    EXPECT_TRUE(mediaLimit != nullptr && aiLimit != nullptr && clearAll != nullptr &&
+                cacheList != nullptr);
+    EXPECT_EQ(mediaLimit->selected, 1);
+    EXPECT_EQ(aiLimit->selected, 1);
+    EXPECT_TRUE(clearAll->enabled);
+    EXPECT_EQ(cacheList->options.size(), 3u);
+
+    mediaLimit->selected = 2;
+    sections.onCommand(settings_ui::kIdMediaCacheLimit);
+    EXPECT_EQ(mediaLimitSelected, 2);
+    EXPECT_EQ(sections.state.mediaCacheLimitMb, 200);
+
+    aiLimit->selected = 4;
+    sections.onCommand(settings_ui::kIdAiCacheLimit);
+    EXPECT_EQ(aiLimitSelected, 4);
+    EXPECT_EQ(sections.state.aiCacheLimitMb, 0);
+
+    sections.onCommand(settings_ui::kIdCacheCleanup);
+    EXPECT_TRUE(clearedAll);
+
+    // 仅允许触发有数据的分类清理，空分类调用被拦截
+    sections.onCommand(settings_ui::kIdCacheList, 1);
+    EXPECT_EQ(clearedCategory, CacheCategory::AlbumCovers);
+    sections.onCommand(settings_ui::kIdCacheList, 2);
+    EXPECT_EQ(clearedCategory, CacheCategory::AlbumCovers);
+
+    auto busyState = sections.state;
+    busyState.cacheCleanupRunning = true;
+    sections.update(busyState);
+    EXPECT_FALSE(mediaLimit->enabled);
+    EXPECT_FALSE(aiLimit->enabled);
+    EXPECT_FALSE(clearAll->enabled);
+}

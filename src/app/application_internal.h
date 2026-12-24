@@ -16,6 +16,7 @@
 #include "ui/idle_app_name_dialog.h"
 #include "ui/onboarding_dialog.h"
 #include "ui/settings_dialog.h"
+#include "ui/settings/cache_info.h"
 #include "ui/song_toast.h"
 #include "ui/runtime_log_dialog.h"
 #include "ui/dialog_notify.h"
@@ -70,6 +71,7 @@
 #include <cmath>
 #include <ctime>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -98,6 +100,9 @@ constexpr UINT_PTR kTimerTaskbarMissingMonitorCheck = 11;
 constexpr UINT_PTR kTimerAutoUpdateCheck = 12;
 // 卸载酷狗进度插件时等待插件进程结束后再删除文件，按固定间隔重试。
 constexpr UINT_PTR kTimerKugouPluginRemove = 13;
+// 启动完成后延后执行一次全量缓存 LRU 巡检，避开冷启动高峰。
+constexpr UINT_PTR kTimerCacheStartupEvict = 14;
+constexpr UINT kCacheStartupEvictDelayMs = 20 * 1000;
 constexpr UINT kTaskbarAutoRestoreMs = 1000;
 constexpr UINT kTaskbarDisplayRebuildRetryMs = 500;
 constexpr int kTaskbarDisplayRebuildMaxRetries = 6;
@@ -220,19 +225,24 @@ struct AiModelListPayload {
     AiModelListResult result;
 };
 
-// 设置页「清除缓存」可选的内容，顺序即菜单顺序。
-enum class CacheKind { OnlineLyrics, AiSecondary, AiTrackMatch, RuntimeLogs, IdleData, ManualLyrics };
-inline constexpr int kCacheKindCount = 6;
-
 struct CacheUsagePayload {
     uint64_t revision = 0;
-    std::array<cache_cleanup::Usage, kCacheKindCount> usage{};
+    std::array<cache_cleanup::Usage, kCacheCategoryCount> usage{};
 };
 
 struct CacheCleanupPayload {
+    std::optional<CacheCategory> singleCategory;
     cache_cleanup::RemovalResult files;
     size_t onlineLyrics = 0;
     bool idleData = false;
+};
+
+struct CacheEvictPayload {
+    uint64_t removedFiles = 0;
+    uint64_t removedBytes = 0;
+    uint64_t removedTempFiles = 0;
+    uint64_t skippedFiles = 0;
+    bool anyBucketChanged = false;
 };
 
 struct DiagnosticExportPathPayload {
@@ -379,17 +389,29 @@ private:
     std::wstring aiModelListCachedBaseUrl_;
     std::vector<AiModelInfo> aiModelListCache_;
 
-    // 清除缓存：勾选项只在本次菜单内有效；占用统计按版本接收；清除结果仅本次运行显示。
-    std::array<bool, kCacheKindCount> cacheCleanupSelection_{};
-    uint64_t cacheCleanupMenuSerial_ = 0;
+    // 缓存治理与清理：占用统计按版本接收；清除与自动淘汰由后台串行执行，互不并发删盘。
+    struct CacheWriteTracker {
+        std::mutex mutex;
+        std::array<uint64_t, kCacheCategoryCount> filesSinceEvict{};
+        std::array<uint64_t, kCacheCategoryCount> bytesSinceEvict{};
+        std::array<ULONGLONG, kCacheCategoryCount> lastTriggerTick{};
+        std::array<std::wstring, kCacheCategoryCount> normalizedDirs;
+    };
+    std::shared_ptr<CacheWriteTracker> cacheWriteTracker_ =
+        std::make_shared<CacheWriteTracker>();
     uint64_t cacheUsageRevision_ = 0;
     bool cacheUsageReady_ = false;
-    std::array<cache_cleanup::Usage, kCacheKindCount> cacheUsage_{};
+    bool cacheUsageLoading_ = false;
+    std::array<cache_cleanup::Usage, kCacheCategoryCount> cacheUsage_{};
     bool cacheCleanupRunning_ = false;
+    std::optional<CacheCategory> cacheCleanupTarget_;
     std::wstring cacheCleanupStatus_;
+    bool cacheEvictRunning_ = false;
+    std::array<bool, kCacheCategoryCount> cacheEvictPending_{};
     std::atomic<bool> cacheTasksStopping_{false};
     std::thread cacheUsageThread_;
     std::thread cacheCleanupThread_;
+    std::thread cacheEvictThread_;
 
     // 酷狗进度插件：随安装包附带在程序目录，安装时复制到用户配置目录。是否附带、
     // 是否已安装以插件文件为准，启动及安装、卸载后重新读取；运行状态由 SMTC 子进程回报，
@@ -856,20 +878,35 @@ private:
     // identifyFirst 为 true 时仅对前置识别列表中的播放器返回配置。
     std::optional<AiTrackMatchOptions> aiTrackMatchOptions(const SmtcSnapshot& snap,
                                                            bool identifyFirst);
+    std::wstring onlineLyricsCacheDir() const;
+    std::wstring coverCacheDir() const;
     std::wstring aiSecondaryCacheDir() const;
     std::wstring aiTrackMatchCacheDir() const;
     std::wstring aiSyllableTimingCacheDir() const;
     std::wstring aiEasterEggsCacheDir() const;
     std::wstring aiPetChoreographyCacheDir() const;
     std::wstring aiPetRemarksCacheDir() const;
-    std::vector<cache_cleanup::FileRule> cacheFileRules(CacheKind kind);
-    void showCacheCleanupMenu();
-    std::vector<fluent::FluentMenuItem> cacheCleanupMenuItems() const;
-    void onCacheCleanupMenuCommand(int id);
+    std::vector<cache_cleanup::FileRule> cacheFileRules(CacheCategory category) const;
+    cache_cleanup::LruPolicy cacheLruPolicy(CacheCategory category) const;
+    void initializeCacheGovernance();
+    void onCacheStartupEvictTimer();
+    void scheduleCacheEviction(CacheCategory category);
+    void scheduleCacheEvictionAll();
+    void scheduleCacheEvictionForGroup(bool mediaGroup, bool aiGroup);
+    void runPendingCacheEviction();
+    void onCacheEvictReady(std::unique_ptr<CacheEvictPayload> payload);
     void requestCacheUsage();
     void onCacheUsageReady(std::unique_ptr<CacheUsagePayload> payload);
-    void confirmCacheCleanup();
+    void clearCacheCategory(CacheCategory category);
+    void clearAllRenewableCaches();
+    void executeCacheCleanup(const std::array<bool, kCacheCategoryCount>& selection,
+                             std::optional<CacheCategory> singleCategory);
     void onCacheCleanupReady(std::unique_ptr<CacheCleanupPayload> payload);
+    void applyMediaCacheLimit(int optionIndex);
+    void applyAiCacheLimit(int optionIndex);
+    std::vector<SettingsCacheItem> buildSettingsCacheItems() const;
+    std::wstring cacheOverviewSummary() const;
+    bool hasAnyRenewableCacheData() const;
     void showAiTranslationStyleMenu();
     std::vector<fluent::FluentMenuItem> aiTranslationStyleMenuItems(int idBase) const;
     bool aiServiceConfigured() const;

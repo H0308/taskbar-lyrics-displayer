@@ -172,7 +172,11 @@ public:
     // 设置手动歌词的持久化目录；每首歌保存为独立文件，请求歌词时按 key 查找对应文件
     void setManualOverrideDir(const std::wstring& dir);
 
-    // 在线歌词内存缓存的歌曲数；清除后返回清除的数量，不影响手动歌词和正在显示的歌词。
+    // 设置在线歌词磁盘缓存目录；空路径表示仅使用内存热缓存。
+    void setOnlineCacheDir(const std::wstring& dir);
+    cache_cleanup::FileRule onlineCacheFileRule() const;
+
+    // 在线歌词内存缓存的歌曲数；清除内存缓存并递增防回写代次，不影响手动歌词和正在显示的歌词。
     size_t onlineCacheCount() const;
     size_t clearOnlineCache();
 

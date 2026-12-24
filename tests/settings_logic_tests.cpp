@@ -521,3 +521,27 @@ TEST_CASE("holiday_festival.continuous_holiday_resolution") {
     EXPECT_EQ(holiday_festival::festivalOn(days, "2026-09-25"), LyricEggFestival::MidAutumn);
     EXPECT_EQ(holiday_festival::festivalOn(days, "2026-10-01"), LyricEggFestival::None);
 }
+
+TEST_CASE("app_settings.cache_limits_round_trip_and_clamp") {
+    AppSettings defaults;
+    EXPECT_EQ(defaults.mediaCacheLimitMb_, 100);
+    EXPECT_EQ(defaults.aiCacheLimitMb_, 50);
+
+    defaults.mediaCacheLimitMb_ = 200;
+    defaults.aiCacheLimitMb_ = 0;
+    const nlohmann::json serialized = defaults.toJson();
+
+    AppSettings loaded;
+    bool migrateLog = false;
+    loaded.readJson(serialized, false, migrateLog);
+    EXPECT_EQ(loaded.mediaCacheLimitMb_, 200);
+    EXPECT_EQ(loaded.aiCacheLimitMb_, 0);
+
+    nlohmann::json outOfRange = serialized;
+    outOfRange["mediaCacheLimitMb"] = 3;
+    outOfRange["aiCacheLimitMb"] = 99999;
+    AppSettings clamped;
+    clamped.readJson(outOfRange, false, migrateLog);
+    EXPECT_EQ(clamped.mediaCacheLimitMb_, 10);
+    EXPECT_EQ(clamped.aiCacheLimitMb_, 4096);
+}

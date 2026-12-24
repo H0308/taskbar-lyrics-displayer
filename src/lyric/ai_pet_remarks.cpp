@@ -5,6 +5,7 @@
 #include "lyric/ai_request_scheduler.h"
 #include "lyric/lyric_http.h"
 #include "lyric/sources/qq_lyric_source.h"
+#include "util/cache_cleanup.h"
 
 #include <algorithm>
 #include <atomic>
@@ -153,6 +154,7 @@ CacheState loadCache(const std::wstring& path, const AiPetRemarksRequest& reques
             return CacheState::Expired;
         }
         result.remarks = std::move(remarks);
+        cache_cleanup::touchFileMtimeIfStale(path);
         return CacheState::Hit;
     } catch (...) {
         return CacheState::Miss;

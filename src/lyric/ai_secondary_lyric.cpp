@@ -3,6 +3,7 @@
 #include "logging/runtime_logger.h"
 #include "lyric/ai_chat_client.h"
 #include "lyric/lyric_http.h"
+#include "util/cache_cleanup.h"
 #include "util/credential_store.h"
 
 #include <curl/curl.h>
@@ -190,6 +191,7 @@ bool loadCache(const std::wstring& path, const std::wstring& expectedModel, size
             lines.push_back(lyric_detail::toWide(item.get<std::string>()));
         }
         out = std::move(lines);
+        cache_cleanup::touchFileMtimeIfStale(path);
         return true;
     } catch (...) {
         return false;

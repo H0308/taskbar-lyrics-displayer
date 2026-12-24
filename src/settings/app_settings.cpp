@@ -361,6 +361,10 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     else if (!configuredLogDirectory.empty())
         logDirectory_ = configuredLogDirectory;
     logRetentionDays_ = std::clamp(j.value("logRetentionDays", 30), 0, 3650);
+    const int mediaLimit = j.value("mediaCacheLimitMb", 100);
+    mediaCacheLimitMb_ = mediaLimit <= 0 ? 0 : std::clamp(mediaLimit, 10, 10240);
+    const int aiLimit = j.value("aiCacheLimitMb", 50);
+    aiCacheLimitMb_ = aiLimit <= 0 ? 0 : std::clamp(aiLimit, 5, 4096);
     frameRate_ = std::clamp(j.value("frameRate", 1), 0, 2);
     softwareRenderEnabled_ = j.value("softwareRender", false);
     fullscreenRenderModeEnabled_ = j.value("fullscreenRenderModeEnabled", false);
@@ -1285,6 +1289,8 @@ nlohmann::json AppSettings::toJson() const {
     }
     j["logDirectory"] = toUtf8(logDirectory_);
     j["logRetentionDays"] = logRetentionDays_;
+    j["mediaCacheLimitMb"] = mediaCacheLimitMb_;
+    j["aiCacheLimitMb"] = aiCacheLimitMb_;
     j["frameRate"] = frameRate_;
 
     return j;

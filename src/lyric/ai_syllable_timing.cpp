@@ -4,6 +4,7 @@
 #include "lyric/ai_chat_client.h"
 #include "lyric/ai_request_scheduler.h"
 #include "lyric/lyric_http.h"
+#include "util/cache_cleanup.h"
 
 #include <atomic>
 #include <chrono>
@@ -55,7 +56,10 @@ bool loadCache(const std::wstring& path, const AiSyllableRequest& request,
         if (value.is_discarded() || !value.is_object() ||
             value.value("version", 0) != kCacheVersion)
             return false;
-        return ai_syllable_timing::parseResponse(content, request.lines, result.counts);
+        if (!ai_syllable_timing::parseResponse(content, request.lines, result.counts))
+            return false;
+        cache_cleanup::touchFileMtimeIfStale(path);
+        return true;
     } catch (...) {
         return false;
     }

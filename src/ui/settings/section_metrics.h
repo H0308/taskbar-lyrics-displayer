@@ -17,6 +17,7 @@ inline constexpr float kSliderSuffixW = 16.0f;
 inline constexpr float kIdleAppItemH = 52.0f;
 inline constexpr float kIdleAppsBaseH = 128.0f;
 inline constexpr float kIdleAppsListTop = 76.0f;
+inline constexpr float kCacheProtectedGap = 14.0f;
 inline constexpr float kIdleAppInfoRightInset = 144.0f;
 inline constexpr float kIdleAppNamesToggleW = 40.0f;
 inline constexpr float kIdleAppNamesToggleLabelW = 112.0f;

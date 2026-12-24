@@ -468,8 +468,15 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdFullscreenRenderMode:
     case kIdFullscreenRenderModeMonitor:
         return requireOn(kIdFullscreenRenderModeEnabled);
+    case kIdMediaCacheLimit:
+    case kIdAiCacheLimit:
+        return say(L"正在清除缓存，完成后可调整上限");
     case kIdCacheCleanup:
-        return say(L"正在清除缓存，完成后可再次操作");
+        if (state.cacheCleanupRunning)
+            return say(L"正在清除缓存，完成后可再次操作");
+        if (state.cacheUsageLoading)
+            return say(L"正在统计各类缓存占用，请稍候");
+        return say(L"当前没有可清理的缓存内容");
 
     case kIdHoverControls:
         if (!monitorActive)

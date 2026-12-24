@@ -238,6 +238,9 @@ public:
     ~PlaybackController();
     const PlaybackState& state() const { return state_; }
     LyricProvider& lyricProvider() { return provider; }
+    const LyricProvider& lyricProvider() const { return provider; }
+    CoverProvider& cover() { return coverProvider; }
+    const CoverProvider& cover() const { return coverProvider; }
     uint64_t requestManualAiSecondary(AiSecondaryRequest request,
                                       AiSecondaryLyricProvider::ResultCallback cb);
     void cancelManualAiSecondary(uint64_t token);
@@ -329,8 +332,13 @@ public:
     // 将同一模型的彩蛋、宠物编排、宠物评论打包提交：已命中缓存项立刻生效，其余合并请求。
     bool requestAiSongAnalysis(const AiSongAnalysisBatchOptions& options);
     void onAiSongAnalysisReady(std::unique_ptr<AiSongAnalysisPayload> payload);
-    // 清除 AI 翻译/罗马音/音节/彩蛋/宠物编排磁盘缓存前调用：取消在途请求防回写并重置尝试标记，
+    // 清除 AI 缓存前调用：取消对应在途请求防回写并重置尝试标记，
     // 保留当前正在显示的歌词内容不受影响。
+    void invalidateAiSecondaryLyricsCacheState();
+    void invalidateAiSyllableTimingCacheState();
+    void invalidateAiEasterEggsCacheState();
+    void invalidateAiPetChoreographyCacheState();
+    void invalidateAiPetRemarksCacheState();
     void invalidateAiSecondaryCacheState();
     // 清除 AI 歌曲识别磁盘缓存前调用：作废在途识别并重置当前代次的尝试标记。
     void invalidateAiTrackMatchCacheState();

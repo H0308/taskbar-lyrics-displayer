@@ -350,8 +350,14 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::Bolt;
     case kIdFullscreenRenderMode:
         return Kind::Target;
+    case kIdMediaCacheLimit:
+        return Kind::Media;
+    case kIdAiCacheLimit:
+        return Kind::Ai;
     case kIdCacheCleanup:
         return Kind::Trash;
+    case kIdCacheList:
+        return Kind::Layers;
     // 每日一言与更多
     case kIdIdleTextEnabled:
         return Kind::DailyQuote;

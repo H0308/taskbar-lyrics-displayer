@@ -961,6 +961,65 @@ void drawPluginList(fluent::FluentDialogSurface::Painter& painter, const RowPain
     }
 }
 
+// 分类缓存列表：每项左侧名称与占用/配额说明，右侧独立清理按钮；受保护资产上方画细分隔线。
+void drawCacheList(fluent::FluentDialogSurface::Painter& painter, const RowPaintContext& ctx,
+                   const Row& row) {
+    const auto& p = painter.colors();
+    auto* nameFormat = painter.textFormat(fluent::font_sizes::label, 600, false, true);
+    auto* detailFormat = painter.textFormat(fluent::font_sizes::smallText, 400, false, true);
+    auto* actionFormat = painter.textFormat(fluent::font_sizes::smallText, 600, true, true);
+    if (!nameFormat || !detailFormat || !actionFormat)
+        return;
+    const int hoverOption = ctx.hoverId == row.id ? ctx.hoverOption : -1;
+    const int pressedOption = ctx.pressedId == row.id ? ctx.pressedOption : -1;
+
+    const size_t count =
+        std::min({ctx.cacheItems.size(), row.appItemRects.size(), row.appDeleteRects.size()});
+    for (size_t i = 0; i < count; ++i) {
+        const auto& item = ctx.cacheItems[i];
+        const D2D1_RECT_F card = row.appItemRects[i];
+        if (i > 0 && item.protectedAsset && !ctx.cacheItems[i - 1].protectedAsset) {
+            const float sepY = card.top - kCacheProtectedGap * 0.5f;
+            if (auto* sepBrush = painter.brush(p.separator)) {
+                painter.target()->DrawLine(D2D1::Point2F(card.left + 4.0f, sepY),
+                                           D2D1::Point2F(card.right - 4.0f, sepY), sepBrush, 1.0f);
+            }
+        }
+        painter.fillRoundRect(p.controlFill, card, 7.0f);
+
+        const D2D1_RECT_F actionRect = row.appDeleteRects[i];
+        const float textRight = actionRect.left - 12.0f;
+        painter.drawTrimmedText(
+            item.name, nameFormat,
+            D2D1::RectF(card.left + 12.0f, card.top + 3.0f, textRight, card.top + 23.0f), p.text);
+        painter.drawTrimmedText(
+            item.detail, detailFormat,
+            D2D1::RectF(card.left + 12.0f, card.top + 22.0f, textRight, card.bottom - 3.0f),
+            p.textSecondary);
+
+        const bool actionEnabled = cacheItemActionEnabled(item);
+        const bool actionHovered = actionEnabled && hoverOption == static_cast<int>(i);
+        const bool actionPressed = actionEnabled && pressedOption == static_cast<int>(i);
+        const D2D1_COLOR_F fill = !actionEnabled ? p.listHover
+                                  : actionPressed ? p.controlPressed
+                                  : actionHovered ? p.controlHover
+                                                  : p.controlFill;
+        painter.fillRoundRect(fill, actionRect, 6.0f);
+        painter.strokeRoundRect(actionEnabled ? p.cardStroke : p.disabled, actionRect, 1.0f, 6.0f);
+        const wchar_t* actionText = item.busy ? L"清理中…" : L"清理";
+        painter.drawText(actionText, actionFormat, actionRect,
+                         actionEnabled ? p.text : p.disabled);
+    }
+
+    if (ctx.cacheItems.empty()) {
+        const float listTop = row.cardRect.top + kIdleAppsListTop;
+        painter.drawText(L"暂无缓存类别", detailFormat,
+                         D2D1::RectF(row.cardRect.left + 24.0f, listTop + 10.0f,
+                                     row.cardRect.right - 24.0f, listTop + 34.0f),
+                         p.textSecondary);
+    }
+}
+
 void drawInfo(fluent::FluentDialogSurface::Painter& painter, const Row& row) {
     if (row.infoLines.empty() || row.controlRect.right <= row.controlRect.left ||
         row.controlRect.bottom <= row.controlRect.top) {

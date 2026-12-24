@@ -4,6 +4,7 @@
 #include "media/generic_smtc_filter.h"
 #include "model/display_types.h"
 #include "ui/fluent_theme.h"
+#include "ui/settings/cache_info.h"
 #include "ui/settings/plugin_info.h"
 #include "ui/spectrum_effects.h"
 #include "ui/lyric_effects.h"
@@ -135,8 +136,14 @@ struct SettingsState {
     bool fullscreenRenderModeEnabled = false;
     int fullscreenRenderMode = 1; // 0 低渲染 1 完全停止 2 极简
     std::wstring fullscreenRenderModeMonitorLabel;
+    int mediaCacheLimitMb = 100;
+    int aiCacheLimitMb = 50;
+    bool cacheUsageLoading = false;
+    bool cacheHasRenewableData = false;
     bool cacheCleanupRunning = false;
     std::wstring cacheCleanupStatus; // 最近一次清除结果，非空时替代默认提示
+    std::wstring cacheOverviewSummary;
+    std::vector<SettingsCacheItem> cacheItems;
     bool taskbarContextMenu = true;
     bool petVisible = true;
     bool petEmbeddedVisible = false;
@@ -312,7 +319,11 @@ struct SettingsActions {
     std::function<void(bool)> onFullscreenRenderModeEnabled;
     std::function<void(int)> onFullscreenRenderMode;
     std::function<void()> onChooseFullscreenRenderModeMonitor;
-    std::function<void()> onClearCache; // 弹出缓存选择菜单
+    std::function<void()> onClearCache; // 一键清理可再生缓存（不含手动选择的歌词）
+    std::function<void(CacheCategory)> onClearCacheCategory;
+    std::function<void(int)> onMediaCacheLimit;
+    std::function<void(int)> onAiCacheLimit;
+    std::function<void()> onRefreshCacheUsage;
     std::function<void(bool)> onTaskbarContextMenu;
     std::function<void(bool)> onPetVisible;
     std::function<void(bool)> onPetEmbeddedVisible;

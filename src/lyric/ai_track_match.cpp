@@ -5,6 +5,7 @@
 #include "lyric/ai_request_scheduler.h"
 #include "lyric/lyric_http.h"
 #include "lyric/lyric_matching.h"
+#include "util/cache_cleanup.h"
 
 #include <atomic>
 #include <chrono>
@@ -46,6 +47,7 @@ bool loadCache(const std::wstring& path, AiTrackMatchResult& result) {
         result.artist = lyric_detail::toWide(value.value("artist", std::string()));
         if (result.found && result.title.empty())
             return false;
+        cache_cleanup::touchFileMtimeIfStale(path);
         return true;
     } catch (...) {
         return false;

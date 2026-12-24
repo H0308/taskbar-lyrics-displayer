@@ -438,15 +438,44 @@ void SettingsSections::updatePluginRows() {
 }
 
 void SettingsSections::updateCacheCleanupRow() {
+    if (auto* row = findRow(kIdMediaCacheLimit)) {
+        row->selected = mediaCacheLimitOptionIndex(state.mediaCacheLimitMb);
+        row->enabled = !state.cacheCleanupRunning;
+    }
+    if (auto* row = findRow(kIdAiCacheLimit)) {
+        row->selected = aiCacheLimitOptionIndex(state.aiCacheLimitMb);
+        row->enabled = !state.cacheCleanupRunning;
+    }
     if (auto* row = findRow(kIdCacheCleanup)) {
-        row->hint = state.cacheCleanupStatus.empty()
-                        ? L"清除歌词缓存、AI 结果和历史日志，不影响当前歌词。"
-                        : state.cacheCleanupStatus;
+        if (!state.cacheOverviewSummary.empty()) {
+            row->hint = state.cacheOverviewSummary;
+        } else if (!state.cacheCleanupStatus.empty()) {
+            row->hint = state.cacheCleanupStatus;
+        } else {
+            row->hint = L"清除在线歌词、封面、AI 结果与历史日志，不删除手动选择的歌词。";
+        }
         row->showHint = true;
         row->minHeight = kRowTallH;
         row->height = row->minHeight;
-        row->controlText = state.cacheCleanupRunning ? L"清除中…" : L"选择内容…";
-        row->enabled = !state.cacheCleanupRunning;
+        row->controlText = state.cacheCleanupRunning ? L"清理中…" : L"一键清理";
+        row->enabled =
+            !state.cacheCleanupRunning && !state.cacheUsageLoading && state.cacheHasRenewableData;
+    }
+    if (auto* row = findRow(kIdCacheList)) {
+        const size_t slots = std::max<size_t>(1, state.cacheItems.size());
+        float extraGap = 0.0f;
+        for (size_t i = 1; i < state.cacheItems.size(); ++i) {
+            if (state.cacheItems[i].protectedAsset && !state.cacheItems[i - 1].protectedAsset) {
+                extraGap += kCacheProtectedGap;
+                break;
+            }
+        }
+        row->minHeight = kIdleAppsListTop + static_cast<float>(slots) * kIdleAppItemH + extraGap;
+        row->height = row->minHeight;
+        row->enabled = true;
+        row->options.clear();
+        for (const auto& item : state.cacheItems)
+            row->options.push_back(item.name);
     }
 }
 

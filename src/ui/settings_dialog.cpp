@@ -1940,6 +1940,32 @@ struct SettingsDialog::Impl {
                 y += rowH + row.gapAfter;
                 continue;
             }
+            if (row.id == kIdCacheList) {
+                const float titleTop = y + kTitleTopPadding;
+                placeIcon(titleTop);
+                row.labelRect = D2D1::RectF(labelX, titleTop, innerRight,
+                                            titleTop + row.titleHeight);
+                const float hintTop = titleTop + row.titleHeight + kTitleHintGap;
+                row.hintRect = D2D1::RectF(labelX, hintTop, innerRight, hintTop + 30.0f);
+                const float listTop = y + kIdleAppsListTop;
+                const auto& items = sections_.state.cacheItems;
+                row.appItemRects.reserve(items.size());
+                row.appDeleteRects.reserve(items.size());
+                float itemTop = listTop;
+                for (size_t i = 0; i < items.size(); ++i) {
+                    if (i > 0 && items[i].protectedAsset && !items[i - 1].protectedAsset)
+                        itemTop += kCacheProtectedGap;
+                    const float actionLeft = innerRight - kPluginActionW - 12.0f;
+                    row.appItemRects.push_back(
+                        D2D1::RectF(innerX, itemTop, innerRight, itemTop + 44.0f));
+                    row.appDeleteRects.push_back(
+                        D2D1::RectF(actionLeft, itemTop + 7.0f, innerRight - 12.0f,
+                                    itemTop + 37.0f));
+                    itemTop += kIdleAppItemH;
+                }
+                y += rowH + row.gapAfter;
+                continue;
+            }
             if (row.id == kIdGenericSmtcApps || row.id == kIdCustomLocalLyricsPlayers ||
                 row.id == kIdAiTrackMatchFirstPlayers || row.id == kIdPlayerOpenRules ||
                 row.id == kIdPlaybackPriority) {
@@ -2431,6 +2457,8 @@ struct SettingsDialog::Impl {
         groupBanners.clear();
         layout();
         revealActiveNavItem();
+        if (activePage == kPerformancePage && sections_.actions.onRefreshCacheUsage)
+            sections_.actions.onRefreshCacheUsage();
         if (hwnd)
             surface.invalidate();
     }
@@ -2605,6 +2633,7 @@ struct SettingsDialog::Impl {
         };
         ctx.hoverAmount = hoverAmount();
         ctx.plugins = sections_.state.plugins;
+        ctx.cacheItems = sections_.state.cacheItems;
         ctx.playerOpenRules = sections_.state.playerOpenRules;
         ctx.playbackPriorities = sections_.state.playbackPriorities;
         ctx.leaveId = leaveId;
@@ -2957,6 +2986,10 @@ struct SettingsDialog::Impl {
                 row_painters::drawPluginList(painter, rowCtx, row);
                 continue;
             }
+            if (row.id == kIdCacheList) {
+                row_painters::drawCacheList(painter, rowCtx, row);
+                continue;
+            }
             if (row.kind == ControlKind::AppList) {
                 row_painters::drawAppList(painter, rowCtx, row);
                 continue;
@@ -3198,6 +3231,19 @@ struct SettingsDialog::Impl {
                             return 0;
                         if (option)
                             *option = kPluginToggleOptionBase + static_cast<int>(i);
+                        return row.id;
+                    }
+                }
+                continue;
+            }
+            if (row.id == kIdCacheList) {
+                const auto& items = sections_.state.cacheItems;
+                for (size_t i = 0; i < items.size(); ++i) {
+                    if (i < row.appDeleteRects.size() && contains(row.appDeleteRects[i], x, y)) {
+                        if (!cacheItemActionEnabled(items[i]))
+                            return 0;
+                        if (option)
+                            *option = static_cast<int>(i);
                         return row.id;
                     }
                 }

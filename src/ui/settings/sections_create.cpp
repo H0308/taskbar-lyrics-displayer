@@ -634,7 +634,18 @@ void SettingsSections::createPerformanceRows() {
              {L"低渲染", L"完全停止", L"极简"}, std::clamp(state.fullscreenRenderMode, 0, 2),
              state.fullscreenRenderModeEnabled, kRowH);
     addHeader(kPerformancePage, L"存储");
-    addButton(kPerformancePage, kIdCacheCleanup, L"清除缓存", L"", L"选择内容…", kRowTallH);
+    addRadio(kPerformancePage, kIdMediaCacheLimit, L"媒体缓存上限",
+             L"在线歌词与专辑封面按最近使用自动淘汰，总上限按比例分配给封面与歌词。",
+             {L"50 MB", L"100 MB", L"200 MB", L"500 MB", L"不限制"},
+             mediaCacheLimitOptionIndex(state.mediaCacheLimitMb), true, kRowTallH);
+    addRadio(kPerformancePage, kIdAiCacheLimit, L"AI 缓存上限",
+             L"翻译、彩蛋、宠物与识别等 AI 缓存按最近使用自动淘汰，并限制单类小文件总数。",
+             {L"20 MB", L"50 MB", L"100 MB", L"200 MB", L"不限制"},
+             aiCacheLimitOptionIndex(state.aiCacheLimitMb), true, kRowTallH);
+    addButton(kPerformancePage, kIdCacheCleanup, L"一键清理缓存", L"", L"一键清理", kRowTallH);
+    addRow(kPerformancePage, kIdCacheList, ControlKind::AppList, L"分类缓存管理",
+           L"按类别查看占用并单独清理，当前正在显示的歌词、封面与空闲内容不受影响。", 0.0f,
+           kRowTallH);
     updateCacheCleanupRow();
 }
 
