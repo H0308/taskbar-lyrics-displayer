@@ -773,7 +773,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     bool dragPreviewLayoutVertical_ = false;
     float dragPreviewTextWidth_ = 0.0f;
     float dragPreviewTextHeight_ = 0.0f;
-    float dragPreviewScrollOffset_ = 0.0f;
+    taskbar_detail::MarqueeState dragPreviewScroll_;
     ULONGLONG dragPreviewScrollTickMs_ = 0;
     bool dragPreviewScrollAnimating_ = false;
     bool immersiveYieldArmed_ = false;
@@ -863,9 +863,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     VerticalLyricColumns outgoingVerticalLyricColumns_;
     float outgoingLyricBlockHeight_ = 0.0f;
     float outgoingLyricScrollOffset_ = 0.0f;
+    bool outgoingLyricDualCopy_ = false;
     float outgoingSecondaryWidth_ = 0.0f;
     float outgoingSecondaryHeight_ = 0.0f;
     float outgoingSecondaryScrollOffset_ = 0.0f;
+    bool outgoingSecondaryDualCopy_ = false;
     float outgoingNextLyricWidth_ = 0.0f;
     float outgoingNextLyricHeight_ = 0.0f;
     float nextLyricWidth_ = 0.0f;
@@ -3084,34 +3086,35 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 drawScrollingText(text.outgoingLyricLayout_.Get(), outgoingLyricWidth_,
                                   outgoingLyricHeight_, areaW, areaX, outgoingY + oldShift,
                                   outgoingLyricScrollOffset_, primaryBrush, outline, glow, nullptr,
-                                  0.0f, 1.0f - sample.fadeOut, LyricAlignment::Center);
+                                  0.0f, 1.0f - sample.fadeOut, LyricAlignment::Center,
+                                  !outgoingLyricDualCopy_);
                 if (text.outgoingSecondaryLayout_.Get())
                     drawScrollingText(text.outgoingSecondaryLayout_.Get(), outgoingSecondaryWidth_,
                                       outgoingSecondaryHeight_, areaW, areaX,
                                       outgoingY + outgoingLyricHeight_ + outgoingGap + oldShift,
                                       outgoingSecondaryScrollOffset_, secondaryTextBrush(), nullptr,
                                       nullptr, nullptr, 0.0f, 1.0f - sample.fadeOut,
-                                      LyricAlignment::Center);
+                                      LyricAlignment::Center, !outgoingSecondaryDualCopy_);
             }
             drawScrollingText(text.lyricLayout_.Get(), lyricWidth_, lyricHeight_, areaW, areaX,
                               lyricY + newShift, scroll_.lyric(), baseBrush, outline, glow,
-                              karaokeBrush, progX, sample.fadeIn, LyricAlignment::Center);
+                              karaokeBrush, progX, sample.fadeIn, LyricAlignment::Center, true);
             if (text.secondaryLayout_.Get())
                 drawScrollingText(text.secondaryLayout_.Get(), secondaryWidth_, secondaryHeight_,
                                   areaW, areaX, lyricY + lyricHeight_ + secondaryGap + newShift,
                                   scroll_.secondary(), secondaryTextBrush(), nullptr, nullptr,
-                                  nullptr, 0.0f, sample.fadeIn, LyricAlignment::Center);
+                                  nullptr, 0.0f, sample.fadeIn, LyricAlignment::Center, true);
             return;
         }
         drawScrollingText(text.lyricLayout_.Get(), lyricWidth_, lyricHeight_, areaW, areaX, lyricY,
                           scroll_.lyric(), baseBrush, outline, glow, karaokeBrush, progX, 1.0f,
-                          LyricAlignment::Center);
+                          LyricAlignment::Center, !scroll_.lyricDualCopy());
         // 翻译/罗马音只作整行附属文本，不参与逐字裁剪、描边或光晕。
         if (text.secondaryLayout_.Get())
             drawScrollingText(text.secondaryLayout_.Get(), secondaryWidth_, secondaryHeight_, areaW,
                               areaX, lyricY + lyricHeight_ + secondaryGap, scroll_.secondary(),
                               secondaryTextBrush(), nullptr, nullptr, nullptr, 0.0f, 1.0f,
-                              LyricAlignment::Center);
+                              LyricAlignment::Center, !scroll_.secondaryDualCopy());
     }
 
     // 歌词面板：内容按投影前的尺寸画在交换链中央，倾斜由根视觉的 3D 变换完成。
@@ -3234,7 +3237,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                   lyricHeight_, layout.lyricWidth, layout.lyricX,
                                   centerY - lyricHeight_ * 0.5f, scroll_.lyric(), primaryBrush,
                                   outline, glow, nullptr, 0.0f,
-                                  interlude.active ? interlude.textOpacity : 1.0f, alignment);
+                                  interlude.active ? interlude.textOpacity : 1.0f, alignment,
+                                  !scroll_.lyricDualCopy());
             }
             if (interlude.active) {
                 drawInterludeIndicator(rt,
@@ -3404,12 +3408,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                           layout.lyricX, top, scroll_.lyric(),
                           karaoke ? static_cast<ID2D1Brush*>(brushLyricDim_.Get()) : primaryBrush,
                           outline, glow, karaoke ? brushLyric_.Get() : nullptr,
-                          karaoke ? karaokeFillX() : 0.0f, style.opacity, alignment);
+                          karaoke ? karaokeFillX() : 0.0f, style.opacity, alignment,
+                          !scroll_.lyricDualCopy());
         if (hasSecondary)
             drawScrollingText(text.secondaryLayout_.Get(), secondaryWidth_, secondaryHeight_,
                               layout.lyricWidth, layout.lyricX, top + lyricHeight_ + secondaryGap,
                               scroll_.secondary(), secondaryTextBrush(), nullptr, nullptr, nullptr,
-                              0.0f, style.opacity, alignment);
+                              0.0f, style.opacity, alignment, !scroll_.secondaryDualCopy());
         rt->SetTransform(previous);
     }
 
@@ -4127,7 +4132,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
 
         dragVertical_ = vertical;
-        dragPreviewScrollOffset_ = 0.0f;
+        dragPreviewScroll_.reset();
         dragPreviewScrollTickMs_ = monotonicNowMs();
         dragPreviewScrollAnimating_ = false;
         drag_.begin(preview, initialIdx, grabOffset);
@@ -4172,7 +4177,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const TaskbarAnchorSpec committedSpec =
             hasCommitted ? dragAnchors_[static_cast<size_t>(committedIdx)].spec : anchor_;
         dragAnchors_.clear();
-        dragPreviewScrollOffset_ = 0.0f;
+        dragPreviewScroll_.reset();
         dragPreviewScrollTickMs_ = 0;
         dragPreviewScrollAnimating_ = false;
         drag_.end();
@@ -6977,7 +6982,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         probeReady_ = false;
         placementProbe_.clearResult();
         dragAnchors_.clear();
-        dragPreviewScrollOffset_ = 0.0f;
+        dragPreviewScroll_.reset();
         dragPreviewScrollTickMs_ = 0;
         dragPreviewScrollAnimating_ = false;
         drag_.end();
@@ -7549,7 +7554,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         outgoingSecondaryHeight_ = 0.0f;
         outgoingLyricBlockHeight_ = 0.0f;
         outgoingLyricScrollOffset_ = 0.0f;
+        outgoingLyricDualCopy_ = false;
         outgoingSecondaryScrollOffset_ = 0.0f;
+        outgoingSecondaryDualCopy_ = false;
         outgoingNextLyricWidth_ = 0.0f;
         outgoingNextLyricHeight_ = 0.0f;
     }
@@ -7720,7 +7727,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 // 保留旧行离场前的滚动位置。新布局后面会把 scroll_.lyric() 重置为 0，
                 // 不能让旧的超长歌词因此在转场第一帧跳回开头。
                 const float outgoingLyricOffset = scroll_.lyric();
+                const bool outgoingLyricDualCopy = scroll_.lyricDualCopy();
                 const float outgoingSecondaryOffset = scroll_.secondary();
+                const bool outgoingSecondaryDualCopy = scroll_.secondaryDualCopy();
                 const bool outgoingDoubleLine = lyricLayoutDoubleLine_;
                 typesetter_.retainCurrentForTransition(outgoingDoubleLine);
                 outgoingLyricEffectLine_ = lyricEffectLayoutLine_;
@@ -7731,13 +7740,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 outgoingVerticalLyricRotated_ = verticalLyricRotated_;
                 outgoingVerticalLyricColumns_ = verticalLyricColumns_;
                 outgoingLyricScrollOffset_ = outgoingLyricOffset;
+                outgoingLyricDualCopy_ = outgoingLyricDualCopy;
                 transition_.setOutgoingDoubleLine(outgoingDoubleLine);
                 outgoingSecondaryWidth_ = outgoingDoubleLine ? 0.0f : secondaryWidth_;
                 outgoingSecondaryHeight_ = outgoingDoubleLine ? 0.0f : secondaryHeight_;
                 outgoingNextLyricWidth_ = outgoingDoubleLine ? nextLyricWidth_ : 0.0f;
                 outgoingNextLyricHeight_ = outgoingDoubleLine ? nextLyricHeight_ : 0.0f;
-                if (!outgoingDoubleLine)
+                if (!outgoingDoubleLine) {
                     outgoingSecondaryScrollOffset_ = outgoingSecondaryOffset;
+                    outgoingSecondaryDualCopy_ = outgoingSecondaryDualCopy;
+                }
                 const float outgoingPreviewH =
                     outgoingDoubleLine ? typesetter_.resources().outgoingNextLyricLayout_.Get()
                                              ? kLyricPreviewGap + outgoingNextLyricHeight_
@@ -8518,7 +8530,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawScrollingText(typesetter_.resources().artistLayout_.Get(), artistWidth_,
                               artistHeight_, infoW, infoX, subtitleY, scroll_.artist(),
                               brushDim_.Get(), nullptr, nullptr, nullptr, 0.0f, 1.0f,
-                              songInfoTextAlignment(), false, kTextPadding, true, kTextPadding);
+                              songInfoTextAlignment(), !scroll_.artistDualCopy(), kTextPadding,
+                              kTextPadding);
         }
     }
 
@@ -8536,8 +8549,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_, titleHeight_,
                           infoW, infoX, infoY, scroll_.title(), brushText_.Get(), nullptr, nullptr,
-                          nullptr, 0.0f, 1.0f, songInfoTextAlignment(), false, kTextPadding, true,
-                          kTextPadding);
+                          nullptr, 0.0f, 1.0f, songInfoTextAlignment(), !scroll_.titleDualCopy(),
+                          kTextPadding, kTextPadding);
         if (subtitle)
             drawSongInfoSubtitle(infoX, infoW, infoY + titleHeight_ + infoGap);
     }
@@ -8552,8 +8565,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         drawScrollingText(typesetter_.resources().titleLayout_.Get(), titleWidth_, titleHeight_,
                           areaW, areaX, y, scroll_.title(), brushText_.Get(), nullptr, nullptr,
-                          nullptr, 0.0f, 1.0f, songInfoTextAlignment(), false, kTextPadding, true,
-                          kTextPadding, immersiveLyricCenterX());
+                          nullptr, 0.0f, 1.0f, songInfoTextAlignment(), !scroll_.titleDualCopy(),
+                          kTextPadding, kTextPadding, immersiveLyricCenterX());
     }
 
     void drawVolumeButton(const D2D1_POINT_2F& c, float r) {
@@ -9622,14 +9635,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                            ID2D1Brush* karaokeBrush = nullptr, float karaokeX = 0.0f,
                            float opacity = 1.0f, LyricAlignment alignment = LyricAlignment::Center,
                            bool singleCopy = false, float rightExtend = 0.0f,
-                           bool constantEdgeFade = false, float leftFadeDip = 0.0f,
-                           float centerAnchor = -1.0f) {
+                           float leftFadeDip = 0.0f, float centerAnchor = -1.0f) {
         const auto context = lyricTextContext(layout);
         lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
         lyricTextRenderer_.drawScrollingText(context, layout, textW, textH, areaW, x, y, offset,
                                              brush, outline, glow, karaokeBrush, karaokeX, opacity,
-                                             alignment, singleCopy, rightExtend, constantEdgeFade,
-                                             leftFadeDip, centerAnchor);
+                                             alignment, singleCopy, rightExtend, leftFadeDip,
+                                             centerAnchor);
         if (lyricEffectsRenderer_.consumeRedraw())
             requestFrame();
     }
@@ -9640,16 +9652,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         ID2D1Brush* karaokeBrush = nullptr, float karaokeX = 0.0f, float opacity = 1.0f,
         LyricAlignment alignment = LyricAlignment::Center, bool singleCopy = false,
         bool rotated = false, float topExtend = 0.0f, float bottomExtend = 0.0f,
-        bool constantEdgeFade = false, bool skipSlotClip = false, float slotY = -1.0f,
-        int effectLine = -1, float effectRangeStart = 0.0f, float effectRangeSize = 1.0f,
-        float effectProgress = -1.0f) {
+        bool skipSlotClip = false, float slotY = -1.0f, int effectLine = -1,
+        float effectRangeStart = 0.0f, float effectRangeSize = 1.0f, float effectProgress = -1.0f,
+        bool scrollUp = false) {
         const auto context = lyricTextContext(layout);
         lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
         lyricTextRenderer_.drawVerticalScrollingText(
             context, layout, textW, textH, areaH, x, y, offset, brush, outline, glow, karaokeBrush,
             karaokeX, opacity, alignment, singleCopy, rotated, topExtend, bottomExtend,
-            constantEdgeFade, skipSlotClip, slotY, effectLine, effectRangeStart, effectRangeSize,
-            effectProgress);
+            skipSlotClip, slotY, effectLine, effectRangeStart, effectRangeSize, effectProgress,
+            scrollUp);
         if (lyricEffectsRenderer_.consumeRedraw())
             requestFrame();
     }
@@ -9660,14 +9672,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                 ID2D1Brush* karaokeBrush = nullptr, float karaokeProgress = 0.0f,
                                 float opacity = 1.0f, bool singleCopy = false,
                                 float topExtend = 0.0f, float bottomExtend = 0.0f,
-                                bool constantEdgeFade = false, float slotY = -1.0f,
-                                float railX = 0.0f, bool scrollUp = false) {
+                                float slotY = -1.0f, float railX = 0.0f, bool scrollUp = false) {
         const auto context = lyricTextContext(nullptr);
         lyricEffectsRenderer_.setContext(lyricEffectsContext(drawTarget()));
         lyricTextRenderer_.drawVerticalLyricParts(
             context, parts, blockH, areaH, railW, y, offset, brush, outline, glow, karaokeBrush,
-            karaokeProgress, opacity, singleCopy, topExtend, bottomExtend, constantEdgeFade, slotY,
-            railX, scrollUp);
+            karaokeProgress, opacity, singleCopy, topExtend, bottomExtend, slotY, railX, scrollUp);
         if (lyricEffectsRenderer_.consumeRedraw())
             requestFrame();
     }
@@ -9701,10 +9711,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         auto drawLine = [&](IDWriteTextLayout* textLayout,
                             const std::vector<VerticalLyricPart>* parts, float textW, float textH,
-                            const VerticalLyricColumns& columns,
-                            float y, float offset, ID2D1Brush* brush, float opacity,
-                            bool singleCopy, bool rotated, ID2D1Brush* outline, ID2D1Brush* glow,
-                            ID2D1Brush* karaokeBrush, float karaokeProgress, bool constantFade) {
+                            const VerticalLyricColumns& columns, float y, float offset,
+                            ID2D1Brush* brush, float opacity, bool singleCopy, bool rotated,
+                            ID2D1Brush* outline, ID2D1Brush* glow, ID2D1Brush* karaokeBrush,
+                            float karaokeProgress) {
             // 滚入侧借位宽度：与竖排各区间距一致（封面与歌词间、歌词与底部/控件间
             // 均为 6 dip 或窗口边缘内边距），渐隐带不外溢到封面/控件上。
             // slotY 始终传歌词槽顶：转场期间 y 随动画移动，但裁剪/渐隐锚定歌词槽
@@ -9715,8 +9725,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (parts && !parts->empty()) {
                 drawVerticalLyricParts(*parts, textH, areaH, railW, y, offset, brush, outline,
                                        glow, karaokeBrush, karaokeProgress, opacity, singleCopy,
-                                       kVerticalLyricGap, kVerticalLyricGap, constantFade,
-                                       layout.lyricY, columns.primaryX, columns.primaryScrollUp);
+                                       kVerticalLyricGap, kVerticalLyricGap, layout.lyricY,
+                                       columns.primaryX, columns.primaryScrollUp);
                 return;
             }
             // 旋转英文的实际横向宽度通常小于任务栏槽宽，单独居中，避免整句贴在
@@ -9725,7 +9735,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawVerticalScrollingText(textLayout, textW, textH, areaH, textX, y, offset, brush,
                                       outline, glow, karaokeBrush, karaokeProgress, opacity,
                                       alignment, singleCopy, rotated, kVerticalLyricGap,
-                                      kVerticalLyricGap, constantFade, false, layout.lyricY);
+                                      kVerticalLyricGap, false, layout.lyricY);
         };
 
         const auto drawSecondary = [&](const std::vector<VerticalLyricPart>& parts,
@@ -9736,7 +9746,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawVerticalLyricParts(parts, columns.secondaryHeight, areaH, columns.secondaryWidth,
                                    y, offset, secondaryTextBrush(), nullptr, nullptr, nullptr,
                                    0.0f, opacity, singleCopy, kVerticalLyricGap, kVerticalLyricGap,
-                                   false, layout.lyricY, columns.secondaryX, true);
+                                   layout.lyricY, columns.secondaryX, true);
         };
 
         auto verticalKaraokeProgress = [&](float karaokeX) {
@@ -9761,13 +9771,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 drawLine(typesetter_.resources().outgoingVerticalLyricLayout_.Get(),
                          &typesetter_.resources().outgoingVerticalLyricParts_,
                          outgoingVerticalLyricWidth_, outgoingVerticalLyricHeight_,
-                         outgoingVerticalLyricColumns_, oldY,
-                         outgoingLyricScrollOffset_, outgoingBrush, 1.0f - transition.fadeOut, true,
-                         outgoingVerticalLyricRotated_, outgoingOutline, outgoingGlow, nullptr, 0.0f,
-                         outgoingIdleScene);
+                         outgoingVerticalLyricColumns_, oldY, outgoingLyricScrollOffset_,
+                         outgoingBrush, 1.0f - transition.fadeOut, !outgoingLyricDualCopy_,
+                         outgoingVerticalLyricRotated_, outgoingOutline, outgoingGlow, nullptr,
+                         0.0f);
                 drawSecondary(typesetter_.resources().outgoingVerticalSecondaryParts_,
                               outgoingVerticalLyricColumns_, oldY, outgoingSecondaryScrollOffset_,
-                              1.0f - transition.fadeOut, false);
+                              1.0f - transition.fadeOut, !outgoingSecondaryDualCopy_);
             }
 
             const bool incomingKaraoke = !idleScene && karaokeFillActive();
@@ -9779,7 +9789,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                      : primaryBrush,
                      transition.fadeIn, true, verticalLyricRotated_, effectOutline, effectGlow,
                      incomingKaraoke ? static_cast<ID2D1Brush*>(brushLyric_.Get()) : nullptr,
-                     verticalKaraokeProgress(incomingKaraokeX), idleScene);
+                     verticalKaraokeProgress(incomingKaraokeX));
             drawSecondary(typesetter_.resources().verticalSecondaryParts_, verticalLyricColumns_,
                           newY, scroll_.secondary(), transition.fadeIn, true);
         } else if (typesetter_.resources().verticalLyricLayout_.Get() ||
@@ -9793,11 +9803,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                          &typesetter_.resources().verticalLyricParts_, verticalLyricWidth_,
                          verticalLyricHeight_, verticalLyricColumns_, layout.lyricY, scroll_.lyric(),
                          karaoke ? static_cast<ID2D1Brush*>(brushLyricDim_.Get()) : primaryBrush,
-                         textAlpha, false, verticalLyricRotated_, effectOutline, effectGlow,
+                         textAlpha, !scroll_.lyricDualCopy(), verticalLyricRotated_, effectOutline,
+                         effectGlow,
                          karaoke ? static_cast<ID2D1Brush*>(brushLyric_.Get()) : nullptr,
-                         verticalKaraokeProgress(karaokeX), idleScene);
+                         verticalKaraokeProgress(karaokeX));
                 drawSecondary(typesetter_.resources().verticalSecondaryParts_, verticalLyricColumns_,
-                              layout.lyricY, scroll_.secondary(), textAlpha, false);
+                              layout.lyricY, scroll_.secondary(), textAlpha,
+                              !scroll_.secondaryDualCopy());
             }
             if (interlude.active) {
                 const float railW = verticalLyricColumns_.hasSecondary() ||
@@ -9838,11 +9850,21 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 ? kTextPadding
                 : 0.0f;
         const float centerAnchor = immersiveLyricCenterX();
-        // 每日一言与歌曲信息同属内容确定的无限循环跑马灯，是否滚动在内容确定时
-        // 已知，渐隐恒定保持，避免每轮循环绕回时左缘渐隐消失再出现
+        const auto& resources = typesetter_.resources();
+        bool layoutDualCopy = false;
+        if (!singleCopy) {
+            if (layout == resources.lyricLayout_.Get())
+                layoutDualCopy = scroll_.lyricDualCopy();
+            else if (layout == resources.secondaryLayout_.Get())
+                layoutDualCopy = scroll_.secondaryDualCopy();
+            else if (layout == resources.outgoingLyricLayout_.Get())
+                layoutDualCopy = outgoingLyricDualCopy_;
+            else if (layout == resources.outgoingSecondaryLayout_.Get())
+                layoutDualCopy = outgoingSecondaryDualCopy_;
+        }
         drawScrollingText(layout, textW, textH, areaW, x, y, offset, brush, outline, glow,
-                          karaokeBrush, karaokeX, opacity, alignment, singleCopy, kTextPadding,
-                          scene_ == DisplayScene::Idle, leftFadeDip, centerAnchor);
+                          karaokeBrush, karaokeX, opacity, alignment, !layoutDualCopy, kTextPadding,
+                          leftFadeDip, centerAnchor);
     }
 
     void drawLyricScrollingText(IDWriteTextLayout* layout, float textW, float textH, float areaW,
@@ -10850,18 +10872,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (infoHeight > 0.0f) {
             const float gap = artistWidth_ > 0.0f ? taskbar_detail::kSongInfoLineGap : 0.0f;
             const float left = (layout.w - titleWidth_ - gap - artistWidth_) * 0.5f;
-            const auto drawColumn = [&](const auto& parts, float width, float height, float x, float offset,
-                                        ID2D1Brush* brush) {
+            const auto drawColumn = [&](const auto& parts, float width, float height, float x,
+                                        float offset, bool dualCopy, ID2D1Brush* brush) {
                 const float y = layout.songInfo.top + std::max(0.0f, infoHeight - height) * 0.5f;
-                drawVerticalLyricParts(parts, height, infoHeight, width, y,
-                                      offset, brush, nullptr, nullptr, nullptr, 0.0f, 1.0f, false,
-                                      0.0f, kTextPadding, true, layout.songInfo.top, x, true);
+                drawVerticalLyricParts(parts, height, infoHeight, width, y, offset, brush, nullptr,
+                                       nullptr, nullptr, 0.0f, 1.0f, !dualCopy, 0.0f, kTextPadding,
+                                       layout.songInfo.top, x, true);
             };
             const auto& text = typesetter_.resources();
-            drawColumn(text.verticalTitleParts_, titleWidth_, titleHeight_, left + artistWidth_ + gap, scroll_.title(),
-                       brushText_.Get());
+            drawColumn(text.verticalTitleParts_, titleWidth_, titleHeight_, left + artistWidth_ + gap,
+                       scroll_.title(), scroll_.titleDualCopy(), brushText_.Get());
             drawColumn(text.verticalArtistParts_, artistWidth_, artistHeight_, left, scroll_.artist(),
-                       brushDim_.Get());
+                       scroll_.artistDualCopy(), brushDim_.Get());
             if (lyricAreaVisible_ || layout.showControls)
                 drawSongInfoDivider(layout.lyricY - kSongInfoLyricGap, layout.w, kSongInfoLyricGap,
                                     true);
@@ -10874,8 +10896,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drawVerticalLyricParts(typesetter_.resources().verticalTitleParts_, titleHeight_,
                                    layout.lyricBottom - layout.lyricY, info.infoWidth,
                                    layout.lyricY, scroll_.title(), brushText_.Get(), nullptr,
-                                   nullptr, nullptr, 0.0f, 1.0f, false, kVerticalLyricGap,
-                                   kVerticalLyricGap, true, layout.lyricY, info.infoX, true);
+                                   nullptr, nullptr, 0.0f, 1.0f, !scroll_.titleDualCopy(),
+                                   kVerticalLyricGap, kVerticalLyricGap, layout.lyricY, info.infoX,
+                                   true);
         }
 
         if (layout.showControls) {
@@ -10965,8 +10988,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const float areaH = textRect.bottom - textRect.top;
         const bool vertical = isVerticalTaskbar();
         if (ensureDragPreviewLayout(vertical, areaW)) {
-            constexpr float kDragPreviewScrollSpeed = 24.0f;
-            constexpr float kDragPreviewLoopGap = 20.0f;
+            constexpr float kDragPreviewScrollSpeed = 26.0f;
+            constexpr float kDragPreviewLoopGap = kTextPadding * 2.0f;
             const ULONGLONG now = monotonicNowMs();
             const float dt =
                 dragPreviewScrollTickMs_ != 0 && now > dragPreviewScrollTickMs_
@@ -10976,43 +10999,40 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
             const float extent = vertical ? dragPreviewTextHeight_ : dragPreviewTextWidth_;
             const float area = vertical ? areaH : areaW;
+            taskbar_detail::MarqueeConfig dragCfg;
+            dragCfg.speed = kDragPreviewScrollSpeed;
+            dragCfg.returnSpeedScale = 1.35f;
+            dragCfg.holdStartSec = 0.55f;
+            dragCfg.holdEndSec = 0.75f;
+            dragCfg.rampSec = 0.4f;
+            dragCfg.loopGap = kDragPreviewLoopGap;
+            dragCfg.loopRatioThreshold = vertical ? 100.0f : 2.5f;
+            dragCfg.mode = taskbar_detail::MarqueeMode::Auto;
             const bool wasAnimating = dragPreviewScrollAnimating_;
-            dragPreviewScrollAnimating_ =
-                area > 0.0f &&
-                taskbar_detail::advanceMarquee(extent, area, kDragPreviewScrollSpeed, dt,
-                                               kDragPreviewLoopGap, clientAnimations_,
-                                               dragPreviewScrollOffset_);
+            const auto dragStep =
+                dragPreviewScroll_.advance(extent, area, dt, clientAnimations_, dragCfg);
+            dragPreviewScrollAnimating_ = area > 0.0f && dragStep.active;
             if (dragPreviewScrollAnimating_ != wasAnimating)
                 refreshFrameTimer();
 
-            rt->PushAxisAlignedClip(textRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            if (extent <= area || !clientAnimations_) {
-                const float drawX =
-                    vertical ? textRect.left
-                             : textRect.left + (areaW - dragPreviewTextWidth_) * 0.5f;
-                const float drawY = textRect.top + (areaH - dragPreviewTextHeight_) * 0.5f;
-                rt->DrawTextLayout(D2D1::Point2F(drawX, drawY), dragPreviewLayout_.Get(),
-                                   brushText_.Get());
+            if (vertical) {
+                const float drawY =
+                    extent <= area ? textRect.top + (areaH - dragPreviewTextHeight_) * 0.5f
+                                   : textRect.top;
+                drawVerticalScrollingText(dragPreviewLayout_.Get(), dragPreviewTextWidth_,
+                                          dragPreviewTextHeight_, areaH, textRect.left, drawY,
+                                          -dragPreviewScroll_.offset(), brushText_.Get(), nullptr,
+                                          nullptr, nullptr, 0.0f, 1.0f, LyricAlignment::Center,
+                                          true, false, 0.0f, 0.0f, false, textRect.top, -1, 0.0f,
+                                          1.0f, -1.0f, true);
             } else {
-                const float loop = extent + kDragPreviewLoopGap;
-                if (vertical) {
-                    const float y0 = textRect.top - dragPreviewScrollOffset_;
-                    rt->DrawTextLayout(D2D1::Point2F(textRect.left, y0), dragPreviewLayout_.Get(),
-                                       brushText_.Get());
-                    if (y0 + loop < textRect.bottom)
-                        rt->DrawTextLayout(D2D1::Point2F(textRect.left, y0 + loop),
-                                           dragPreviewLayout_.Get(), brushText_.Get());
-                } else {
-                    const float drawY = textRect.top + (areaH - dragPreviewTextHeight_) * 0.5f;
-                    const float x0 = textRect.left - dragPreviewScrollOffset_;
-                    rt->DrawTextLayout(D2D1::Point2F(x0, drawY), dragPreviewLayout_.Get(),
-                                       brushText_.Get());
-                    if (x0 + loop < textRect.right)
-                        rt->DrawTextLayout(D2D1::Point2F(x0 + loop, drawY),
-                                           dragPreviewLayout_.Get(), brushText_.Get());
-                }
+                const float drawY = textRect.top + (areaH - dragPreviewTextHeight_) * 0.5f;
+                drawScrollingText(dragPreviewLayout_.Get(), dragPreviewTextWidth_,
+                                  dragPreviewTextHeight_, areaW, textRect.left, drawY,
+                                  dragPreviewScroll_.offset(), brushText_.Get(), nullptr, nullptr,
+                                  nullptr, 0.0f, 1.0f, LyricAlignment::Center,
+                                  !dragPreviewScroll_.dualCopy());
             }
-            rt->PopAxisAlignedClip();
         } else if (vertical) {
             constexpr wchar_t verticalText[] = L"松\n手\n固\n定\n到\n这\n里";
             rt->DrawTextW(verticalText, _countof(verticalText) - 1,
@@ -12208,6 +12228,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             processPlacementProbe();
         }
         updateScroll();
+        refreshFrameTimer();
         if (!isAppBarView() && refreshImmersiveClockText())
             requestFrame();
         const bool statusCycleCallbackHandled = scroll_.consumeCompleted();

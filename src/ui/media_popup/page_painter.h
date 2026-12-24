@@ -31,9 +31,8 @@ struct PagePaintResources {
     ID2D1SolidColorBrush* brushTaskPriorityMedium;
     ID2D1SolidColorBrush* brushTaskPriorityLow;
     ID2D1SolidColorBrush* brushTaskPriorityNone;
-    ID2D1LinearGradientBrush* brushMediaTextEdgeFade;
-    ID2D1LinearGradientBrush* brushIdleTextEdgeFade;
-    ID2D1Layer* textEdgeFadeLayer;
+    ID2D1LinearGradientBrush* brushTextEdgeFadeStart;
+    ID2D1LinearGradientBrush* brushTextEdgeFadeEnd;
     IDWriteTextFormat* fmtSource;
     IDWriteTextFormat* fmtTimeRight;
     IDWriteTextFormat* fmtTitle;
@@ -63,7 +62,9 @@ struct PagePaintMedia {
     float artistWidth;
     float artistHeight;
     float titleScrollOffset;
+    bool titleScrollDualCopy;
     float artistScrollOffset;
+    bool artistScrollDualCopy;
 };
 struct PagePaintIdle {
     const media_popup_detail::QuickExpansion& quickExpansion;
@@ -76,11 +77,14 @@ struct PagePaintIdle {
     float idleQuoteSourceWidth;
     float idleQuoteSourceHeight;
     float idleQuoteScrollOffset;
+    bool idleQuoteScrollDualCopy;
     float idleQuoteSourceScrollOffset;
+    bool idleQuoteSourceScrollDualCopy;
     IDWriteTextLayout* idleTaskTitleLayout;
     float idleTaskTitleWidth;
     float idleTaskTitleHeight;
     float idleTaskTitleScrollOffset;
+    bool idleTaskTitleScrollDualCopy;
 };
 struct PagePaintInteraction {
     int hoverButton;
@@ -142,8 +146,8 @@ void drawText(ID2D1DeviceContext* rt, const std::wstring& text, IDWriteTextForma
               const D2D1_RECT_F& rect, ID2D1Brush* brush);
 void drawScrollingText(const PagePaintContext& context, ID2D1DeviceContext* rt,
                        IDWriteTextLayout* layout, float textWidth, float textHeight,
-                       const D2D1_RECT_F& rect, float offset, ID2D1Brush* brush,
-                       ID2D1Brush* edgeFadeBrush, bool antialiasClip = false);
+                       const D2D1_RECT_F& rect, float offset, bool dualCopy, ID2D1Brush* brush,
+                       bool antialiasClip = false);
 void drawChevron(ID2D1DeviceContext* rt, D2D1_POINT_2F center, float size,
                  ID2D1Brush* brush, bool right = true);
 void drawVerticalChevron(ID2D1DeviceContext* rt, D2D1_POINT_2F center, float size,
@@ -161,8 +165,9 @@ void drawIdleQuickHeader(const PagePaintContext& context, ID2D1DeviceContext* rt
 void drawIdleQuoteText(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                        const IdlePresentation& content, float quoteHeight,
                        IDWriteTextLayout* layout, float textWidth, float textHeight,
-                       float scrollOffset, IDWriteTextLayout* sourceLayout, float sourceWidth,
-                       float sourceHeight, float sourceScrollOffset);
+                       float scrollOffset, bool scrollDualCopy, IDWriteTextLayout* sourceLayout,
+                       float sourceWidth, float sourceHeight, float sourceScrollOffset,
+                       bool sourceScrollDualCopy);
 void drawIdleQuoteUnit(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                        const IdlePresentation& content, bool current);
 void drawIdleCopyButton(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,

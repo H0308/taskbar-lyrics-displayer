@@ -38,12 +38,12 @@ void drawIdleQuickHeader(const PagePaintContext& context, ID2D1DeviceContext* rt
 void drawIdleQuoteText(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                        const IdlePresentation& content, float quoteHeight,
                        IDWriteTextLayout* layout, float textWidth, float textHeight,
-                       float scrollOffset, IDWriteTextLayout* sourceLayout, float sourceWidth,
-                       float sourceHeight, float sourceScrollOffset) {
+                       float scrollOffset, bool scrollDualCopy, IDWriteTextLayout* sourceLayout,
+                       float sourceWidth, float sourceHeight, float sourceScrollOffset,
+                       bool sourceScrollDualCopy) {
     auto& brushText = context.resources.brushText;
     auto& brushSecondary = context.resources.brushSecondary;
     auto& brushDisabled = context.resources.brushDisabled;
-    auto& brushIdleTextEdgeFade = context.resources.brushIdleTextEdgeFade;
     auto& fmtIdleQuote = context.resources.fmtIdleQuote;
     auto& fmtIdleSource = context.resources.fmtIdleSource;
 
@@ -53,7 +53,7 @@ void drawIdleQuoteText(const PagePaintContext& context, ID2D1DeviceContext* rt, 
     const D2D1_RECT_F quoteRect = D2D1::RectF(20.0f, quoteTop, w - 20.0f, quoteTop + quoteHeight);
     if (layout && !content.sentence.empty()) {
         drawScrollingText(context, rt, layout, textWidth, textHeight, quoteRect, scrollOffset,
-                          brushText, brushIdleTextEdgeFade);
+                          scrollDualCopy, brushText);
     } else if (!content.sentence.empty()) {
         drawText(rt, content.sentence, fmtIdleQuote, quoteRect,
                  content.loading ? brushSecondary : brushText);
@@ -68,7 +68,7 @@ void drawIdleQuoteText(const PagePaintContext& context, ID2D1DeviceContext* rt, 
         D2D1::RectF(20.0f, sourceTop, w - 20.0f, sourceTop + kIdleQuoteSourceHeightDip);
     if (sourceLayout && !content.source.empty()) {
         drawScrollingText(context, rt, sourceLayout, sourceWidth, sourceHeight, sourceRect,
-                          sourceScrollOffset, brushSecondary, brushIdleTextEdgeFade);
+                          sourceScrollOffset, sourceScrollDualCopy, brushSecondary);
     } else if (!content.source.empty()) {
         drawText(rt, content.source, fmtIdleSource, sourceRect, brushSecondary);
     }
@@ -98,10 +98,12 @@ void drawIdleQuoteUnit(const PagePaintContext& context, ID2D1DeviceContext* rt, 
                       useCurrentQuoteLayout ? idleQuoteWidth : 0.0f,
                       useCurrentQuoteLayout ? idleQuoteHeight : 0.0f,
                       useCurrentQuoteLayout ? idleQuoteScrollOffset : 0.0f,
+                      useCurrentQuoteLayout && context.idle.idleQuoteScrollDualCopy,
                       useCurrentSourceLayout ? idleQuoteSourceLayout : nullptr,
                       useCurrentSourceLayout ? idleQuoteSourceWidth : 0.0f,
                       useCurrentSourceLayout ? idleQuoteSourceHeight : 0.0f,
-                      useCurrentSourceLayout ? idleQuoteSourceScrollOffset : 0.0f);
+                      useCurrentSourceLayout ? idleQuoteSourceScrollOffset : 0.0f,
+                      useCurrentSourceLayout && context.idle.idleQuoteSourceScrollDualCopy);
 }
 
 void drawIdleCopyButton(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
@@ -407,8 +409,10 @@ void drawIdleTodayTasks(const PagePaintContext& context, ID2D1DeviceContext* rt,
             const bool overflow = titleWidth > titleRect.right - titleRect.left;
             const float offset =
                 overflow && hovered ? context.idle.idleTaskTitleScrollOffset : 0.0f;
+            const bool dualCopy =
+                overflow && hovered && context.idle.idleTaskTitleScrollDualCopy;
             drawScrollingText(context, rt, titleLayout, titleWidth, titleHeight, titleRect, offset,
-                              titleBrush, nullptr, true);
+                              dualCopy, titleBrush, true);
             titleLayout->Release();
         } else {
             drawText(rt, task.title, fmtSource, titleRect, titleBrush);

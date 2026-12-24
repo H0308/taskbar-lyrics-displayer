@@ -1,5 +1,6 @@
 #include "song_toast.h"
 #include "ui/font_sizes.h"
+#include "ui/taskbar/marquee.h"
 
 #include "util/com_release.h"
 #include "graphics/color_contrast.h"
@@ -37,9 +38,9 @@ constexpr UINT kDeviceIdleMs = 5000;
 constexpr UINT kContentAnimationMs = 160;
 constexpr UINT kEnterAnimationMs = 240;
 constexpr UINT kCloseAnimationMs = 180;
-// 超长文字滚动与底边倒计时进度条：约 30fps 重绘
-constexpr UINT kFrameTimerMs = 32;
-constexpr float kScrollSpeedDip = 24.0f;
+// 超长文字滚动与底边倒计时进度条：~60fps 保证加减速曲线顺滑
+constexpr UINT kFrameTimerMs = 16;
+constexpr float kScrollSpeedDip = 26.0f;
 // 悬停移开后至少保留的倒计时余量，避免鼠标刚移开弹窗立刻消失
 constexpr UINT kResumeMinCountdownMs = 1000;
 
@@ -55,7 +56,7 @@ constexpr float kCoverLeftDip = 10.0f;
 constexpr float kCoverTopDip = 13.0f;
 constexpr float kTextLeftDip = 58.0f;
 constexpr float kTextRightPaddingDip = 12.0f;
-constexpr float kTextEdgeFadeDip = 8.0f;
+constexpr float kTextEdgeFadeDip = 12.0f;
 constexpr float kTextGapDip = 2.0f;
 constexpr float kProgressHeightDip = 2.0f;
 constexpr int kControlButtonCount = 3;
@@ -152,7 +153,6 @@ struct SongToast::Impl {
     int cardHeightPx = 0;
     float toastWidthDip = kToastMinWidthDip;
     ULONGLONG contentStartMs = 0;
-    ULONGLONG scrollReadyMs = 0;
     ULONGLONG deviceReleaseAt = 0;
 
     CompositionRenderer renderer;
@@ -168,9 +168,8 @@ struct SongToast::Impl {
     ID2D1Layer* contentLayer = nullptr;
     ID2D1RoundedRectangleGeometry* cardClip = nullptr;
     ID2D1Layer* cardLayer = nullptr;
-    ID2D1LinearGradientBrush* brushTextEdgeFade = nullptr;
-    float textEdgeFadeRightDip = 0.0f;
-    ID2D1Layer* textEdgeFadeLayer = nullptr;
+    ID2D1LinearGradientBrush* brushTextEdgeFadeStart = nullptr;
+    ID2D1LinearGradientBrush* brushTextEdgeFadeEnd = nullptr;
     ID2D1LinearGradientBrush* brushAccentStroke = nullptr;
     bool accentStrokeValid = false;
     COLORREF accentStrokeColor = 0;
@@ -188,8 +187,8 @@ struct SongToast::Impl {
     float titleHeight = 0.0f;
     float artistWidth = 0.0f;
     float artistHeight = 0.0f;
-    float titleScrollOffset = 0.0f;
-    float artistScrollOffset = 0.0f;
+    taskbar_detail::MarqueeState titleScroll;
+    taskbar_detail::MarqueeState artistScroll;
     ULONGLONG scrollTickMs = 0;
     ID2D1Bitmap* coverBmp = nullptr;
     ID2D1Bitmap* sourceIconBmp = nullptr;
@@ -384,8 +383,8 @@ struct SongToast::Impl {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
         clientAnimations = animations != FALSE;
         if (!clientAnimations) {
-            titleScrollOffset = 0.0f;
-            artistScrollOffset = 0.0f;
+            titleScroll.reset();
+            artistScroll.reset();
             scrollTickMs = 0;
         }
     }
@@ -419,39 +418,36 @@ struct SongToast::Impl {
             frameTimerRunning = false;
         }
         if (!overflow || !clientAnimations) {
-            titleScrollOffset = 0.0f;
-            artistScrollOffset = 0.0f;
+            titleScroll.reset();
+            artistScroll.reset();
         }
     }
 
-    void advanceTextScroll() {
+    bool advanceTextScroll() {
         const ULONGLONG now = GetTickCount64();
-        if (now < scrollReadyMs) {
-            scrollTickMs = now;
-            return;
-        }
         if (scrollTickMs == 0) {
             scrollTickMs = now;
-            return;
+            return false;
         }
         const float dt = static_cast<float>(now - scrollTickMs) / 1000.0f;
         scrollTickMs = now;
         if (!clientAnimations)
-            return;
+            return false;
 
         const float areaWidth = textAreaWidth();
-        auto marquee = [&](float textWidth, float& offset) {
-            if (textWidth <= areaWidth) {
-                offset = 0.0f;
-                return;
-            }
-            const float loopWidth = textWidth + kTextScrollPaddingDip * 2.0f;
-            offset = std::fmod(offset + kScrollSpeedDip * std::max(dt, 0.0f), loopWidth);
-            if (offset < 0.0f)
-                offset += loopWidth;
-        };
-        marquee(titleWidth, titleScrollOffset);
-        marquee(artistWidth, artistScrollOffset);
+        taskbar_detail::MarqueeConfig cfg;
+        cfg.speed = kScrollSpeedDip;
+        cfg.returnSpeedScale = 1.35f;
+        cfg.holdStartSec = 0.65f;
+        cfg.holdEndSec = 0.85f;
+        cfg.rampSec = 0.42f;
+        cfg.loopGap = kTextScrollPaddingDip * 2.0f;
+        cfg.loopRatioThreshold = 2.5f;
+        cfg.mode = taskbar_detail::MarqueeMode::Auto;
+
+        const auto titleStep = titleScroll.advance(titleWidth, areaWidth, dt, true, cfg);
+        const auto artistStep = artistScroll.advance(artistWidth, areaWidth, dt, true, cfg);
+        return titleStep.moved || artistStep.moved;
     }
 
     bool createTextFormats() {
@@ -504,9 +500,8 @@ struct SongToast::Impl {
         releaseCom(contentLayer);
         releaseCom(cardClip);
         releaseCom(cardLayer);
-        releaseCom(brushTextEdgeFade);
-        textEdgeFadeRightDip = 0.0f;
-        releaseCom(textEdgeFadeLayer);
+        releaseCom(brushTextEdgeFadeStart);
+        releaseCom(brushTextEdgeFadeEnd);
         releaseCom(brushAccentStroke);
         accentStrokeValid = false;
         media_control::release(controlIcons);
@@ -570,32 +565,28 @@ struct SongToast::Impl {
         brushControl->SetColor(p.controlFill);
     }
 
-    void ensureTextEdgeFadeBrush(ID2D1DeviceContext* rt, float rightDip) {
+    void ensureTextEdgeFadeBrushes(ID2D1DeviceContext* rt) {
         if (!rt)
             return;
-        if (brushTextEdgeFade && std::fabs(textEdgeFadeRightDip - rightDip) < 0.1f)
-            return;
-        releaseCom(brushTextEdgeFade);
-        textEdgeFadeRightDip = 0.0f;
-        const float areaWidth = std::max(1.0f, rightDip - kTextLeftDip);
-        const float fadeStop = std::min(0.5f, kTextEdgeFadeDip / areaWidth);
-        const D2D1_GRADIENT_STOP fadeStops[] = {
-            {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-            {fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-            {1.0f - fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-            {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
+        auto createBrush = [&](const auto& stopSpec, ID2D1LinearGradientBrush** out) {
+            if (*out)
+                return;
+            D2D1_GRADIENT_STOP stops[5];
+            for (size_t i = 0; i < stopSpec.size(); ++i) {
+                stops[i] = {stopSpec[i].position,
+                            D2D1::ColorF(D2D1::ColorF::White, stopSpec[i].alpha)};
+            }
+            ID2D1GradientStopCollection* collection = nullptr;
+            if (SUCCEEDED(rt->CreateGradientStopCollection(stops, _countof(stops), &collection)) &&
+                collection) {
+                const auto gradient = D2D1::LinearGradientBrushProperties(
+                    D2D1::Point2F(0.0f, 0.0f), D2D1::Point2F(1.0f, 0.0f));
+                rt->CreateLinearGradientBrush(gradient, collection, out);
+                collection->Release();
+            }
         };
-        ID2D1GradientStopCollection* fadeCollection = nullptr;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(fadeStops, _countof(fadeStops),
-                                                        &fadeCollection)) &&
-            fadeCollection) {
-            const auto gradient = D2D1::LinearGradientBrushProperties(
-                D2D1::Point2F(kTextLeftDip, 0.0f), D2D1::Point2F(rightDip, 0.0f));
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(gradient, fadeCollection,
-                                                        &brushTextEdgeFade)))
-                textEdgeFadeRightDip = rightDip;
-            fadeCollection->Release();
-        }
+        createBrush(taskbar_detail::kEdgeFadeStopsStart, &brushTextEdgeFadeStart);
+        createBrush(taskbar_detail::kEdgeFadeStopsEnd, &brushTextEdgeFadeEnd);
     }
 
     // 专辑主色微光主描边：封面侧高光平滑过渡至右侧柔和边框，按色/明暗/背景/宽缓存避免逐帧重建。
@@ -683,9 +674,7 @@ struct SongToast::Impl {
             return false;
         }
 
-        if (FAILED(rt->CreateLayer(&textEdgeFadeLayer)))
-            releaseCom(textEdgeFadeLayer);
-        ensureTextEdgeFadeBrush(rt, textRightDip());
+        ensureTextEdgeFadeBrushes(rt);
 
         themeDirty = false;
         return true;
@@ -865,10 +854,9 @@ struct SongToast::Impl {
         titleHeight = 0.0f;
         artistWidth = 0.0f;
         artistHeight = 0.0f;
-        titleScrollOffset = 0.0f;
-        artistScrollOffset = 0.0f;
+        titleScroll.reset();
+        artistScroll.reset();
         scrollTickMs = 0;
-        scrollReadyMs = GetTickCount64() + 650;
 
         IDWriteFactory* dwrite = renderer.dwrite();
         if (!dwrite || !fmtTitle || !fmtArtist)
@@ -1061,34 +1049,57 @@ struct SongToast::Impl {
                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
-    // 超出区域时首尾相接滚动；未超出时静止显示
+    // 超出区域时按惯性跑马灯偏移绘制并施加溢出量驱动的双向 S 曲线边缘羽化；未超出时静止显示。
     void drawScrollingText(ID2D1DeviceContext* rt, IDWriteTextLayout* layout,
                            float textWidth, float textHeight, const D2D1_RECT_F& rect,
-                           float offset, ID2D1Brush* brush) {
+                           const taskbar_detail::MarqueeState& scroll, ID2D1Brush* brush) {
+        (void)textHeight;
         if (!rt || !layout || !brush)
             return;
         const float areaWidth = std::max(0.0f, rect.right - rect.left);
+        if (areaWidth <= 0.0f)
+            return;
         const float y = std::round(rect.top * scale()) / scale();
-        const bool scrolling = textWidth > areaWidth;
+        const bool overflow = textWidth > areaWidth;
+        const float offset = overflow ? scroll.offset() : 0.0f;
+        const bool drawDual = overflow && scroll.dualCopy();
         const float loopWidth = textWidth + kTextScrollPaddingDip * 2.0f;
-        const float bases[2] = {rect.left - offset, rect.left - offset + loopWidth};
-        const int count = scrolling ? 2 : 1;
+        const float bases[2] = {overflow ? rect.left - offset : rect.left,
+                                rect.left - offset + loopWidth};
+        const int count = drawDual ? 2 : 1;
 
-        const bool useEdgeFade = scrolling && brushTextEdgeFade && textEdgeFadeLayer;
-        if (useEdgeFade) {
-            rt->PushLayer(
-                D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr,
-                                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                        D2D1::Matrix3x2F::Identity(), 1.0f, brushTextEdgeFade),
-                textEdgeFadeLayer);
+        const auto edgeFade = taskbar_detail::computeMarqueeEdgeFade(
+            textWidth, areaWidth, offset, drawDual, kTextEdgeFadeDip, kTextEdgeFadeDip);
+        const bool useStartFade = edgeFade.startBand > 0.0f && brushTextEdgeFadeStart;
+        const bool useEndFade = edgeFade.endBand > 0.0f && brushTextEdgeFadeEnd;
+        if (useEndFade) {
+            brushTextEdgeFadeEnd->SetStartPoint(D2D1::Point2F(rect.right - edgeFade.endBand, 0.0f));
+            brushTextEdgeFadeEnd->SetEndPoint(D2D1::Point2F(rect.right, 0.0f));
+            rt->PushLayer(D2D1::LayerParameters1(rect, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                 D2D1::Matrix3x2F::Identity(), 1.0f,
+                                                 brushTextEdgeFadeEnd),
+                          nullptr);
         }
-        rt->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
+        if (useStartFade) {
+            brushTextEdgeFadeStart->SetStartPoint(D2D1::Point2F(rect.left, 0.0f));
+            brushTextEdgeFadeStart->SetEndPoint(
+                D2D1::Point2F(rect.left + edgeFade.startBand, 0.0f));
+            rt->PushLayer(D2D1::LayerParameters1(rect, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                 D2D1::Matrix3x2F::Identity(), 1.0f,
+                                                 brushTextEdgeFadeStart),
+                          nullptr);
+        }
+        if (!useStartFade && !useEndFade)
+            rt->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
         for (int i = 0; i < count; ++i) {
-            const float x = std::round((scrolling ? bases[i] : rect.left) * scale()) / scale();
-            rt->DrawTextLayout(D2D1::Point2F(x, y), layout, brush);
+            rt->DrawTextLayout(D2D1::Point2F(bases[i], y), layout, brush,
+                               D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
         }
-        rt->PopAxisAlignedClip();
-        if (useEdgeFade)
+        if (!useStartFade && !useEndFade)
+            rt->PopAxisAlignedClip();
+        if (useStartFade)
+            rt->PopLayer();
+        if (useEndFade)
             rt->PopLayer();
     }
 
@@ -1136,7 +1147,7 @@ struct SongToast::Impl {
         const float h = kToastHeightDip;
         const float radius = kToastRadiusDip;
         const float textRight = textRightDip();
-        ensureTextEdgeFadeBrush(rt, textRight);
+        ensureTextEdgeFadeBrushes(rt);
 
         rt->BeginDraw();
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -1316,13 +1327,13 @@ struct SongToast::Impl {
             drawScrollingText(rt, titleLayout, titleWidth, titleHeight,
                               D2D1::RectF(kTextLeftDip, titleTop, textRight,
                                           titleTop + titleHeight),
-                              titleScrollOffset, brushText);
+                              titleScroll, brushText);
         }
         if (artistLayout) {
             drawScrollingText(rt, artistLayout, artistWidth, artistHeight,
                               D2D1::RectF(kTextLeftDip, artistTop, textRight,
                                           artistTop + artistHeight),
-                              artistScrollOffset, brushSecondary);
+                              artistScroll, brushSecondary);
         }
 
         if (animateContent)
@@ -1813,8 +1824,9 @@ struct SongToast::Impl {
             } else if (wp == kFrameTimer) {
                 if (entering || closing || !visible)
                     return 0;
-                advanceTextScroll();
-                render();
+                const bool textMoved = advanceTextScroll();
+                if (textMoved || countdownResumeTickMs != 0)
+                    render();
             }
             return 0;
         case WM_DPICHANGED:

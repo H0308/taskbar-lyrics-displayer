@@ -8,15 +8,16 @@ namespace media_popup_paint {
 
 void drawMediaTitles(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
                      IDWriteTextLayout* title, float titleW, float titleH, float titleOffset,
-                     IDWriteTextLayout* artist, float artistW, float artistH, float artistOffset) {
+                     bool titleDualCopy, IDWriteTextLayout* artist, float artistW, float artistH,
+                     float artistOffset, bool artistDualCopy) {
+    (void)w;
     auto& brushText = context.resources.brushText;
     auto& brushSecondary = context.resources.brushSecondary;
-    auto& brushMediaTextEdgeFade = context.resources.brushMediaTextEdgeFade;
 
     drawScrollingText(context, rt, title, titleW, titleH, context.geometry.mediaLayout_.title,
-                      titleOffset, brushText, brushMediaTextEdgeFade);
+                      titleOffset, titleDualCopy, brushText);
     drawScrollingText(context, rt, artist, artistW, artistH, context.geometry.mediaLayout_.artist,
-                      artistOffset, brushSecondary, brushMediaTextEdgeFade);
+                      artistOffset, artistDualCopy, brushSecondary);
 }
 
 void drawMediaContent(const PagePaintContext& context, ID2D1DeviceContext* rt, float w,
@@ -52,7 +53,8 @@ void drawMediaInfo(const PagePaintContext& context, ID2D1DeviceContext* rt, floa
     if (!context.state.coverHidden)
         drawCover(context, rt, useCachedLayers);
     drawMediaTitles(context, rt, w, titleLayout, titleWidth, titleHeight, titleScrollOffset,
-                    artistLayout, artistWidth, artistHeight, artistScrollOffset);
+                    context.media.titleScrollDualCopy, artistLayout, artistWidth, artistHeight,
+                    artistScrollOffset, context.media.artistScrollDualCopy);
     drawProgress(context, rt, w, media);
 }
 
@@ -96,8 +98,9 @@ void drawMediaSnapshot(const PagePaintContext& context, ID2D1DeviceContext* rt, 
     createMeasuredTextLayout(context.factory, mediaArtistAlbumText(snapshot), fmtArtist, 40.0f,
                              &snapshotArtistLayout, snapshotArtistWidth, snapshotArtistHeight);
     drawMediaTitles(context, rt, w, snapshotTitleLayout, snapshotTitleWidth, snapshotTitleHeight,
-                    categorySnapshot.titleScrollOffset, snapshotArtistLayout, snapshotArtistWidth,
-                    snapshotArtistHeight, categorySnapshot.artistScrollOffset);
+                    categorySnapshot.titleScrollOffset, categorySnapshot.titleScrollDualCopy,
+                    snapshotArtistLayout, snapshotArtistWidth, snapshotArtistHeight,
+                    categorySnapshot.artistScrollOffset, categorySnapshot.artistScrollDualCopy);
     drawProgress(context, rt, w, snapshot);
     const int buttonCount = snapshot.canRepeat ? 4 : 3;
     for (int i = 0; i < buttonCount; ++i)

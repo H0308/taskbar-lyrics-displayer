@@ -27,10 +27,11 @@ struct LyricTextDrawContext {
 // 独占文字离屏缓存、渐隐画刷和裁剪层；输入只在当前同步绘制期间借用。
 class LyricTextRenderer {
     struct VerticalEdgeFades {
-        float outBand = 0.0f;     // 滚出侧区域内渐隐带宽，0 表示不渐隐
-        bool outAtTop = false;    // 滚出侧是否在可视区顶部
-        bool borrow = false;      // 滚入侧是否启用借位渐隐
-        bool borrowAtTop = false; // 滚入侧是否在可视区顶部
+        float outBand = 0.0f;      // 滚出侧可视区内羽化宽度，0 表示不渐隐
+        float inBand = 0.0f;       // 滚入侧可视区内羽化宽度（无外借留白时启用）
+        float borrowExtend = 0.0f; // 滚入侧向可视区外借用的留白羽化宽度
+        bool outAtTop = false;     // 滚出侧是否在可视区顶部
+        bool inAtTop = false;      // 滚入侧是否在可视区顶部
     };
 
 public:
@@ -44,8 +45,7 @@ public:
                            float karaokeX = 0.0f, float opacity = 1.0f,
                            LyricAlignment alignment = LyricAlignment::Center,
                            bool singleCopy = false, float rightExtend = 0.0f,
-                           bool constantEdgeFade = false, float leftFadeDip = 0.0f,
-                           float centerAnchor = -1.0f);
+                           float leftFadeDip = 0.0f, float centerAnchor = -1.0f);
     void drawVerticalScrollingText(const LyricTextDrawContext& context, IDWriteTextLayout* layout,
                                    float textW, float textH, float areaH, float x, float y,
                                    float offset, ID2D1Brush* brush, ID2D1Brush* outline = nullptr,
@@ -54,10 +54,10 @@ public:
                                    LyricAlignment alignment = LyricAlignment::Center,
                                    bool singleCopy = false, bool rotated = false,
                                    float topExtend = 0.0f, float bottomExtend = 0.0f,
-                                   bool constantEdgeFade = false, bool skipSlotClip = false,
-                                   float slotY = -1.0f, int effectLine = -1,
-                                   float effectRangeStart = 0.0f, float effectRangeSize = 1.0f,
-                                   float effectProgress = -1.0f);
+                                   bool skipSlotClip = false, float slotY = -1.0f,
+                                   int effectLine = -1, float effectRangeStart = 0.0f,
+                                   float effectRangeSize = 1.0f, float effectProgress = -1.0f,
+                                   bool scrollUp = false);
     void drawVerticalLyricParts(const LyricTextDrawContext& context,
                                 const std::vector<VerticalLyricPart>& parts, float blockH,
                                 float areaH, float railW, float y, float offset, ID2D1Brush* brush,
@@ -65,8 +65,7 @@ public:
                                 ID2D1Brush* karaokeBrush = nullptr, float karaokeProgress = 0.0f,
                                 float opacity = 1.0f, bool singleCopy = false,
                                 float topExtend = 0.0f, float bottomExtend = 0.0f,
-                                bool constantEdgeFade = false, float slotY = -1.0f,
-                                float railX = 0.0f, bool scrollUp = false);
+                                float slotY = -1.0f, float railX = 0.0f, bool scrollUp = false);
 
     void createDeviceResources(ID2D1DeviceContext* target);
     void discardDeviceResources();
@@ -77,17 +76,17 @@ private:
                            D2D1_POINT_2F bottom, D2D1_POINT_2F top);
     ID2D1LinearGradientBrush* ensureLyricEdgeFadeBrush(const LyricTextDrawContext& context);
     ID2D1LinearGradientBrush* lyricEdgeFadeBrush(const LyricTextDrawContext& context, float x,
-                                                 float fadeW, float offset);
+                                                 float band);
     ID2D1LinearGradientBrush* ensureLyricRightFadeBrush(const LyricTextDrawContext& context);
     ID2D1LinearGradientBrush* lyricRightFadeBrush(const LyricTextDrawContext& context,
-                                                  float rightEdge, float extend);
-    VerticalEdgeFades verticalEdgeFades(bool outAtTop, float offset,
-                                        float contentH, float areaH, bool karaoke,
-                                        bool constantEdgeFade) const;
+                                                  float startX, float endX);
+    VerticalEdgeFades verticalEdgeFades(bool outAtTop, float outOffset, float contentH,
+                                        float areaH, bool dualCopy, float topExtend,
+                                        float bottomExtend) const;
     ID2D1LinearGradientBrush* verticalOutFadeBrush(const LyricTextDrawContext& context, float edgeY,
                                                    float band, bool atTop);
-    ID2D1LinearGradientBrush* verticalBorrowFadeBrush(const LyricTextDrawContext& context,
-                                                      float edgeY, float extend, bool atTop);
+    ID2D1LinearGradientBrush* verticalInFadeBrush(const LyricTextDrawContext& context,
+                                                  float startY, float endY);
     ID2D1LinearGradientBrush* ensureLiquidMaskBrush(const LyricTextDrawContext& context);
     LyricTextEffectsCache textEffectsCache_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> playedGradientBrush_;

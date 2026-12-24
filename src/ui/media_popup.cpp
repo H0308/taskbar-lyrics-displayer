@@ -8,6 +8,7 @@
 #include "ui/media_popup/volume_panel.h"
 #include "ui/media_popup/lyric_panel.h"
 #include "ui/taskbar/frame_scheduler.h"
+#include "ui/taskbar/marquee.h"
 
 #include "graphics/color_contrast.h"
 #include "graphics/pixel_luminance.h"
@@ -148,7 +149,8 @@ struct MediaPopup::Impl {
     bool sourceIconDirty = true;
     bool textDirty = true;
     bool scrollTimerRunning = false;
-    bool scrollTimerHighFreq = false; // 内部内容过渡期按高刷推进，纯跑马灯按 32ms 分频
+    bool scrollTimerHighFreq = false; // 内部内容过渡期或跑马灯运动期高刷，停顿期低频巡检
+    bool scrollAnyMoving = false;
     bool clientAnimations = true;
     bool songTransitionEnabled = true;
     SongTransitionStyle songTransitionStyle = SongTransitionStyle::Slide;
@@ -175,7 +177,6 @@ struct MediaPopup::Impl {
     int cardScreenY = 0;
     int cardWidthPx = 0;
     int cardHeightPx = 0;
-    float idleEdgeFadeWidthDip = 0.0f;
     int cardOffsetXPx = 0;
     int cardOffsetYPx = 0;
     float cardOriginDip = 0.0f;
@@ -314,9 +315,8 @@ struct MediaPopup::Impl {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushTaskPriorityMedium;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushTaskPriorityLow;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushTaskPriorityNone;
-    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushMediaTextEdgeFade;
-    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushIdleTextEdgeFade;
-    Microsoft::WRL::ComPtr<ID2D1Layer> textEdgeFadeLayer;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushTextEdgeFadeStart;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> brushTextEdgeFadeEnd;
 
     Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtSource;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtTimeRight;
@@ -340,14 +340,14 @@ struct MediaPopup::Impl {
     float titleHeight = 0.0f;
     float artistWidth = 0.0f;
     float artistHeight = 0.0f;
-    float titleScrollOffset = 0.0f;
-    float artistScrollOffset = 0.0f;
-    float idleQuoteScrollOffset = 0.0f;
-    float idleQuoteSourceScrollOffset = 0.0f;
+    taskbar_detail::MarqueeState titleScroll;
+    taskbar_detail::MarqueeState artistScroll;
+    taskbar_detail::MarqueeState idleQuoteScroll;
+    taskbar_detail::MarqueeState idleQuoteSourceScroll;
     Microsoft::WRL::ComPtr<IDWriteTextLayout> idleTaskTitleLayout;
     float idleTaskTitleWidth = 0.0f;
     float idleTaskTitleHeight = 0.0f;
-    float idleTaskTitleScrollOffset = 0.0f;
+    taskbar_detail::MarqueeState idleTaskTitleScroll;
     std::wstring idleTaskTitleId;
     std::wstring idleTaskTitleText;
     bool idleTaskScrollPrimed = false;
@@ -385,9 +385,8 @@ struct MediaPopup::Impl {
                  brushTaskPriorityMedium.Get(),
                  brushTaskPriorityLow.Get(),
                  brushTaskPriorityNone.Get(),
-                 brushMediaTextEdgeFade.Get(),
-                 brushIdleTextEdgeFade.Get(),
-                 textEdgeFadeLayer.Get(),
+                 brushTextEdgeFadeStart.Get(),
+                 brushTextEdgeFadeEnd.Get(),
                  fmtSource.Get(),
                  fmtTimeRight.Get(),
                  fmtTitle.Get(),
@@ -408,11 +407,14 @@ struct MediaPopup::Impl {
                  coverLayer.Get(),
                  controlGeometry},
                 {categorySnapshot, media, positionMs, titleWidth, titleHeight, artistWidth,
-                 artistHeight, titleScrollOffset, artistScrollOffset},
+                 artistHeight, titleScroll.offset(), titleScroll.dualCopy(), artistScroll.offset(),
+                 artistScroll.dualCopy()},
                 {quickExpansion, idle, idleScrollOffset, idleScrollMax, idleQuickTab,
                  idleQuoteWidth, idleQuoteHeight, idleQuoteSourceWidth, idleQuoteSourceHeight,
-                 idleQuoteScrollOffset, idleQuoteSourceScrollOffset, idleTaskTitleLayout.Get(),
-                 idleTaskTitleWidth, idleTaskTitleHeight, idleTaskTitleScrollOffset},
+                 idleQuoteScroll.offset(), idleQuoteScroll.dualCopy(),
+                 idleQuoteSourceScroll.offset(), idleQuoteSourceScroll.dualCopy(),
+                 idleTaskTitleLayout.Get(), idleTaskTitleWidth, idleTaskTitleHeight,
+                 idleTaskTitleScroll.offset(), idleTaskTitleScroll.dualCopy()},
                 {hoverButton, pressedButton, hoverCopy, pressedCopy, copySucceeded, hoverIdleApp,
                  pressedIdleApp,
                  hoverIdleTask, hoverIdleTaskCheckbox, pressedIdleTask, pressedIdleTaskCheckbox,
@@ -794,6 +796,7 @@ struct MediaPopup::Impl {
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         scrollTimerHighFreq = false;
+        scrollAnyMoving = false;
         volumeSliderAnimating = false;
         volumeSliderTickMs = 0;
         stopPanelScrollFrames();
@@ -912,10 +915,8 @@ struct MediaPopup::Impl {
         brushTaskPriorityMedium.Reset();
         brushTaskPriorityLow.Reset();
         brushTaskPriorityNone.Reset();
-        brushMediaTextEdgeFade.Reset();
-        brushIdleTextEdgeFade.Reset();
-        idleEdgeFadeWidthDip = 0.0f;
-        textEdgeFadeLayer.Reset();
+        brushTextEdgeFadeStart.Reset();
+        brushTextEdgeFadeEnd.Reset();
         backdrop.releaseDynamicBackground();
         albumGlow.discardDeviceResources();
         fmtSource.Reset();
@@ -948,12 +949,12 @@ struct MediaPopup::Impl {
         idleQuoteHeight = 0.0f;
         idleQuoteSourceWidth = 0.0f;
         idleQuoteSourceHeight = 0.0f;
-        idleQuoteScrollOffset = 0.0f;
-        idleQuoteSourceScrollOffset = 0.0f;
+        idleQuoteScroll.reset();
+        idleQuoteSourceScroll.reset();
         idleTaskTitleLayout.Reset();
         idleTaskTitleWidth = 0.0f;
         idleTaskTitleHeight = 0.0f;
-        idleTaskTitleScrollOffset = 0.0f;
+        idleTaskTitleScroll.reset();
         idleTaskTitleId.clear();
         idleTaskTitleText.clear();
         idleTaskScrollPrimed = false;
@@ -1185,74 +1186,31 @@ struct MediaPopup::Impl {
             }
         }
 
-        // 歌曲标题、艺术家和每日一言滚动时，左右各 8 DIP 逐渐淡出；
-        // 使用图层透明度遮罩，不会用固定颜色覆盖磨砂背景。两类文本的区域宽度不同，
-        // 因此分别创建渐变画刷，避免每日一言使用歌曲信息的渐变比例。
-        auto createTextEdgeFade = [&](float left, float right,
-                                      Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush>& out) {
-            out.Reset();
-            const float textAreaWidth = std::max(1.0f, right - left);
-            const float fadeStop = std::min(0.5f, kPopupTextEdgeFadeDip / textAreaWidth);
-            const D2D1_GRADIENT_STOP fadeStops[] = {
-                {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-                {fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-                {1.0f - fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-                {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-            };
+        // 通用左右单侧 5 点 S 曲线不透明度渐隐画刷；绘制时原地更新起止点以适配任意文本框宽度。
+        auto ensureEdgeFadeBrush = [&](const auto& stopSpec,
+                                       Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush>& out) {
+            if (out)
+                return true;
+            D2D1_GRADIENT_STOP stops[5];
+            for (size_t i = 0; i < stopSpec.size(); ++i) {
+                stops[i] = {stopSpec[i].position,
+                            D2D1::ColorF(D2D1::ColorF::White, stopSpec[i].alpha)};
+            }
             Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
-            if (FAILED(rt->CreateGradientStopCollection(fadeStops, _countof(fadeStops),
-                                                        &collection)) ||
+            if (FAILED(rt->CreateGradientStopCollection(stops, _countof(stops), &collection)) ||
                 !collection)
                 return false;
-            const auto gradient = D2D1::LinearGradientBrushProperties(
-                D2D1::Point2F(left, 0.0f), D2D1::Point2F(right, 0.0f));
-            const HRESULT hr = rt->CreateLinearGradientBrush(gradient, collection.Get(),
-                                                             out.GetAddressOf());
-            return SUCCEEDED(hr) && out;
+            const auto gradient = D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.0f, 0.0f),
+                                                                      D2D1::Point2F(1.0f, 0.0f));
+            return SUCCEEDED(rt->CreateLinearGradientBrush(gradient, collection.Get(),
+                                                           out.GetAddressOf())) &&
+                   out;
         };
-        const bool mediaFadeReady = createMedia && createTextEdgeFade(
-            kPopupTextLeftDip, kPopupWidthDip - kPopupTextRightPaddingDip,
-            brushMediaTextEdgeFade);
-        const bool idleFadeReady = createIdle && createTextEdgeFade(
-            20.0f, kPopupWidthDip - 20.0f, brushIdleTextEdgeFade);
-        if ((mediaFadeReady || idleFadeReady) && !textEdgeFadeLayer &&
-            FAILED(rt->CreateLayer(&textEdgeFadeLayer))) {
-            brushMediaTextEdgeFade.Reset();
-            brushIdleTextEdgeFade.Reset();
+        if (createMedia || createIdle) {
+            ensureEdgeFadeBrush(taskbar_detail::kEdgeFadeStopsStart, brushTextEdgeFadeStart);
+            ensureEdgeFadeBrush(taskbar_detail::kEdgeFadeStopsEnd, brushTextEdgeFadeEnd);
         }
 
-        return true;
-    }
-
-    bool ensureIdleTextEdgeFade() {
-        const float width = cardWidthDip();
-        if (brushIdleTextEdgeFade && idleEdgeFadeWidthDip == width)
-            return true;
-        auto* rt = renderer.renderTarget();
-        if (!rt)
-            return false;
-        brushIdleTextEdgeFade.Reset();
-        const float left = 20.0f;
-        const float right = std::max(left + 1.0f, width - 20.0f);
-        const float textAreaWidth = std::max(1.0f, right - left);
-        const float fadeStop = std::min(0.5f, kPopupTextEdgeFadeDip / textAreaWidth);
-        const D2D1_GRADIENT_STOP fadeStops[] = {
-            {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-            {fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-            {1.0f - fadeStop, D2D1::ColorF(D2D1::ColorF::White, 1.0f)},
-            {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.0f)},
-        };
-        Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
-        if (FAILED(rt->CreateGradientStopCollection(fadeStops, _countof(fadeStops), &collection)) ||
-            !collection)
-            return false;
-        const auto gradient = D2D1::LinearGradientBrushProperties(D2D1::Point2F(left, 0.0f),
-                                                                  D2D1::Point2F(right, 0.0f));
-        if (FAILED(rt->CreateLinearGradientBrush(gradient, collection.Get(),
-                                                 brushIdleTextEdgeFade.GetAddressOf())) ||
-            !brushIdleTextEdgeFade)
-            return false;
-        idleEdgeFadeWidthDip = width;
         return true;
     }
 
@@ -1290,10 +1248,12 @@ struct MediaPopup::Impl {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
         clientAnimations = animations != FALSE;
         if (!clientAnimations) {
-            titleScrollOffset = 0.0f;
-            artistScrollOffset = 0.0f;
-            idleQuoteScrollOffset = 0.0f;
-            idleQuoteSourceScrollOffset = 0.0f;
+            titleScroll.reset();
+            artistScroll.reset();
+            idleQuoteScroll.reset();
+            idleQuoteSourceScroll.reset();
+            idleTaskTitleScroll.reset();
+            scrollAnyMoving = false;
             scrollTickMs = 0;
             stopCategoryTransition();
             categoryHoverEnvelopeActive = false;
@@ -1429,12 +1389,15 @@ struct MediaPopup::Impl {
         }
         // 同一条任务只是被再次同步时，保留已经滚过的位置，避免标题跳回开头。
         const bool keepProgress = !id.empty() && id == idleTaskTitleId && title == idleTaskTitleText;
-        const float keptOffset = idleTaskTitleScrollOffset;
+        const auto keptScroll = idleTaskTitleScroll;
         const bool keptPrimed = idleTaskScrollPrimed;
         idleTaskTitleLayout.Reset();
         idleTaskTitleWidth = 0.0f;
         idleTaskTitleHeight = 0.0f;
-        idleTaskTitleScrollOffset = keepProgress ? keptOffset : 0.0f;
+        if (keepProgress)
+            idleTaskTitleScroll = keptScroll;
+        else
+            idleTaskTitleScroll.reset();
         idleTaskScrollPrimed = keepProgress && keptPrimed;
         idleTaskTitleId = id;
         idleTaskTitleText = title;
@@ -1462,63 +1425,88 @@ struct MediaPopup::Impl {
             if (!scrollTimerRunning)
                 scrollTickMs = GetTickCount64();
             scrollTimerRunning = true;
-            scrollTimerHighFreq = transitionDriving || idleTaskOverflow;
+            scrollTimerHighFreq = transitionDriving || scrollAnyMoving;
             syncAnimationFrames();
             return;
         } else if (scrollTimerRunning) {
             scrollTimerRunning = false;
             scrollTimerHighFreq = false;
+            scrollAnyMoving = false;
             syncAnimationFrames();
         }
         if (!idleMode || !idleOverflow || !clientAnimations)
-            idleQuoteScrollOffset = 0.0f;
+            idleQuoteScroll.reset();
         if (!idleMode || !idleOverflow || !clientAnimations)
-            idleQuoteSourceScrollOffset = 0.0f;
+            idleQuoteSourceScroll.reset();
         if (!clientAnimations || hoverIdleTask < 0 ||
             idleTaskTitleWidth <= idleTaskTitleAreaWidth())
-            idleTaskTitleScrollOffset = 0.0f;
+            idleTaskTitleScroll.reset();
         if (idleMode || !mediaOverflow || !clientAnimations || !media.playing) {
-            titleScrollOffset = 0.0f;
-            artistScrollOffset = 0.0f;
+            titleScroll.reset();
+            artistScroll.reset();
         }
     }
 
-    void advanceTextScroll() {
+    struct ScrollStep {
+        bool anyMoved = false;
+        bool anyMoving = false;
+        bool quoteMoved = false;
+        bool taskMoved = false;
+    };
+
+    ScrollStep advanceTextScroll() {
+        ScrollStep result;
         const ULONGLONG now = GetTickCount64();
         if (scrollTickMs == 0) {
             scrollTickMs = now;
-            return;
+            return result;
         }
         const float dt = static_cast<float>(now - scrollTickMs) / 1000.0f;
         scrollTickMs = now;
         const bool scrollingIdleQuote = idleMode;
         if (!clientAnimations || (!scrollingIdleQuote && !media.playing))
-            return;
+            return result;
 
         const float mediaAreaWidth = textAreaWidth(kPopupWidthDip);
         const float idleAreaWidth = idleQuoteAreaWidth();
-        auto marquee = [&](float textWidth, float areaWidth, float& offset, float speed,
-                           float stepDt) {
-            if (textWidth <= areaWidth) {
-                offset = 0.0f;
-                return;
-            }
-            const float loopWidth = textWidth + kPopupTextPaddingDip * 2.0f;
-            offset = std::fmod(offset + speed * std::max(stepDt, 0.0f), loopWidth);
-            if (offset < 0.0f)
-                offset += loopWidth;
-        };
+        taskbar_detail::MarqueeConfig infoCfg;
+        infoCfg.speed = kPopupInfoScrollSpeed;
+        infoCfg.returnSpeedScale = 1.35f;
+        infoCfg.holdStartSec = 1.4f;
+        infoCfg.holdEndSec = 1.1f;
+        infoCfg.rampSec = 0.5f;
+        infoCfg.loopGap = kPopupTextPaddingDip * 2.0f;
+        infoCfg.loopRatioThreshold = 2.5f;
+        infoCfg.mode = taskbar_detail::MarqueeMode::Auto;
+
+        taskbar_detail::MarqueeConfig taskCfg = infoCfg;
+        taskCfg.speed = kIdleTaskTitleScrollSpeed;
+        taskCfg.holdStartSec = 0.35f;
+        taskCfg.holdEndSec = 0.85f;
+        taskCfg.rampSec = 0.4f;
+
         if (scrollingIdleQuote) {
-            marquee(idleQuoteWidth, idleAreaWidth, idleQuoteScrollOffset, kPopupInfoScrollSpeed, dt);
-            marquee(idleQuoteSourceWidth, idleAreaWidth, idleQuoteSourceScrollOffset,
-                    kPopupInfoScrollSpeed, dt);
+            const auto quoteStep =
+                idleQuoteScroll.advance(idleQuoteWidth, idleAreaWidth, dt, true, infoCfg);
+            const auto sourceStep = idleQuoteSourceScroll.advance(
+                idleQuoteSourceWidth, idleAreaWidth, dt, true, infoCfg);
             // 启动后的第一帧可能隔了一次较慢的整卡绘制。限制步长，避免标题突然跳一段。
-            marquee(idleTaskTitleWidth, idleTaskTitleAreaWidth(), idleTaskTitleScrollOffset,
-                    kIdleTaskTitleScrollSpeed, std::min(dt, 0.02f));
+            const auto taskStep = idleTaskTitleScroll.advance(
+                idleTaskTitleWidth, idleTaskTitleAreaWidth(), std::min(dt, 0.02f),
+                hoverIdleTask >= 0, taskCfg);
+            result.quoteMoved = quoteStep.moved || sourceStep.moved;
+            result.taskMoved = taskStep.moved;
+            result.anyMoved = result.quoteMoved || result.taskMoved;
+            result.anyMoving = quoteStep.moving || sourceStep.moving || taskStep.moving;
         } else {
-            marquee(titleWidth, mediaAreaWidth, titleScrollOffset, kPopupInfoScrollSpeed, dt);
-            marquee(artistWidth, mediaAreaWidth, artistScrollOffset, kPopupInfoScrollSpeed, dt);
+            const auto titleStep =
+                titleScroll.advance(titleWidth, mediaAreaWidth, dt, true, infoCfg);
+            const auto artistStep =
+                artistScroll.advance(artistWidth, mediaAreaWidth, dt, true, infoCfg);
+            result.anyMoved = titleStep.moved || artistStep.moved;
+            result.anyMoving = titleStep.moving || artistStep.moving;
         }
+        return result;
     }
 
     void decodeCover() {
@@ -2339,6 +2327,7 @@ struct MediaPopup::Impl {
             }
             scrollTimerRunning = false;
             scrollTimerHighFreq = false;
+            scrollAnyMoving = false;
             albumGlowTimerRunning = false;
         }
     }
@@ -2562,8 +2551,10 @@ struct MediaPopup::Impl {
             media_popup_paint::drawIdleQuoteText(
                 pagePaintContext(), rt, w, content, quoteHeight, snapshotQuoteLayout.Get(),
                 snapshotQuoteWidth, snapshotQuoteHeight, categorySnapshot.idleQuoteScrollOffset,
-                snapshotSourceLayout.Get(), snapshotSourceWidth, snapshotSourceHeight,
-                categorySnapshot.idleQuoteSourceScrollOffset);
+                categorySnapshot.idleQuoteScrollDualCopy, snapshotSourceLayout.Get(),
+                snapshotSourceWidth, snapshotSourceHeight,
+                categorySnapshot.idleQuoteSourceScrollOffset,
+                categorySnapshot.idleQuoteSourceScrollDualCopy);
             media_popup_paint::drawIdleCopyButton(pagePaintContext(), rt, w, content, false);
             rt->PopAxisAlignedClip();
         }
@@ -3169,8 +3160,6 @@ struct MediaPopup::Impl {
             releaseDrawingResources(L"backdrop-geometry-failed");
             return false;
         }
-        if (needsIdle && !ensureIdleTextEdgeFade())
-            return false;
         const auto resourcesReady = runtime_log::uiTimeMs();
         const bool categoryTransitionNeedsDynamicBackground =
             categoryTransition.active() &&
@@ -3718,17 +3707,22 @@ struct MediaPopup::Impl {
             categorySnapshot.idle =
                 idleContentTransition.active ? idleContentTransition.from : idle;
             categorySnapshot.media = media;
-            categorySnapshot.titleScrollOffset = titleScrollOffset;
-            categorySnapshot.artistScrollOffset = artistScrollOffset;
-            categorySnapshot.idleQuoteScrollOffset = idleQuoteScrollOffset;
-            categorySnapshot.idleQuoteSourceScrollOffset = idleQuoteSourceScrollOffset;
+            categorySnapshot.titleScrollOffset = titleScroll.offset();
+            categorySnapshot.titleScrollDualCopy = titleScroll.dualCopy();
+            categorySnapshot.artistScrollOffset = artistScroll.offset();
+            categorySnapshot.artistScrollDualCopy = artistScroll.dualCopy();
+            categorySnapshot.idleQuoteScrollOffset = idleQuoteScroll.offset();
+            categorySnapshot.idleQuoteScrollDualCopy = idleQuoteScroll.dualCopy();
+            categorySnapshot.idleQuoteSourceScrollOffset = idleQuoteSourceScroll.offset();
+            categorySnapshot.idleQuoteSourceScrollDualCopy = idleQuoteSourceScroll.dualCopy();
             categorySnapshot.idleScrollOffset = idleScrollOffset;
             categorySnapshot.direction = categoryDirection(from, target);
         }
         idleContentTransition.active = false;
         idleScrollOffset = 0.0f;
-        idleQuoteScrollOffset = 0.0f;
-        idleQuoteSourceScrollOffset = 0.0f;
+        idleQuoteScroll.reset();
+        idleQuoteSourceScroll.reset();
+        scrollAnyMoving = false;
         scrollTickMs = 0;
         // 类别转场优先于歌曲横向转场；后续完整帧仍会按最新歌曲状态继续更新。
         songTransitionPending = false;
@@ -4119,6 +4113,7 @@ struct MediaPopup::Impl {
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         scrollTimerHighFreq = false;
+        scrollAnyMoving = false;
         volumeSliderAnimating = false;
         volumeSliderTickMs = 0;
         stopPanelScrollFrames();
@@ -4186,6 +4181,7 @@ struct MediaPopup::Impl {
         albumGlowTimerRunning = false;
         scrollTimerRunning = false;
         scrollTimerHighFreq = false;
+        scrollAnyMoving = false;
         volumeSliderAnimating = false;
         volumeSliderTickMs = 0;
         stopPanelScrollFrames();
@@ -4349,6 +4345,7 @@ struct MediaPopup::Impl {
                 }
                 scrollTimerRunning = false;
                 scrollTimerHighFreq = false;
+                scrollAnyMoving = false;
                 albumGlowTimerRunning = false;
                 stopPanelScrollFrames();
                 return 0;
@@ -4371,22 +4368,23 @@ struct MediaPopup::Impl {
                 if (advanceVolumeSlider())
                     needsRender = true;
                 if (scrollTimerRunning) {
-                    advanceTextScroll();
-                    const float idleAreaWidth = idleQuoteAreaWidth();
-                    const bool quoteScrolling =
-                        idleMode && (idleQuoteWidth > idleAreaWidth ||
-                                     idleQuoteSourceWidth > idleAreaWidth);
+                    const auto scrollStep = advanceTextScroll();
+                    scrollAnyMoving = scrollStep.anyMoving;
+                    scrollTimerHighFreq = idleContentTransition.active || scrollAnyMoving;
                     const bool taskTitleScrolling =
                         idleMode && hoverIdleTask >= 0 &&
                         idleTaskTitleWidth > idleTaskTitleAreaWidth();
-                    // 只有任务标题在滚时，列表层自己重画即可，避免整张卡片反复清屏造成闪烁。
-                    if (taskTitleScrolling && !quoteScrolling && !idleContentTransition.active &&
-                        !layerTransitionActive() && idleTaskScrollPrimed) {
-                        paintIdleScrollView(cardWidthDip());
-                    } else {
-                        // 第一次滚动先整卡提交一帧，让列表层和卡片在同一帧接上，避免闪一下。
-                        idleTaskScrollPrimed = taskTitleScrolling;
-                        needsRender = true;
+                    if (scrollStep.anyMoved || idleContentTransition.active) {
+                        // 只有任务标题在滚时，列表层自己重画即可，避免整张卡片反复清屏造成闪烁。
+                        if (taskTitleScrolling && scrollStep.taskMoved && !scrollStep.quoteMoved &&
+                            !idleContentTransition.active && !layerTransitionActive() &&
+                            idleTaskScrollPrimed) {
+                            paintIdleScrollView(cardWidthDip());
+                        } else {
+                            // 第一次滚动先整卡提交一帧，让列表层和卡片在同一帧接上，避免闪一下。
+                            idleTaskScrollPrimed = taskTitleScrolling;
+                            needsRender = true;
+                        }
                     }
                 }
                 if (albumGlowTimerRunning) {
@@ -5408,8 +5406,9 @@ void MediaPopup::setMedia(const OverlayMediaInfo& info, bool available,
             impl_->backdrop.markDynamicBackgroundDirty();
         if (textChanged) {
             impl_->textDirty = true;
-            impl_->titleScrollOffset = 0.0f;
-            impl_->artistScrollOffset = 0.0f;
+            impl_->titleScroll.reset();
+            impl_->artistScroll.reset();
+            impl_->scrollAnyMoving = false;
             impl_->scrollTickMs = 0;
         }
         if (!available) {
@@ -5555,8 +5554,9 @@ void MediaPopup::setIdleContent(const IdlePresentation& content, bool available)
         }
         if (changed) {
             if (quoteChanged) {
-                impl_->idleQuoteScrollOffset = 0.0f;
-                impl_->idleQuoteSourceScrollOffset = 0.0f;
+                impl_->idleQuoteScroll.reset();
+                impl_->idleQuoteSourceScroll.reset();
+                impl_->scrollAnyMoving = false;
                 impl_->scrollTickMs = 0;
             }
             if (quoteContentChanged)
