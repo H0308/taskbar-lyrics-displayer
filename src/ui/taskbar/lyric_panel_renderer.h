@@ -7,6 +7,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <cstdint>
 #include <deque>
 #include <span>
 
@@ -28,12 +29,39 @@ struct LyricPanelRowDrawInput {
     float areaX = 0.0f;
     float centerY = 0.0f;
     float areaWidth = 0.0f;
+    // 非焦点行悬停避让时间戳时传入收窄后的拟合宽度；<= 0 时沿用 areaWidth。
+    float fitWidth = 0.0f;
     LyricAlignment alignment = LyricAlignment::Center;
     float scale = 1.0f;
     float opacity = 1.0f;
     float blurSigma = 0.0f;
     ID2D1Brush* primaryBrush = nullptr;
     ID2D1Brush* secondaryBrush = nullptr;
+};
+
+struct LyricPanelRowHoverInput {
+    ID2D1DeviceContext* rt = nullptr;
+    float areaX = 0.0f;
+    float centerY = 0.0f;
+    float areaWidth = 0.0f;
+    float rowHeight = 0.0f;
+    float opacity = 1.0f;
+    bool pressed = false;
+    ID2D1SolidColorBrush* hoverBrush = nullptr;
+};
+
+struct LyricPanelRowTimestampInput {
+    ID2D1DeviceContext* rt = nullptr;
+    IDWriteFactory* factory = nullptr;
+    float areaX = 0.0f;
+    float centerY = 0.0f;
+    float areaWidth = 0.0f;
+    float rowHeight = 0.0f;
+    LyricAlignment alignment = LyricAlignment::Center;
+    float opacity = 1.0f;
+    float fontSizeDip = 11.0f;
+    int64_t timestampMs = -1;
+    ID2D1Brush* timeBrush = nullptr;
 };
 
 // 对齐锚点：左对齐取可视区左缘，右对齐取右缘，居中取中线；行的缩放也以此为原点，
@@ -58,6 +86,9 @@ public:
     // 主行与辅助歌词的合计高度，不含行距；未排版的行按单行高度估算。
     float rowHeight(int line) const;
     void drawRow(const LyricPanelRowDrawInput& input);
+    void drawRowHoverBackground(const LyricPanelRowHoverInput& input) const;
+    void drawRowTimestamp(const LyricPanelRowTimestampInput& input);
+    float timestampReserveDip(float fontSizeDip, int64_t timestampMs) const;
     // 歌词区四边渐隐：bounds 内左右各 horizontalBand、上下各 verticalBand 从透明过渡到不透明，
     // 扇形转出或缩放越界的文字在边缘淡出，不再被硬裁剪。坐标为推入时的当前变换空间。
     LyricPanelEdgeFadeScope pushEdgeFade(ID2D1DeviceContext* rt, const D2D1_RECT_F& bounds,
@@ -97,11 +128,14 @@ private:
     ID2D1LinearGradientBrush* ensureFadeBrush(ID2D1DeviceContext* rt,
                                               Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush>& brush,
                                               float& cachedRatio, float ratio);
+    IDWriteTextFormat* ensureTimestampFormat(IDWriteFactory* factory, float fontSizeDip);
 
     std::deque<Row> rows_;
     int windowBegin_ = 0;
     size_t totalLines_ = 0;
     float lineHeight_ = 0.0f;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> timestampFormat_;
+    float timestampFontSize_ = 0.0f;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> horizontalFade_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> verticalFade_;
     float horizontalFadeRatio_ = -1.0f;

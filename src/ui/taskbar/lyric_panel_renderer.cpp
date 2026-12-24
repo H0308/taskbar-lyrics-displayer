@@ -1,5 +1,6 @@
 #include "ui/taskbar/lyric_panel_renderer.h"
 
+#include "ui/fluent_theme.h"
 #include "ui/taskbar/ai_marker_inline.h"
 
 #include <d2d1_1helper.h>
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <string>
 
 namespace taskbar_detail {
@@ -18,6 +20,26 @@ constexpr float kMinBlurSigma = 0.08f;
 constexpr float kRowBitmapPadDip = 3.0f;
 constexpr int kLayoutKeepMarginRows = 4;
 constexpr int kBitmapKeepMarginRows = 2;
+constexpr float kHoverPadXDip = 6.0f;
+constexpr float kHoverInsetYDip = 2.0f;
+constexpr float kHoverCornerRadiusDip = 6.0f;
+constexpr float kTimestampSideInsetDip = 8.0f;
+constexpr float kTimestampOpacity = 0.78f;
+
+std::wstring formatPanelTimestamp(int64_t ms) {
+    const int64_t totalSec = std::max<int64_t>(0, ms) / 1000;
+    const int64_t hours = totalSec / 3600;
+    const int64_t minutes = (totalSec % 3600) / 60;
+    const int64_t seconds = totalSec % 60;
+    wchar_t buf[32]{};
+    if (hours > 0)
+        swprintf_s(buf, L"%lld:%02lld:%02lld", static_cast<long long>(hours),
+                   static_cast<long long>(minutes), static_cast<long long>(seconds));
+    else
+        swprintf_s(buf, L"%02lld:%02lld", static_cast<long long>(minutes),
+                   static_cast<long long>(seconds));
+    return buf;
+}
 
 bool sameColor(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b) {
     return std::abs(a.r - b.r) < 1e-3f && std::abs(a.g - b.g) < 1e-3f &&
@@ -80,6 +102,8 @@ void LyricPanelRenderer::invalidate() {
     windowBegin_ = 0;
     totalLines_ = 0;
     lineHeight_ = 0.0f;
+    timestampFormat_.Reset();
+    timestampFontSize_ = 0.0f;
 }
 
 LyricPanelRenderer::Row* LyricPanelRenderer::rowAt(int line) {
@@ -392,12 +416,14 @@ void LyricPanelRenderer::drawRow(const LyricPanelRowDrawInput& input) {
         rt->SetTransform(previous);
         return;
     }
+    const float effectiveFitWidth =
+        input.fitWidth > 0.0f ? input.fitWidth : input.areaWidth;
     const auto drawLayout = [&](IDWriteTextLayout* layout, float width, float height, float y,
                                 ID2D1Brush* brush, float opacity) {
         if (!layout || !brush)
             return;
-        const float fit = width > input.areaWidth && width > 0.0f
-                              ? std::max(kMinFitScale, input.areaWidth / width)
+        const float fit = width > effectiveFitWidth && width > 0.0f
+                              ? std::max(kMinFitScale, effectiveFitWidth / width)
                               : 1.0f;
         rt->SetTransform(
             D2D1::Matrix3x2F::Scale(fit, fit, D2D1::Point2F(anchorX, y + height * 0.5f)) *
@@ -416,6 +442,78 @@ void LyricPanelRenderer::drawRow(const LyricPanelRowDrawInput& input) {
     drawLayout(row.secondary.Get(), row.secondaryWidth, row.secondaryHeight,
                top + primaryHeight + kSecondaryGapDip, input.secondaryBrush, input.opacity);
     rt->SetTransform(previous);
+}
+
+void LyricPanelRenderer::drawRowHoverBackground(const LyricPanelRowHoverInput& input) const {
+    if (!input.rt || !input.hoverBrush || input.opacity <= 0.01f || input.rowHeight <= 4.0f)
+        return;
+    const float top = input.centerY - input.rowHeight * 0.5f + kHoverInsetYDip;
+    const float bottom = input.centerY + input.rowHeight * 0.5f - kHoverInsetYDip;
+    if (bottom <= top)
+        return;
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(
+        D2D1::RectF(input.areaX - kHoverPadXDip, top,
+                    input.areaX + input.areaWidth + kHoverPadXDip, bottom),
+        kHoverCornerRadiusDip, kHoverCornerRadiusDip);
+    const D2D1_COLOR_F saved = input.hoverBrush->GetColor();
+    D2D1_COLOR_F fill = saved;
+    fill.a = std::clamp(saved.a * (input.pressed ? 1.65f : 1.0f) * input.opacity, 0.0f, 1.0f);
+    input.hoverBrush->SetColor(fill);
+    input.rt->FillRoundedRectangle(pill, input.hoverBrush);
+    input.hoverBrush->SetColor(saved);
+}
+
+float LyricPanelRenderer::timestampReserveDip(float fontSizeDip, int64_t timestampMs) const {
+    const float size = std::max(8.0f, fontSizeDip);
+    const bool hasHours = timestampMs >= 3600000;
+    return size * (hasHours ? 4.8f : 3.4f) + 12.0f;
+}
+
+IDWriteTextFormat* LyricPanelRenderer::ensureTimestampFormat(IDWriteFactory* factory,
+                                                             float fontSizeDip) {
+    if (!factory || fontSizeDip <= 0.0f)
+        return nullptr;
+    if (timestampFormat_ && std::abs(timestampFontSize_ - fontSizeDip) < 0.05f)
+        return timestampFormat_.Get();
+    timestampFormat_.Reset();
+    timestampFontSize_ = 0.0f;
+    if (FAILED(factory->CreateTextFormat(fluent::uiFontFamily(), nullptr,
+                                         DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                         DWRITE_FONT_STRETCH_NORMAL, fontSizeDip, L"zh-cn",
+                                         timestampFormat_.ReleaseAndGetAddressOf())) ||
+        !timestampFormat_)
+        return nullptr;
+    fluent::applyUiFontFallback(timestampFormat_.Get());
+    timestampFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    timestampFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    timestampFontSize_ = fontSizeDip;
+    return timestampFormat_.Get();
+}
+
+void LyricPanelRenderer::drawRowTimestamp(const LyricPanelRowTimestampInput& input) {
+    if (!input.rt || !input.factory || !input.timeBrush || input.timestampMs < 0 ||
+        input.opacity <= 0.01f || input.rowHeight <= 4.0f)
+        return;
+    IDWriteTextFormat* format = ensureTimestampFormat(input.factory, input.fontSizeDip);
+    if (!format)
+        return;
+    const bool onLeft = input.alignment == LyricAlignment::Right;
+    format->SetTextAlignment(onLeft ? DWRITE_TEXT_ALIGNMENT_LEADING
+                                    : DWRITE_TEXT_ALIGNMENT_TRAILING);
+    const std::wstring text = formatPanelTimestamp(input.timestampMs);
+    const float left = input.areaX - kHoverPadXDip + kTimestampSideInsetDip;
+    const float right = input.areaX + input.areaWidth + kHoverPadXDip - kTimestampSideInsetDip;
+    if (right <= left)
+        return;
+    const D2D1_RECT_F rect = D2D1::RectF(
+        left, input.centerY - input.rowHeight * 0.5f + kHoverInsetYDip,
+        right, input.centerY + input.rowHeight * 0.5f - kHoverInsetYDip);
+    const float previousOpacity = input.timeBrush->GetOpacity();
+    input.timeBrush->SetOpacity(previousOpacity * std::clamp(input.opacity, 0.0f, 1.0f) *
+                                kTimestampOpacity);
+    input.rt->DrawText(text.c_str(), static_cast<UINT32>(text.size()), format, rect,
+                       input.timeBrush);
+    input.timeBrush->SetOpacity(previousOpacity);
 }
 
 ID2D1LinearGradientBrush* LyricPanelRenderer::ensureFadeBrush(
@@ -492,6 +590,8 @@ void LyricPanelRenderer::discardDeviceResources() {
     verticalFade_.Reset();
     horizontalFadeRatio_ = -1.0f;
     verticalFadeRatio_ = -1.0f;
+    timestampFormat_.Reset();
+    timestampFontSize_ = 0.0f;
     if (blurContext_)
         blurContext_->SetTarget(nullptr);
     opacityEffect_.Reset();
