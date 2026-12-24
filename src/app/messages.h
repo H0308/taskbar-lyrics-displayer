@@ -39,5 +39,6 @@ constexpr UINT kMsgLogDirectoryReady = WM_APP + 30;
 constexpr UINT kMsgDiagnosticExportPathReady = WM_APP + 31;
 constexpr UINT kMsgDiagnosticExportFinished = WM_APP + 32;
 constexpr UINT kMsgAiPetRemarksReady = WM_APP + 33;
+constexpr UINT kMsgAiSongAnalysisReady = WM_APP + 34;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

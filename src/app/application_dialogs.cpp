@@ -959,9 +959,7 @@ void App::showManualSearch(HINSTANCE inst) {
         playback_.applyManualLyrics(std::move(result), snap);
         syncAiSecondary();
         syncAiSyllables();
-        syncAiEasterEggs();
-        syncAiPetChoreography();
-        syncAiPetRemarks();
+        syncAiSongAnalysis();
     });
     manualSearchDialog->show();
 }

@@ -20,12 +20,18 @@ constexpr size_t kMaxLyricResponseBytes = 8 * 1024 * 1024;
 std::atomic<bool> g_shutdown{false};
 thread_local std::vector<LyricRequestDiagnostic>* g_requestDiagnostics = nullptr;
 
-int curlXferAbort(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    return g_shutdown.load() ? 1 : 0; // 返回非 0：curl 以 CURLE_ABORTED_BY_CALLBACK 立即返回
-}
+struct HttpAbortContext {
+    const LyricRequest* request = nullptr;
+    const std::atomic<bool>* cancel = nullptr;
 
-int curlRequestXferAbort(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    return static_cast<const LyricRequest*>(context)->cancelled() ? 1 : 0;
+    bool aborted() const {
+        return g_shutdown.load() || (request && request->cancelled()) ||
+               (cancel && cancel->load());
+    }
+};
+
+int curlContextXferAbort(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return static_cast<const HttpAbortContext*>(context)->aborted() ? 1 : 0;
 }
 
 size_t curlWrite(char* ptr, size_t size, size_t nmemb, void* userdata) {
@@ -95,8 +101,10 @@ std::string xmlInnerText(const std::string& xml, const std::string& tag) {
 }
 
 bool httpGet(CURL* curl, const std::string& url, const char* referer, std::string& out,
-             const LyricRequest* request, const wchar_t* sodaOperation, const char* userAgent) {
-    if (g_shutdown.load() || (request && request->cancelled()))
+             const LyricRequest* request, const wchar_t* sodaOperation, const char* userAgent,
+             const std::atomic<bool>* cancel, long timeoutMs) {
+    const HttpAbortContext abortCtx{request, cancel};
+    if (abortCtx.aborted())
         return false;
     curl_easy_reset(curl);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -105,17 +113,17 @@ bool httpGet(CURL* curl, const std::string& url, const char* referer, std::strin
     curl_easy_setopt(curl, CURLOPT_USERAGENT, userAgent ? userAgent : kDefaultUserAgent);
     curl_easy_setopt(curl, CURLOPT_REFERER, referer);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 10000L);
-    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L); // 进度回调用于退出时立即中断
-    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlXferAbort);
-    if (request) {
-        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlRequestXferAbort);
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, request);
-    }
+    const long effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : 10000L;
+    const long connectTimeoutMs = effectiveTimeoutMs < 5000L ? effectiveTimeoutMs : 5000L;
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, connectTimeoutMs);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, effectiveTimeoutMs);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L); // 进度回调用于退出或取消时立即中断
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlContextXferAbort);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &abortCtx);
     // 仅汽水对临时网络错误重试一次；其他歌词来源仍执行原有单次请求。
     for (int attempt = 1; attempt <= (sodaOperation ? 2 : 1); ++attempt) {
-        if (g_shutdown.load() || (request && request->cancelled()))
+        if (abortCtx.aborted())
             return false;
         out.clear();
         const auto started = std::chrono::steady_clock::now();
@@ -132,7 +140,7 @@ bool httpGet(CURL* curl, const std::string& url, const char* referer, std::strin
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - started).count(), code, static_cast<int>(rc)});
         }
-        if (g_shutdown.load() || (request && request->cancelled()))
+        if (abortCtx.aborted())
             return false;
         if (rc == CURLE_OK && code == 200)
             return true;

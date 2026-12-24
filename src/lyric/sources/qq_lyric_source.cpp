@@ -176,9 +176,10 @@ void fillQqSongInfo(CURL* curl, const std::wstring& title, const std::wstring& a
 }
 
 bool fetchQqSongIntro(CURL* curl, const std::wstring& title, const std::wstring& artist,
-                      int64_t durationMs, QqSongIntro& out) {
+                      int64_t durationMs, QqSongIntro& out, const std::atomic<bool>* cancel,
+                      long timeoutMs) {
     out = {};
-    if (!curl || title.empty())
+    if (!curl || title.empty() || (cancel && cancel->load()))
         return false;
     // 歌曲简介只在新版检索接口的结果中提供；GET 方式以 data 参数传入请求体。
     nlohmann::json request;
@@ -197,7 +198,8 @@ bool fetchQqSongIntro(CURL* curl, const std::wstring& title, const std::wstring&
     if (esc)
         curl_free(esc);
     std::string body;
-    if (!httpGet(curl, url, "https://y.qq.com/", body))
+    if (!httpGet(curl, url, "https://y.qq.com/", body, nullptr, nullptr, nullptr, cancel,
+                 timeoutMs))
         return false;
     try {
         const auto j = nlohmann::json::parse(body, nullptr, false);

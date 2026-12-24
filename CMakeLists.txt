@@ -87,7 +87,9 @@ set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/lyric/ai_easter_eggs.cpp
     src/lyric/ai_pet_choreography.cpp
     src/lyric/ai_pet_remarks.cpp
+    src/lyric/ai_request_scheduler.cpp
     src/lyric/ai_secondary_lyric.cpp
+    src/lyric/ai_song_analysis.cpp
     src/lyric/ai_syllable_timing.cpp
     src/lyric/ai_track_match.cpp
     src/lyric/chinese_simplify.cpp

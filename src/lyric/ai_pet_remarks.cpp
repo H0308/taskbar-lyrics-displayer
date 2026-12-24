@@ -2,9 +2,9 @@
 
 #include "logging/runtime_logger.h"
 #include "lyric/ai_chat_client.h"
+#include "lyric/ai_request_scheduler.h"
 #include "lyric/lyric_http.h"
 #include "lyric/sources/qq_lyric_source.h"
-#include "util/background_threads.h"
 
 #include <algorithm>
 #include <atomic>
@@ -120,7 +120,9 @@ std::wstring cachePath(const AiPetRemarksRequest& request) {
     return ai_chat::cacheFilePath(request.cacheDir, hash, L"-remark");
 }
 
-enum class CacheState { Miss, Hit, Expired };
+constexpr long kSongIntroTimeoutMs = 3000;
+
+using CacheState = ai_pet_remarks::CacheState;
 
 // 缓存保存模型回复原文，读取时按同一规则重新解析；过期的缓存只取出说过的话，供新请求避开。
 CacheState loadCache(const std::wstring& path, const AiPetRemarksRequest& request,
@@ -249,9 +251,36 @@ std::string systemPrompt(const AiPetRemarksRequest& request) {
     return prompt;
 }
 
-void fetchFromService(const AiPetRemarksRequest& request, const std::vector<std::wstring>& avoid,
-                      std::atomic<bool>& shutdown, const std::atomic<bool>& cancel,
-                      AiPetRemarksResult& result, std::string& content) {
+std::string bundleRule(const AiPetRemarksRequest& request) {
+    std::string prompt = kPromptHead;
+    if (request.tone) {
+        prompt += "本次的语气为 ";
+        prompt += toneInfo(*request.tone).style;
+    } else {
+        prompt += kMixedTones;
+        for (const auto& info : kTones) {
+            prompt += info.code;
+            prompt += " ";
+            prompt += info.style;
+        }
+        prompt += kMixedTail;
+    }
+    prompt += kPromptWork;
+    prompt += request.instrumental ? kPromptInstrumentalTail : kPromptLyricsTail;
+    prompt += "face 为说话时你的表情，只能取 smile 微笑、cross 眯眼笑、star 星星眼、teary 泪汪汪、"
+              "chin 托腮、sigh 叹气、cheer 握拳、laugh 笑弯腰、heart 比心、surprised 惊讶。"
+              "theme 用一句话概括整首歌的主题和情绪走向，work 为作品信息对象或 null，remarks "
+              "数组元素格式为 {\"when\":\"opening\",\"text\":\"……\",\"face\":\"smile\","
+              "\"work\":true} 或 {\"when\":\"line\",\"line\":12,\"text\":\"……\",\"face\":"
+              "\"sigh\",\"work\":false}。";
+    if (!request.tone)
+        prompt += kMixedFormat;
+    return prompt;
+}
+
+int64_t fetchFromService(const AiPetRemarksRequest& request, const std::vector<std::wstring>& avoid,
+                         std::atomic<bool>& shutdown, const std::atomic<bool>& cancel,
+                         AiPetRemarksResult& result, std::string& content) {
     json input;
     input["title"] = lyric_detail::toUtf8(request.title);
     input["artist"] = lyric_detail::toUtf8(request.artist);
@@ -296,18 +325,36 @@ void fetchFromService(const AiPetRemarksRequest& request, const std::vector<std:
     result.networkError = static_cast<int>(response.curlResult);
     result.error = ai_chat::responseContent(response, content);
     if (!result.error.empty())
-        return;
+        return response.retryAfterMs;
     if (!ai_pet_remarks::parseResponse(content, request.tone, request.instrumental,
                                        request.lines.size(), result.remarks)) {
         result.error = L"AI 返回的宠物评论格式无法识别";
-        return;
+        return response.retryAfterMs;
     }
     result.ok = true;
+    return response.retryAfterMs;
 }
 
 } // namespace
 
 namespace ai_pet_remarks {
+
+const char* toneCode(const std::optional<PetRemarkTone>& tone) { return ::toneCode(tone); }
+std::wstring cachePath(const AiPetRemarksRequest& request) { return ::cachePath(request); }
+CacheState loadCache(const std::wstring& path, const AiPetRemarksRequest& request,
+                     AiPetRemarksResult& result, std::vector<std::wstring>& avoid) {
+    return ::loadCache(path, request, result, avoid);
+}
+void saveCache(const std::wstring& path, const AiPetRemarksRequest& request,
+               const std::string& content) {
+    ::saveCache(path, request, content);
+}
+std::string bundlePromptRule(const AiPetRemarksRequest& request) { return ::bundleRule(request); }
+int64_t fetchSingle(const AiPetRemarksRequest& request, const std::vector<std::wstring>& avoid,
+                    std::atomic<bool>& shutdown, const std::atomic<bool>& cancel,
+                    AiPetRemarksResult& result, std::string& content) {
+    return ::fetchFromService(request, avoid, shutdown, cancel, result, content);
+}
 
 bool soundtrackHint(const std::wstring& title, const std::wstring& album,
                     const std::wstring& songIntro) {
@@ -425,93 +472,150 @@ bool parseResponse(const std::string& content, std::optional<PetRemarkTone> tone
 } // namespace ai_pet_remarks
 
 struct AiPetRemarksProvider::Impl {
-    std::atomic<bool> shutdown{false};
-    BackgroundThreads threads;
+    std::unique_ptr<AiRequestScheduler> ownedScheduler;
+    AiRequestScheduler* scheduler = nullptr;
 
-    ~Impl() {
-        shutdown.store(true);
-        threads.stopAndJoin();
+    explicit Impl(AiRequestScheduler* shared) {
+        if (shared) {
+            scheduler = shared;
+        } else {
+            ownedScheduler = std::make_unique<AiRequestScheduler>();
+            scheduler = ownedScheduler.get();
+        }
     }
 };
 
-AiPetRemarksProvider::AiPetRemarksProvider() : impl_(std::make_unique<Impl>()) {
+AiPetRemarksProvider::AiPetRemarksProvider(AiRequestScheduler* scheduler)
+    : impl_(std::make_unique<Impl>(scheduler)) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 }
 
 AiPetRemarksProvider::~AiPetRemarksProvider() = default;
 
 void AiPetRemarksProvider::cancelRequest(uint64_t id) {
-    if (impl_)
-        impl_->threads.cancel(id);
+    if (impl_ && impl_->scheduler)
+        impl_->scheduler->cancel(id);
 }
 
 uint64_t AiPetRemarksProvider::requestAsync(AiPetRemarksRequest request, ResultCallback cb) {
-    Impl* impl = impl_.get();
-    return impl->threads.start([impl, request = std::move(request), cb = std::move(cb)](
-                                   const std::atomic<bool>& cancel) mutable {
-        const auto started = std::chrono::steady_clock::now();
-        AiPetRemarksResult result;
-        CacheState cache = CacheState::Miss;
+    AiRequestScheduler* scheduler = impl_->scheduler;
+    auto sharedReq = std::make_shared<AiPetRemarksRequest>(std::move(request));
+    auto sharedCb = std::make_shared<ResultCallback>(std::move(cb));
+    const auto started = std::chrono::steady_clock::now();
+    return scheduler->submit([scheduler, sharedReq, sharedCb, started](
+                                 uint64_t, const std::atomic<bool>& cancel)
+                                 -> std::optional<AiScheduledTask> {
         bool introFound = false;
+        CacheState cache = CacheState::Miss;
+        std::vector<std::wstring> avoid;
+        std::wstring path;
+        auto logAndEmit = [&](AiPetRemarksResult result) {
+            result.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - started)
+                                   .count();
+            runtime_log::writef(
+                L"[lyric][ai-pet-remarks] result=%ls source=%ls tone=%hs mode=%ls "
+                L"remarks=%zu elapsed=%lldms http=%ld curl=%d error=\"%ls\" "
+                L"intro-found=%d intro=\"%ls\" album=\"%ls\" soundtrack-hint=%d "
+                L"work=\"%ls\" work-remarks=%zu theme=\"%ls\"",
+                result.ok ? L"success" : L"failed",
+                result.fromCache               ? L"cache"
+                : cache == CacheState::Expired ? L"service-refresh"
+                                               : L"service",
+                ai_pet_remarks::toneCode(sharedReq->tone),
+                sharedReq->instrumental ? L"instrumental" : L"lyrics",
+                result.remarks.items.size(), static_cast<long long>(result.elapsedMs),
+                result.httpStatus, result.networkError, result.error.c_str(), introFound ? 1 : 0,
+                sharedReq->songIntro.c_str(), sharedReq->album.c_str(),
+                ai_pet_remarks::soundtrackHint(sharedReq->title, sharedReq->album,
+                                               sharedReq->songIntro)
+                    ? 1
+                    : 0,
+                result.remarks.work.c_str(),
+                static_cast<size_t>(std::count_if(
+                    result.remarks.items.begin(), result.remarks.items.end(),
+                    [](const PetRemark& item) { return item.aboutWork; })),
+                result.remarks.theme.c_str());
+            if (!scheduler->shutdownFlag().load() && !cancel.load() && sharedCb && *sharedCb)
+                (*sharedCb)(std::move(result));
+        };
         try {
-            // 歌曲简介决定作品是否可确认，也参与缓存区分，因此先于读缓存检索。
             if (CURL* curl = curl_easy_init()) {
                 lyric_detail::QqSongIntro intro;
-                introFound = lyric_detail::fetchQqSongIntro(curl, request.title, request.artist,
-                                                            request.durationMs, intro);
+                introFound = lyric_detail::fetchQqSongIntro(
+                    curl, sharedReq->title, sharedReq->artist, sharedReq->durationMs, intro,
+                    &cancel, kSongIntroTimeoutMs);
                 curl_easy_cleanup(curl);
                 if (introFound) {
-                    request.songIntro = intro.subtitle;
-                    if (request.album.empty())
-                        request.album = intro.album;
+                    sharedReq->songIntro = intro.subtitle;
+                    if (sharedReq->album.empty())
+                        sharedReq->album = intro.album;
                 }
             }
-            if (impl->shutdown.load() || cancel.load())
-                return;
-            const std::wstring path = cachePath(request);
-            std::vector<std::wstring> avoid;
+            if (scheduler->shutdownFlag().load() || cancel.load())
+                return std::nullopt;
+            path = ai_pet_remarks::cachePath(*sharedReq);
+            AiPetRemarksResult cached;
             if (!path.empty())
-                cache = loadCache(path, request, result, avoid);
+                cache = ai_pet_remarks::loadCache(path, *sharedReq, cached, avoid);
             if (cache == CacheState::Hit) {
-                result.ok = true;
-                result.fromCache = true;
-            } else {
-                result = {};
-                std::string content;
-                fetchFromService(request, avoid, impl->shutdown, cancel, result, content);
-                if (result.ok && !path.empty() && !impl->shutdown.load() && !cancel.load())
-                    saveCache(path, request, content);
+                cached.ok = true;
+                cached.fromCache = true;
+                logAndEmit(std::move(cached));
+                return std::nullopt;
             }
         } catch (...) {
-            result = {};
-            result.error = L"AI 宠物评论生成失败";
         }
-        result.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now() - started)
-                               .count();
-        runtime_log::writef(L"[lyric][ai-pet-remarks] result=%ls source=%ls tone=%hs mode=%ls "
-                            L"remarks=%zu elapsed=%lldms http=%ld curl=%d error=\"%ls\" "
-                            L"intro-found=%d intro=\"%ls\" album=\"%ls\" soundtrack-hint=%d "
-                            L"work=\"%ls\" work-remarks=%zu theme=\"%ls\"",
-                            result.ok ? L"success" : L"failed",
-                            result.fromCache                  ? L"cache"
-                            : cache == CacheState::Expired    ? L"service-refresh"
-                                                              : L"service",
-                            toneCode(request.tone),
-                            request.instrumental ? L"instrumental" : L"lyrics",
-                            result.remarks.items.size(), static_cast<long long>(result.elapsedMs),
-                            result.httpStatus, result.networkError, result.error.c_str(),
-                            introFound ? 1 : 0, request.songIntro.c_str(), request.album.c_str(),
-                            ai_pet_remarks::soundtrackHint(request.title, request.album,
-                                                           request.songIntro)
-                                ? 1
-                                : 0,
-                            result.remarks.work.c_str(),
-                            static_cast<size_t>(std::count_if(
-                                result.remarks.items.begin(), result.remarks.items.end(),
-                                [](const PetRemark& item) { return item.aboutWork; })),
-                            result.remarks.theme.c_str());
-        if (!impl->shutdown.load() && !cancel.load() && cb)
-            cb(std::move(result));
+        AiScheduledTask task;
+        task.priority = AiRequestPriority::Low;
+        task.serviceKey = ai_chat::normalizeServiceKey(sharedReq->service.baseUrl);
+        task.run = [scheduler, sharedReq, sharedCb, path, avoid = std::move(avoid), cache,
+                    introFound, started](const std::atomic<bool>& taskCancel,
+                                         bool) -> AiScheduledOutcome {
+            AiPetRemarksResult result;
+            int64_t retryAfterMs = 0;
+            try {
+                std::string content;
+                retryAfterMs = ai_pet_remarks::fetchSingle(
+                    *sharedReq, avoid, scheduler->shutdownFlag(), taskCancel, result, content);
+                if (result.ok && !path.empty() && !scheduler->shutdownFlag().load() &&
+                    !taskCancel.load())
+                    ai_pet_remarks::saveCache(path, *sharedReq, content);
+            } catch (...) {
+                result = {};
+                result.error = L"AI 宠物评论生成失败";
+            }
+            result.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - started)
+                                   .count();
+            runtime_log::writef(
+                L"[lyric][ai-pet-remarks] result=%ls source=%ls tone=%hs mode=%ls "
+                L"remarks=%zu elapsed=%lldms http=%ld curl=%d error=\"%ls\" "
+                L"intro-found=%d intro=\"%ls\" album=\"%ls\" soundtrack-hint=%d "
+                L"work=\"%ls\" work-remarks=%zu theme=\"%ls\"",
+                result.ok ? L"success" : L"failed",
+                result.fromCache               ? L"cache"
+                : cache == CacheState::Expired ? L"service-refresh"
+                                               : L"service",
+                ai_pet_remarks::toneCode(sharedReq->tone),
+                sharedReq->instrumental ? L"instrumental" : L"lyrics",
+                result.remarks.items.size(), static_cast<long long>(result.elapsedMs),
+                result.httpStatus, result.networkError, result.error.c_str(), introFound ? 1 : 0,
+                sharedReq->songIntro.c_str(), sharedReq->album.c_str(),
+                ai_pet_remarks::soundtrackHint(sharedReq->title, sharedReq->album,
+                                               sharedReq->songIntro)
+                    ? 1
+                    : 0,
+                result.remarks.work.c_str(),
+                static_cast<size_t>(std::count_if(
+                    result.remarks.items.begin(), result.remarks.items.end(),
+                    [](const PetRemark& item) { return item.aboutWork; })),
+                result.remarks.theme.c_str());
+            const AiScheduledOutcome outcome{result.httpStatus, retryAfterMs};
+            if (!scheduler->shutdownFlag().load() && !taskCancel.load() && sharedCb && *sharedCb)
+                (*sharedCb)(std::move(result));
+            return outcome;
+        };
+        return task;
     });
 }

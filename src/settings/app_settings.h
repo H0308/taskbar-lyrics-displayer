@@ -169,6 +169,13 @@ struct AppSettings {
     AiTranslationStyle aiTranslationStyle_ = AiTranslationStyle::Standard;
     std::wstring aiBaseUrl_;
     std::wstring aiModel_;
+    // 按功能区分模型的可选覆盖；为空时跟随默认模型 aiModel_。
+    std::wstring aiSecondaryModel_;
+    std::wstring aiSyllableTimingModel_;
+    std::wstring aiEasterEggsModel_;
+    std::wstring aiPetChoreographyModel_;
+    std::wstring aiPetRemarksModel_;
+    std::wstring aiTrackMatchModel_;
     bool doubleLineLyricsEnabled_ = false;
     uint32_t lyricEffects_ = 0;
     bool lyricPlayedGradient_ = false;
@@ -216,6 +223,10 @@ struct AppSettings {
     bool usesCustomPlaybackOrder() const noexcept {
         return !playbackLatestFirstOverride_ && !highPriorityPlaybackSources_.empty();
     }
+
+    const std::wstring& aiModelOverride(AiFeature feature) const;
+    std::wstring& aiModelOverrideMutable(AiFeature feature);
+    const std::wstring& effectiveAiModel(AiFeature feature) const;
 
     // 保留既有字段读取规则及主题初始化顺序；迁移标志在部分字段异常时仍保留。
     TaskbarAnchorSpec taskbarAnchor() const;

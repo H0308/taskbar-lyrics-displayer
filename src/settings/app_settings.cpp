@@ -717,6 +717,12 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     }
     aiBaseUrl_ = toWide(j.value("aiBaseUrl", std::string()));
     aiModel_ = toWide(j.value("aiModel", std::string()));
+    aiSecondaryModel_ = toWide(j.value("aiSecondaryModel", std::string()));
+    aiSyllableTimingModel_ = toWide(j.value("aiSyllableTimingModel", std::string()));
+    aiEasterEggsModel_ = toWide(j.value("aiEasterEggsModel", std::string()));
+    aiPetChoreographyModel_ = toWide(j.value("aiPetChoreographyModel", std::string()));
+    aiPetRemarksModel_ = toWide(j.value("aiPetRemarksModel", std::string()));
+    aiTrackMatchModel_ = toWide(j.value("aiTrackMatchModel", std::string()));
     doubleLineLyricsEnabled_ = j.value("doubleLineLyrics", false);
     lyricPlayedGradient_ = j.value("lyricPlayedGradient", false);
     simulateWordByWordLyrics_ = j.value("simulateWordByWordLyrics", false);
@@ -1151,6 +1157,12 @@ nlohmann::json AppSettings::toJson() const {
     j["aiTranslationStyle"] = aiTranslationStyleCode(aiTranslationStyle_);
     j["aiBaseUrl"] = toUtf8(aiBaseUrl_);
     j["aiModel"] = toUtf8(aiModel_);
+    j["aiSecondaryModel"] = toUtf8(aiSecondaryModel_);
+    j["aiSyllableTimingModel"] = toUtf8(aiSyllableTimingModel_);
+    j["aiEasterEggsModel"] = toUtf8(aiEasterEggsModel_);
+    j["aiPetChoreographyModel"] = toUtf8(aiPetChoreographyModel_);
+    j["aiPetRemarksModel"] = toUtf8(aiPetRemarksModel_);
+    j["aiTrackMatchModel"] = toUtf8(aiTrackMatchModel_);
     j["doubleLineLyrics"] = doubleLineLyricsEnabled_;
     j["lyricEffects"] = lyricEffects_;
     j["lyricPlayedGradient"] = lyricPlayedGradient_;
@@ -1236,4 +1248,54 @@ nlohmann::json AppSettings::toJson() const {
     j["frameRate"] = frameRate_;
 
     return j;
+}
+
+const std::wstring& AppSettings::aiModelOverride(AiFeature feature) const {
+    static const std::wstring kEmpty;
+    switch (feature) {
+    case AiFeature::Secondary:
+        return aiSecondaryModel_;
+    case AiFeature::SyllableTiming:
+        return aiSyllableTimingModel_;
+    case AiFeature::EasterEggs:
+        return aiEasterEggsModel_;
+    case AiFeature::PetChoreography:
+        return aiPetChoreographyModel_;
+    case AiFeature::PetRemarks:
+        return aiPetRemarksModel_;
+    case AiFeature::TrackMatch:
+        return aiTrackMatchModel_;
+    case AiFeature::Default:
+    default:
+        return kEmpty;
+    }
+}
+
+std::wstring& AppSettings::aiModelOverrideMutable(AiFeature feature) {
+    switch (feature) {
+    case AiFeature::Secondary:
+        return aiSecondaryModel_;
+    case AiFeature::SyllableTiming:
+        return aiSyllableTimingModel_;
+    case AiFeature::EasterEggs:
+        return aiEasterEggsModel_;
+    case AiFeature::PetChoreography:
+        return aiPetChoreographyModel_;
+    case AiFeature::PetRemarks:
+        return aiPetRemarksModel_;
+    case AiFeature::TrackMatch:
+        return aiTrackMatchModel_;
+    case AiFeature::Default:
+    default:
+        return aiModel_;
+    }
+}
+
+const std::wstring& AppSettings::effectiveAiModel(AiFeature feature) const {
+    if (feature != AiFeature::Default) {
+        const std::wstring& overrideModel = aiModelOverride(feature);
+        if (!overrideModel.empty())
+            return overrideModel;
+    }
+    return aiModel_;
 }

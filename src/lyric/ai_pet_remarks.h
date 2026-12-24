@@ -3,6 +3,7 @@
 #include "lyric/ai_secondary_types.h"
 #include "lyric/pet_remark_types.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -45,14 +46,28 @@ struct AiPetRemarksResult {
     int64_t elapsedMs = 0;
 };
 
+class AiRequestScheduler;
+
 namespace ai_pet_remarks {
 
 inline constexpr size_t kMaxRemarkLength = 40; // UTF-16 码元，约 30 个汉字加标点，气泡两到三行
+
+enum class CacheState { Miss, Hit, Expired };
 
 // 歌名、专辑或歌曲简介带有影视、动画或游戏原声的字样（主题曲、插曲、OST、书名号等）时返回 true，
 // 只作为提示交给 AI，是否出自某部作品仍由 AI 判断。
 bool soundtrackHint(const std::wstring& title, const std::wstring& album,
                     const std::wstring& songIntro = {});
+const char* toneCode(const std::optional<PetRemarkTone>& tone);
+std::wstring cachePath(const AiPetRemarksRequest& request);
+CacheState loadCache(const std::wstring& path, const AiPetRemarksRequest& request,
+                     AiPetRemarksResult& result, std::vector<std::wstring>& avoid);
+void saveCache(const std::wstring& path, const AiPetRemarksRequest& request,
+               const std::string& content);
+std::string bundlePromptRule(const AiPetRemarksRequest& request);
+int64_t fetchSingle(const AiPetRemarksRequest& request, const std::vector<std::wstring>& avoid,
+                    std::atomic<bool>& shutdown, const std::atomic<bool>& cancel,
+                    AiPetRemarksResult& result, std::string& content);
 
 // content 为模型回复正文；超长、重复、时机或行号不合法的条目逐条丢弃；tone 为空（混合语气）时
 // 缺少或不认识语气的条目也丢弃。
@@ -62,12 +77,12 @@ bool parseResponse(const std::string& content, std::optional<PetRemarkTone> tone
 
 } // namespace ai_pet_remarks
 
-// 每个请求独立线程执行；结果在工作线程回调，调用方负责投递回拥有线程。
+// 通过共享或内置调度器异步执行；结果在工作线程回调，调用方负责投递回拥有线程。
 class AiPetRemarksProvider {
 public:
     using ResultCallback = std::function<void(AiPetRemarksResult)>;
 
-    AiPetRemarksProvider();
+    explicit AiPetRemarksProvider(AiRequestScheduler* scheduler = nullptr);
     ~AiPetRemarksProvider();
 
     AiPetRemarksProvider(const AiPetRemarksProvider&) = delete;

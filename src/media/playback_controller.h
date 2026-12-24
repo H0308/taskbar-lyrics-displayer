@@ -9,6 +9,8 @@
 #include "lyric/ai_easter_eggs.h"
 #include "lyric/ai_pet_choreography.h"
 #include "lyric/ai_pet_remarks.h"
+#include "lyric/ai_request_scheduler.h"
+#include "lyric/ai_song_analysis.h"
 #include "lyric/ai_track_match.h"
 #include "lyric/lyric_provider.h"
 #include <functional>
@@ -108,6 +110,28 @@ struct AiPetRemarksTaskState {
     bool pending = false;
     bool attempted = false;
     uint64_t generation = 0;
+};
+
+struct AiSongAnalysisBatchOptions {
+    AiServiceConfig service;
+    bool wantEasterEggs = false;
+    std::wstring easterEggsCacheDir;
+    bool wantPetChoreography = false;
+    std::wstring petChoreographyCacheDir;
+    bool wantPetRemarks = false;
+    std::optional<PetRemarkTone> petRemarkTone;
+    PetRemarkContext petRemarkContext;
+    std::wstring petRemarksCacheDir;
+};
+
+struct AiSongAnalysisPayload {
+    std::wstring key;
+    uint64_t requestGeneration = 0;
+    uint64_t contentHash = 0;
+    uint64_t easterEggsGen = 0;
+    uint64_t petChoreographyGen = 0;
+    uint64_t petRemarksGen = 0;
+    AiSongAnalysisResult result;
 };
 
 // 每个歌词请求代次最多识别一次；代次变化即视为未尝试，无需在各切歌路径单独清理。
@@ -211,6 +235,7 @@ public:
                        std::function<void(const SmtcSnapshot&, PresentationUpdate)> publish,
                        std::function<void(const SmtcSnapshot&)> logState,
                        std::function<void()> coverChanged);
+    ~PlaybackController();
     const PlaybackState& state() const { return state_; }
     LyricProvider& lyricProvider() { return provider; }
     uint64_t requestManualAiSecondary(AiSecondaryRequest request,
@@ -301,6 +326,9 @@ public:
     void onAiPetRemarksReady(std::unique_ptr<AiPetRemarksPayload> payload);
     // 作废在途请求并撤下已接收的评论，之后可重新请求。
     void clearAiPetRemarks();
+    // 将同一模型的彩蛋、宠物编排、宠物评论打包提交：已命中缓存项立刻生效，其余合并请求。
+    bool requestAiSongAnalysis(const AiSongAnalysisBatchOptions& options);
+    void onAiSongAnalysisReady(std::unique_ptr<AiSongAnalysisPayload> payload);
     // 清除 AI 翻译/罗马音/音节/彩蛋/宠物编排磁盘缓存前调用：取消在途请求防回写并重置尝试标记，
     // 保留当前正在显示的歌词内容不受影响。
     void invalidateAiSecondaryCacheState();
@@ -326,6 +354,16 @@ private:
     // 用 AI 结果整首覆盖该类辅助歌词；texts 按行对应，空字符串表示该行无内容。
     void overlayAiSecondary(AiSecondaryKind kind, std::vector<std::wstring>& texts);
 
+    struct ActiveAnalysisBatch {
+        uint64_t token = 0;
+        uint64_t easterEggsGen = 0;
+        uint64_t petChoreographyGen = 0;
+        uint64_t petRemarksGen = 0;
+    };
+    void cancelAllAnalysisBatches();
+    void detachAnalysisSubtask(uint64_t easterEggsGen, uint64_t petChoreographyGen,
+                               uint64_t petRemarksGen);
+
     PlaybackState state_;
     std::wstring currentSourceAppId_;
     uint64_t currentSessionGeneration_ = 0;
@@ -338,16 +376,20 @@ private:
     AiTrackMatchSource aiTrackMatchSource_;
     LyricProvider provider;
     CoverProvider coverProvider;
+    // 必须声明在所有 AI Provider 之前，并在 ~PlaybackController() 中最先停止并 join 线程。
+    std::unique_ptr<AiRequestScheduler> aiScheduler_;
     AiSecondaryLyricProvider aiProvider_;
     AiTrackMatchProvider aiTrackMatchProvider_;
     AiSyllableTimingProvider aiSyllableProvider_;
     AiEasterEggProvider aiEasterEggProvider_;
     AiPetChoreographyProvider aiPetChoreographyProvider_;
     AiPetRemarksProvider aiPetRemarksProvider_;
+    AiSongAnalysisProvider aiSongAnalysisProvider_;
     uint64_t activeAiSecondaryToken_[2]{};
     uint64_t activeAiTrackMatchToken_ = 0;
     uint64_t activeAiSyllablesToken_ = 0;
     uint64_t activeAiEasterEggsToken_ = 0;
     uint64_t activeAiPetChoreographyToken_ = 0;
     uint64_t activeAiPetRemarksToken_ = 0;
+    std::vector<ActiveAnalysisBatch> activeAnalysisBatches_;
 };

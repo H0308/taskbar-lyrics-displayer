@@ -439,11 +439,8 @@ void App::updateFloatingLayoutForMonitor(const std::wstring& deviceName,
     if (next.style != before.floating.style ||
         next.capsuleVertical != before.floating.capsuleVertical)
         syncTaskbarOrientation();
-    if (next.style != before.floating.style) {
-        syncAiEasterEggs();
-        syncAiPetChoreography();
-        syncAiPetRemarks();
-    }
+    if (next.style != before.floating.style)
+        syncAiSongAnalysis();
     if (next.ignoreFullscreenRenderMode != before.floating.ignoreFullscreenRenderMode)
         syncFullscreenRenderMode(true);
     if (continuous) {
@@ -997,9 +994,7 @@ void App::syncLyricEggFestival() {
 void App::applyEffectiveTaskbarSettings() {
     publishTaskbarAppearance();
     syncTaskbarView(monitor.snapshot());
-    syncAiEasterEggs();
-    syncAiPetChoreography();
-    syncAiPetRemarks();
+    syncAiSongAnalysis();
 }
 
 bool App::hostIgnoresFullscreenRenderMode(const TaskbarHost* host) const {
@@ -1216,8 +1211,7 @@ void App::applyPetVisible(bool on) {
     settings_.petVisible_ = on;
     logSettingBool(L"pet-visible", on);
     commitAppearanceSettings();
-    syncAiPetChoreography();
-    syncAiPetRemarks();
+    syncAiSongAnalysis();
 }
 
 void App::applyPetEmbeddedVisible(bool on) {
@@ -1226,8 +1220,7 @@ void App::applyPetEmbeddedVisible(bool on) {
     settings_.petEmbeddedVisible_ = on;
     logSettingBool(L"pet-embedded-visible", on);
     commitAppearanceSettings();
-    syncAiPetChoreography();
-    syncAiPetRemarks();
+    syncAiSongAnalysis();
 }
 
 void App::applyHoverControlStyle(int style) {
@@ -1626,9 +1619,7 @@ void App::applyAiServiceEnabled(bool on) {
     publishTaskbarAppearance();
     syncAiSecondary();
     syncAiSyllables();
-    syncAiEasterEggs();
-    syncAiPetChoreography();
-    syncAiPetRemarks();
+    syncAiSongAnalysis();
     if (on)
         playback_.startAiTrackMatch();
     else
@@ -1679,6 +1670,22 @@ void App::applyAiSyllableTimingEnabled(bool on) {
     refreshSettingsDialog(true);
 }
 
+bool App::resolveAiServiceConfig(AiFeature feature, AiServiceConfig& out) {
+    out = {};
+    if (!aiServiceActive())
+        return false;
+    out.baseUrl = settings_.aiBaseUrl_;
+    out.model = settings_.effectiveAiModel(feature);
+    if (out.model.empty())
+        return false;
+    if (!ai_secondary::loadApiKey(out.apiKey)) {
+        aiApiKeyConfigured_ = false;
+        refreshSettingsDialog(true);
+        return false;
+    }
+    return true;
+}
+
 void App::syncAiSyllables() {
     if (!settings_.simulateWordByWordLyrics_ || !settings_.aiSyllableTimingEnabled_ ||
         !aiServiceActive()) {
@@ -1687,12 +1694,9 @@ void App::syncAiSyllables() {
     }
     if (!playback_.aiSyllablesRequestable())
         return;
-    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
-    if (!ai_secondary::loadApiKey(service.apiKey)) {
-        aiApiKeyConfigured_ = false;
-        refreshSettingsDialog(true);
+    AiServiceConfig service;
+    if (!resolveAiServiceConfig(AiFeature::SyllableTiming, service))
         return;
-    }
     playback_.requestAiSyllables(service, aiSyllableTimingCacheDir());
 }
 
@@ -1702,7 +1706,7 @@ void App::applyAiEasterEggsEnabled(bool on) {
     settings_.aiEasterEggsEnabled_ = on;
     logSettingBool(L"ai-easter-eggs", on);
     commitAppearanceSettings();
-    syncAiEasterEggs();
+    syncAiSongAnalysis();
 }
 
 bool App::anyHostDisplaysLyricEasterEggs() const {
@@ -1721,33 +1725,11 @@ bool App::anyHostDisplaysLyricEasterEggs() const {
     return supported;
 }
 
-void App::syncAiEasterEggs() {
-    if (!settings_.aiEasterEggsEnabled_ || !aiServiceActive()) {
-        playback_.clearAiEasterEggs();
-        return;
-    }
-    if (!anyHostDisplaysLyricEasterEggs() || !playback_.aiEasterEggsRequestable())
-        return;
-    // 彩蛋按逐字时间触发，逐行歌词未开启模拟逐字时不请求。
-    const auto& lines = playback_.state().currentLyrics_;
-    if (!settings_.simulateWordByWordLyrics_ &&
-        std::none_of(lines.begin(), lines.end(),
-                     [](const LyricLine& line) { return !line.chars.empty(); }))
-        return;
-    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
-    if (!ai_secondary::loadApiKey(service.apiKey)) {
-        aiApiKeyConfigured_ = false;
-        refreshSettingsDialog(true);
-        return;
-    }
-    playback_.requestAiEasterEggs(service, aiEasterEggsCacheDir());
-}
-
 void App::applyAiPetChoreographyEnabled(bool on) {
     settings_.aiPetChoreographyEnabled_ = on;
     logSettingBool(L"ai-pet-choreography", on);
     saveSettings();
-    syncAiPetChoreography();
+    syncAiSongAnalysis();
     refreshSettingsDialog(true);
 }
 
@@ -1776,27 +1758,11 @@ bool App::anyHostShowsPet() const {
     return shown;
 }
 
-void App::syncAiPetChoreography() {
-    if (!settings_.aiPetChoreographyEnabled_ || !settings_.petVisible_ || !aiServiceActive()) {
-        playback_.clearAiPetChoreography();
-        return;
-    }
-    if (!playback_.aiPetChoreographyRequestable() || !anyHostShowsPet())
-        return;
-    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
-    if (!ai_secondary::loadApiKey(service.apiKey)) {
-        aiApiKeyConfigured_ = false;
-        refreshSettingsDialog(true);
-        return;
-    }
-    playback_.requestAiPetChoreography(service, aiPetChoreographyCacheDir());
-}
-
 void App::applyAiPetRemarksEnabled(bool on) {
     settings_.aiPetRemarksEnabled_ = on;
     logSettingBool(L"ai-pet-remarks", on);
     saveSettings();
-    syncAiPetRemarks();
+    syncAiSongAnalysis();
     refreshSettingsDialog(true);
 }
 
@@ -1809,7 +1775,7 @@ void App::applyPetRemarkTone(int tone) {
     saveSettings();
     // 已收到的评论属于旧语气，撤下后按新语气重新请求。
     playback_.clearAiPetRemarks();
-    syncAiPetRemarks();
+    syncAiSongAnalysis();
     refreshSettingsDialog(true);
 }
 
@@ -1868,25 +1834,79 @@ PetRemarkContext App::petRemarkContext() const {
     return context;
 }
 
-void App::syncAiPetRemarks() {
-    if (!settings_.aiPetRemarksEnabled_ || !settings_.petVisible_ || !aiServiceActive()) {
+void App::syncAiSongAnalysis() {
+    const bool serviceOn = aiServiceActive();
+
+    const bool eggsEnabled = settings_.aiEasterEggsEnabled_ && serviceOn;
+    if (!eggsEnabled)
+        playback_.clearAiEasterEggs();
+    const bool choreoEnabled =
+        settings_.aiPetChoreographyEnabled_ && settings_.petVisible_ && serviceOn;
+    if (!choreoEnabled)
+        playback_.clearAiPetChoreography();
+    const bool remarksEnabled =
+        settings_.aiPetRemarksEnabled_ && settings_.petVisible_ && serviceOn;
+    if (!remarksEnabled)
         playback_.clearAiPetRemarks();
-        return;
+
+    bool wantEggs = false;
+    if (eggsEnabled && anyHostDisplaysLyricEasterEggs() && playback_.aiEasterEggsRequestable()) {
+        const auto& lines = playback_.state().currentLyrics_;
+        wantEggs = settings_.simulateWordByWordLyrics_ ||
+                   std::any_of(lines.begin(), lines.end(),
+                               [](const LyricLine& line) { return !line.chars.empty(); });
     }
-    if (!playback_.aiPetRemarksRequestable() || !anyHostShowsPet())
+    const bool hostShowsPet = (choreoEnabled || remarksEnabled) && anyHostShowsPet();
+    const bool wantChoreo = choreoEnabled && hostShowsPet && playback_.aiPetChoreographyRequestable();
+    const bool wantRemarks = remarksEnabled && hostShowsPet && playback_.aiPetRemarksRequestable();
+
+    if (!wantEggs && !wantChoreo && !wantRemarks)
         return;
-    AiServiceConfig service{settings_.aiBaseUrl_, settings_.aiModel_, {}};
-    if (!ai_secondary::loadApiKey(service.apiKey)) {
+
+    std::wstring apiKey;
+    if (!ai_secondary::loadApiKey(apiKey)) {
         aiApiKeyConfigured_ = false;
         refreshSettingsDialog(true);
         return;
     }
-    // 「随机」时一首歌混合多种语气，由 AI 为每条评论标明语气。
-    std::optional<PetRemarkTone> tone;
-    if (settings_.petRemarkTone_ > 0)
-        tone = static_cast<PetRemarkTone>(
-            std::clamp(settings_.petRemarkTone_ - 1, 0, kPetRemarkToneCount - 1));
-    playback_.requestAiPetRemarks(service, tone, petRemarkContext(), aiPetRemarksCacheDir());
+
+    // 按实际生效的模型归组：使用同一模型的彩蛋、宠物编排与评论自动合并为单次请求。
+    std::vector<AiSongAnalysisBatchOptions> batches;
+    auto bucketFor = [&](AiFeature feature) -> AiSongAnalysisBatchOptions& {
+        const std::wstring& model = settings_.effectiveAiModel(feature);
+        for (auto& batch : batches) {
+            if (batch.service.model == model)
+                return batch;
+        }
+        AiSongAnalysisBatchOptions batch;
+        batch.service = AiServiceConfig{settings_.aiBaseUrl_, model, apiKey};
+        batches.push_back(std::move(batch));
+        return batches.back();
+    };
+
+    if (wantEggs) {
+        auto& batch = bucketFor(AiFeature::EasterEggs);
+        batch.wantEasterEggs = true;
+        batch.easterEggsCacheDir = aiEasterEggsCacheDir();
+    }
+    if (wantChoreo) {
+        auto& batch = bucketFor(AiFeature::PetChoreography);
+        batch.wantPetChoreography = true;
+        batch.petChoreographyCacheDir = aiPetChoreographyCacheDir();
+    }
+    if (wantRemarks) {
+        auto& batch = bucketFor(AiFeature::PetRemarks);
+        batch.wantPetRemarks = true;
+        if (settings_.petRemarkTone_ > 0) {
+            batch.petRemarkTone = static_cast<PetRemarkTone>(
+                std::clamp(settings_.petRemarkTone_ - 1, 0, kPetRemarkToneCount - 1));
+        }
+        batch.petRemarkContext = petRemarkContext();
+        batch.petRemarksCacheDir = aiPetRemarksCacheDir();
+    }
+
+    for (const auto& batch : batches)
+        playback_.requestAiSongAnalysis(batch);
 }
 
 void App::applyOnboardingPreset(int preset) {
@@ -1933,12 +1953,8 @@ std::optional<AiTrackMatchOptions> App::aiTrackMatchOptions(const SmtcSnapshot& 
         (identifyFirst && !aiTrackMatchIdentifiesFirst(snap)))
         return std::nullopt;
     AiTrackMatchOptions options;
-    options.service = {settings_.aiBaseUrl_, settings_.aiModel_, {}};
-    if (!ai_secondary::loadApiKey(options.service.apiKey)) {
-        aiApiKeyConfigured_ = false;
-        refreshSettingsDialog(true);
+    if (!resolveAiServiceConfig(AiFeature::TrackMatch, options.service))
         return std::nullopt;
-    }
     options.cacheDir = aiTrackMatchCacheDir();
     return options;
 }
@@ -2020,12 +2036,10 @@ std::optional<ManualSearchAiService> App::manualSearchAiService() {
     if (!aiServiceActive())
         return std::nullopt;
     ManualSearchAiService value;
-    value.service = {settings_.aiBaseUrl_, settings_.aiModel_, {}};
-    if (!ai_secondary::loadApiKey(value.service.apiKey)) {
-        aiApiKeyConfigured_ = false;
-        refreshSettingsDialog(true);
+    if (!resolveAiServiceConfig(AiFeature::Secondary, value.service))
         return std::nullopt;
-    }
+    value.trackMatchService = value.service;
+    value.trackMatchService.model = settings_.effectiveAiModel(AiFeature::TrackMatch);
     value.secondaryCacheDir = aiSecondaryCacheDir();
     value.trackMatchCacheDir = aiTrackMatchCacheDir();
     return value;
@@ -2090,13 +2104,10 @@ void App::syncAiSecondary(bool userInitiated) {
             continue;
         }
         if (!service) {
-            service = AiServiceConfig{settings_.aiBaseUrl_, settings_.aiModel_, {}};
-            if (!ai_secondary::loadApiKey(service->apiKey)) {
-                aiApiKeyConfigured_ = false;
-                service.reset();
-                refreshSettingsDialog(true);
+            AiServiceConfig resolved;
+            if (!resolveAiServiceConfig(AiFeature::Secondary, resolved))
                 continue;
-            }
+            service = std::move(resolved);
         }
         started = playback_.requestAiSecondary(kind, *service, target, aiSecondaryCacheDir(),
                                                userInitiated) ||
@@ -2179,15 +2190,15 @@ void App::editAiServiceField(int field) {
             runtime_log::writef(L"[settings] ai-api-key configured=%d", aiApiKeyConfigured_ ? 1 : 0);
         }
         resetAiServiceStatus();
+        aiModelListCache_.clear();
+        aiModelListCachedBaseUrl_.clear();
         playback_.clearAiSyllables();
         playback_.clearAiEasterEggs();
         playback_.clearAiPetChoreography();
         playback_.clearAiPetRemarks();
         syncAiSecondary(true);
         syncAiSyllables();
-        syncAiEasterEggs();
-        syncAiPetChoreography();
-        syncAiPetRemarks();
+        syncAiSongAnalysis();
         syncManualSearchAi();
         refreshSettingsDialog(true);
     });
@@ -2204,17 +2215,35 @@ void App::resetAiServiceStatus() {
     aiModelStatus_.clear();
 }
 
-void App::fetchAiModels() {
+void App::pickAiModel(AiFeature target) {
     if (!settings_.aiServiceEnabled_ || aiModelsLoading_ || settings_.aiBaseUrl_.empty() ||
         !aiApiKeyConfigured_)
         return;
+    GetCursorPos(&aiModelMenuPoint_);
+    aiModelPickerTarget_ = target;
+    if (!aiModelListCache_.empty() && aiModelListCachedBaseUrl_ == settings_.aiBaseUrl_) {
+        showAiModelMenu(target);
+        return;
+    }
+    fetchAiModels(target, false);
+}
+
+void App::fetchAiModels(AiFeature target, bool forceRefresh) {
+    if (!settings_.aiServiceEnabled_ || aiModelsLoading_ || settings_.aiBaseUrl_.empty() ||
+        !aiApiKeyConfigured_)
+        return;
+    if (forceRefresh) {
+        aiModelListCache_.clear();
+        aiModelListCachedBaseUrl_.clear();
+    }
     AiServiceConfig service{settings_.aiBaseUrl_, {}, {}};
     if (!ai_secondary::loadApiKey(service.apiKey)) {
         aiApiKeyConfigured_ = false;
         refreshSettingsDialog(true);
         return;
     }
-    GetCursorPos(&aiModelMenuPoint_);
+    aiModelPickerTarget_ = target;
+    aiModelListRequestBaseUrl_ = settings_.aiBaseUrl_;
     aiModelsLoading_ = true;
     aiModelStatus_ = L"正在获取模型列表…";
     const uint64_t revision = ++aiModelListRevision_;
@@ -2237,15 +2266,27 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
         return;
     }
     aiModelStatus_.clear();
+    aiModelListCache_ = std::move(payload->result.models);
+    aiModelListCachedBaseUrl_ = aiModelListRequestBaseUrl_;
     refreshSettingsDialog(true);
     if (!settingsDialog || !settingsDialog->isOpen())
+        return;
+    showAiModelMenu(aiModelPickerTarget_);
+}
+
+void App::showAiModelMenu(AiFeature target) {
+    if (!settingsDialog || !settingsDialog->isOpen() || aiModelListCache_.empty())
         return;
 
     // 保留接口返回顺序。菜单没有滚动能力：总数超过 kMaxItems 时按服务商分组为子菜单，
     // 单个服务商仍超过上限时再按顺序拆成若干段。
     constexpr size_t kMaxItems = 20;
-    const auto models =
-        std::make_shared<const std::vector<AiModelInfo>>(std::move(payload->result.models));
+    const auto models = std::make_shared<const std::vector<AiModelInfo>>(aiModelListCache_);
+    const int kCmdFollowDefault = static_cast<int>(models->size()) + 1;
+    const int kCmdRefreshModels = static_cast<int>(models->size()) + 2;
+    const std::wstring currentValue =
+        target == AiFeature::Default ? settings_.aiModel_ : settings_.aiModelOverride(target);
+
     auto modelItems = [&](const std::vector<size_t>& indices) {
         std::vector<fluent::FluentMenuItem> items;
         for (const size_t i : indices) {
@@ -2259,14 +2300,15 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
             fluent::FluentMenuItem item;
             item.id = static_cast<int>(i) + 1;
             item.text = nameUnique ? model.name : model.id;
-            item.checked = model.id == settings_.aiModel_;
+            item.checked = !currentValue.empty() && model.id == currentValue;
             items.push_back(std::move(item));
         }
         return items;
     };
     auto anySelected = [&](const std::vector<size_t>& indices) {
-        return std::any_of(indices.begin(), indices.end(),
-                           [&](size_t i) { return (*models)[i].id == settings_.aiModel_; });
+        return !currentValue.empty() &&
+               std::any_of(indices.begin(), indices.end(),
+                           [&](size_t i) { return (*models)[i].id == currentValue; });
     };
     std::vector<std::pair<std::wstring, std::vector<size_t>>> groups;
     for (size_t i = 0; i < models->size(); ++i) {
@@ -2280,12 +2322,26 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
         it->second.push_back(i);
     }
     std::vector<fluent::FluentMenuItem> menu;
+    if (target != AiFeature::Default) {
+        fluent::FluentMenuItem follow;
+        follow.id = kCmdFollowDefault;
+        follow.text = settings_.aiModel_.empty()
+                          ? std::wstring(L"跟随默认模型")
+                          : L"跟随默认模型（" + settings_.aiModel_ + L"）";
+        follow.checked = currentValue.empty();
+        menu.push_back(std::move(follow));
+        fluent::FluentMenuItem sep;
+        sep.separator = true;
+        menu.push_back(std::move(sep));
+    }
     if (models->size() <= kMaxItems || groups.size() <= 1) {
         std::vector<size_t> all;
         for (const auto& group : groups)
             all.insert(all.end(), group.second.begin(), group.second.end());
         if (all.size() <= kMaxItems) {
-            menu = modelItems(all);
+            auto flat = modelItems(all);
+            menu.insert(menu.end(), std::make_move_iterator(flat.begin()),
+                        std::make_move_iterator(flat.end()));
             groups.clear();
         }
     }
@@ -2295,7 +2351,8 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
         for (size_t part = 0; part < parts; ++part) {
             const std::vector<size_t> slice(
                 indices.begin() + static_cast<ptrdiff_t>(part * kMaxItems),
-                indices.begin() + static_cast<ptrdiff_t>(std::min(indices.size(), (part + 1) * kMaxItems)));
+                indices.begin() +
+                    static_cast<ptrdiff_t>(std::min(indices.size(), (part + 1) * kMaxItems)));
             fluent::FluentMenuItem group;
             group.text = parts > 1 ? title + L"（" + std::to_wstring(part + 1) + L"）" : title;
             group.rightText = std::to_wstring(slice.size());
@@ -2304,31 +2361,118 @@ void App::onAiModelListReady(std::unique_ptr<AiModelListPayload> payload) {
             menu.push_back(std::move(group));
         }
     }
+    {
+        fluent::FluentMenuItem sep;
+        sep.separator = true;
+        menu.push_back(std::move(sep));
+        fluent::FluentMenuItem refresh;
+        refresh.id = kCmdRefreshModels;
+        refresh.text = L"刷新模型列表";
+        menu.push_back(std::move(refresh));
+    }
+
     fluent::FluentMenu::show(settingsDialog->hwnd(), aiModelMenuPoint_, std::move(menu),
-                             [this, models](int cmd) {
+                             [this, models, target, kCmdFollowDefault, kCmdRefreshModels](int cmd) {
+                                 if (cmd == kCmdRefreshModels) {
+                                     fetchAiModels(target, true);
+                                     return;
+                                 }
+                                 if (cmd == kCmdFollowDefault && target != AiFeature::Default) {
+                                     applyAiModel(target, L"");
+                                     return;
+                                 }
                                  if (cmd <= 0 || static_cast<size_t>(cmd) > models->size())
                                      return;
-                                 const std::wstring& model =
-                                     (*models)[static_cast<size_t>(cmd) - 1].id;
-                                 if (model == settings_.aiModel_)
-                                     return;
-                                 settings_.aiModel_ = model;
-                                 runtime_log::writef(L"[settings] ai-model=%s", model.c_str());
-                                 saveSettings();
-                                 ++aiConnectionTestRevision_;
-                                 aiConnectionTesting_ = false;
-                                 aiConnectionStatus_.clear();
-                                 playback_.clearAiSyllables();
-                                 playback_.clearAiEasterEggs();
-                                 playback_.clearAiPetChoreography();
-                                 playback_.clearAiPetRemarks();
-                                 syncAiSecondary(true);
-                                 syncAiSyllables();
-                                 syncAiEasterEggs();
-                                 syncAiPetChoreography();
-                                 syncAiPetRemarks();
-                                 refreshSettingsDialog(true);
+                                 applyAiModel(target, (*models)[static_cast<size_t>(cmd) - 1].id);
                              });
+}
+
+void App::applyAiModel(AiFeature target, const std::wstring& model) {
+    auto refreshSecondary = [this] {
+        // 已展示的旧模型 AI 辅助歌词先撤回接口内容，再按新模型重新同步。
+        playback_.showSourceSecondary(AiSecondaryKind::Translation);
+        playback_.showSourceSecondary(AiSecondaryKind::Romanization);
+        syncAiSecondary(true);
+    };
+
+    if (target == AiFeature::Default) {
+        if (model == settings_.aiModel_)
+            return;
+        settings_.aiModel_ = model;
+        runtime_log::writef(L"[settings] ai-model=%s", model.c_str());
+        saveSettings();
+        ++aiConnectionTestRevision_;
+        aiConnectionTesting_ = false;
+        aiConnectionStatus_.clear();
+        // 只刷新跟随默认模型的功能，已单独指定覆盖模型的功能不受影响。
+        if (settings_.aiSecondaryModel_.empty())
+            refreshSecondary();
+        if (settings_.aiSyllableTimingModel_.empty()) {
+            playback_.clearAiSyllables();
+            syncAiSyllables();
+        }
+        bool refreshAnalysis = false;
+        if (settings_.aiEasterEggsModel_.empty()) {
+            playback_.clearAiEasterEggs();
+            refreshAnalysis = true;
+        }
+        if (settings_.aiPetChoreographyModel_.empty()) {
+            playback_.clearAiPetChoreography();
+            refreshAnalysis = true;
+        }
+        if (settings_.aiPetRemarksModel_.empty()) {
+            playback_.clearAiPetRemarks();
+            refreshAnalysis = true;
+        }
+        if (refreshAnalysis)
+            syncAiSongAnalysis();
+        if (settings_.aiTrackMatchModel_.empty() && settings_.aiTrackMatchEnabled_) {
+            playback_.invalidateAiTrackMatchCacheState();
+            playback_.startAiTrackMatch();
+        }
+        syncManualSearchAi();
+        refreshSettingsDialog(true);
+        return;
+    }
+
+    std::wstring& slot = settings_.aiModelOverrideMutable(target);
+    if (slot == model)
+        return;
+    slot = model;
+    runtime_log::writef(L"[settings] ai-feature-model feature=%d model=%s",
+                        static_cast<int>(target), model.empty() ? L"<default>" : model.c_str());
+    saveSettings();
+    switch (target) {
+    case AiFeature::Secondary:
+        refreshSecondary();
+        break;
+    case AiFeature::SyllableTiming:
+        playback_.clearAiSyllables();
+        syncAiSyllables();
+        break;
+    case AiFeature::EasterEggs:
+        playback_.clearAiEasterEggs();
+        syncAiSongAnalysis();
+        break;
+    case AiFeature::PetChoreography:
+        playback_.clearAiPetChoreography();
+        syncAiSongAnalysis();
+        break;
+    case AiFeature::PetRemarks:
+        playback_.clearAiPetRemarks();
+        syncAiSongAnalysis();
+        break;
+    case AiFeature::TrackMatch:
+        playback_.invalidateAiTrackMatchCacheState();
+        if (settings_.aiTrackMatchEnabled_)
+            playback_.startAiTrackMatch();
+        break;
+    case AiFeature::Default:
+    default:
+        break;
+    }
+    syncManualSearchAi();
+    refreshSettingsDialog(true);
 }
 
 void App::testAiConnection() {
@@ -3097,6 +3241,12 @@ SettingsState App::currentSettingsState() const {
     prepareGenericSmtcRuleIcons(st.aiTrackMatchFirstPlayers);
     st.aiBaseUrl = settings_.aiBaseUrl_;
     st.aiModel = settings_.aiModel_;
+    st.aiSecondaryModel = settings_.aiSecondaryModel_;
+    st.aiSyllableTimingModel = settings_.aiSyllableTimingModel_;
+    st.aiEasterEggsModel = settings_.aiEasterEggsModel_;
+    st.aiPetChoreographyModel = settings_.aiPetChoreographyModel_;
+    st.aiPetRemarksModel = settings_.aiPetRemarksModel_;
+    st.aiTrackMatchModel = settings_.aiTrackMatchModel_;
     st.aiModelsLoading = aiModelsLoading_;
     st.aiModelStatus = aiModelStatus_;
     st.aiApiKeyConfigured = aiApiKeyConfigured_;
@@ -3267,7 +3417,7 @@ SettingsActions App::buildSettingsActions() {
         logSettingBool(L"simulate-word-by-word-lyrics", on);
         commitAppearanceSettings();
         syncAiSyllables();
-        syncAiEasterEggs();
+        syncAiSongAnalysis();
     };
     act.onInterludeIndicator = [this](bool on) {
         settings_.interludeIndicator_ = on;
@@ -3362,7 +3512,10 @@ SettingsActions App::buildSettingsActions() {
     act.onPetRemarkTone = [this](int tone) { applyPetRemarkTone(tone); };
     act.onPetRemarkFrequency = [this](int frequency) { applyPetRemarkFrequency(frequency); };
     act.onEditAiBaseUrl = [this] { editAiServiceField(0); };
-    act.onPickAiModel = [this] { fetchAiModels(); };
+    act.onPickAiModel = [this] { pickAiModel(AiFeature::Default); };
+    act.onPickAiFeatureModel = [this](int feature) {
+        pickAiModel(static_cast<AiFeature>(feature));
+    };
     act.onEditAiApiKey = [this] { editAiServiceField(1); };
     act.onTestAiConnection = [this] { testAiConnection(); };
     act.onClearCache = [this] { showCacheCleanupMenu(); };

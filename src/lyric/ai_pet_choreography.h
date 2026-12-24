@@ -4,6 +4,7 @@
 #include "lyric/lyric_types.h"
 #include "lyric/pet_choreography_types.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -33,10 +34,21 @@ struct AiPetChoreographyResult {
     int64_t elapsedMs = 0;
 };
 
+class AiRequestScheduler;
+
 namespace ai_pet_choreography {
 
 // 没有歌词，或有内容的行不超过两行且都是「纯音乐，请欣赏」一类提示时，按无歌词模式请求。
 bool instrumentalLyrics(const std::vector<LyricLine>& lines);
+std::wstring cachePath(const AiPetChoreographyRequest& request);
+bool loadCache(const std::wstring& path, const AiPetChoreographyRequest& request,
+               AiPetChoreographyResult& result);
+void saveCache(const std::wstring& path, const AiPetChoreographyRequest& request,
+               const std::string& content);
+const char* bundlePromptRule(bool instrumental);
+int64_t fetchSingle(const AiPetChoreographyRequest& request, std::atomic<bool>& shutdown,
+                    const std::atomic<bool>& cancel, AiPetChoreographyResult& result,
+                    std::string& content);
 // content 为模型回复正文；不认识的枚举、越界行号与重叠段落逐条丢弃。
 // 回复结构可识别时返回 true（允许没有任何段落或关键行）。
 bool parseResponse(const std::string& content, bool instrumental, size_t lineCount,
@@ -44,12 +56,12 @@ bool parseResponse(const std::string& content, bool instrumental, size_t lineCou
 
 } // namespace ai_pet_choreography
 
-// 每个请求独立线程执行；结果在工作线程回调，调用方负责投递回拥有线程。
+// 通过共享或内置调度器异步执行；结果在工作线程回调，调用方负责投递回拥有线程。
 class AiPetChoreographyProvider {
 public:
     using ResultCallback = std::function<void(AiPetChoreographyResult)>;
 
-    AiPetChoreographyProvider();
+    explicit AiPetChoreographyProvider(AiRequestScheduler* scheduler = nullptr);
     ~AiPetChoreographyProvider();
 
     AiPetChoreographyProvider(const AiPetChoreographyProvider&) = delete;

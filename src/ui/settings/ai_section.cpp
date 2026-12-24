@@ -24,6 +24,21 @@ constexpr const wchar_t* kAiPetChoreographyHint =
 constexpr const wchar_t* kAiPetRemarksHint =
     L"宠物偶尔在头顶气泡里点评正在播放的歌，点击气泡可关闭。会发送歌名、歌手、专辑、歌词原文和当前时段（如深夜、周一、节日），不发送具体时间和位置。";
 
+std::wstring featureModelHint(const SettingsState& state, const std::wstring& overrideModel,
+                              bool sharedAnalysisHint = false) {
+    std::wstring text;
+    if (!overrideModel.empty()) {
+        text = overrideModel;
+    } else if (!state.aiModel.empty()) {
+        text = L"跟随默认模型（" + state.aiModel + L"）";
+    } else {
+        text = L"跟随默认模型";
+    }
+    if (sharedAnalysisHint)
+        text += L"；彩蛋、随歌表演与评论使用同一模型时自动合并请求。";
+    return text;
+}
+
 // 当前配置的显示器为悬浮胶囊或歌词面板时显示专门提示：胶囊高度放不下，歌词面板自行排布
 // 多行歌词。可用性由应用层按当前配置显示器统一计算，开关置灰并保留偏好。
 bool editingFloatingWithoutEasterEggs(const SettingsState& state) {
@@ -50,7 +65,7 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addButton(kIdAiBaseUrl, L"接口地址", L"未配置", L"编辑…", kRowTallH);
     builder.addButton(kIdAiApiKey, L"API Key", L"保存在 Windows 凭据管理器，不写入设置文件。",
                       L"编辑…", kRowTallH);
-    builder.addButton(kIdAiModel, L"模型", L"未配置", L"选择…", kRowTallH);
+    builder.addButton(kIdAiModel, L"默认模型", L"未配置", L"选择…", kRowTallH);
     builder.addButton(kIdAiTestConnection, L"测试连接", L"", L"测试", kRowTallH);
     builder.addHeader(L"翻译与罗马音");
     builder.addRow(
@@ -63,20 +78,31 @@ std::vector<Row> createAiRows(const SettingsState& state) {
     builder.addButton(kIdAiTranslationStyle, L"翻译版本",
                       L"译为简体中文或所选方言；以中文为主的歌词不提供。",
                       L"标准", kRowTallH);
+    builder.addButton(kIdAiSecondaryModel, L"模型", L"跟随默认模型", L"选择…", kRowTallH).nested =
+        true;
     builder.addHeader(L"逐字模拟");
     Row& syllableTiming = builder.addRow(
         kIdAiSyllableTimingEnabled, ControlKind::Toggle, L"AI 估算逐字节奏",
         L"模拟逐字时，由 AI 估算外文歌词的音节来分配时长。会发送歌词原文。",
         40.0f, kRowTallH);
     syllableTiming.requiresId = kIdSimulateWordByWord;
+    builder.addButton(kIdAiSyllableTimingModel, L"模型", L"跟随默认模型", L"选择…", kRowTallH)
+        .nested = true;
     builder.addHeader(L"歌词彩蛋");
     builder.addRow(kIdAiEasterEggsEnabled, ControlKind::Toggle, L"AI 歌词彩蛋",
                    kAiEasterEggsHint, 40.0f, kRowTallH);
+    builder.addButton(kIdAiEasterEggsModel, L"模型", L"跟随默认模型", L"选择…", kRowTallH).nested =
+        true;
     builder.addHeader(L"伴听宠物");
     builder.addRow(kIdAiPetChoreographyEnabled, ControlKind::Toggle, L"AI 宠物随歌表演",
                    kAiPetChoreographyHint, 40.0f, kRowTallH);
+    builder.addButton(kIdAiPetChoreographyModel, L"随歌表演模型", L"跟随默认模型", L"选择…",
+                      kRowTallH)
+        .nested = true;
     builder.addRow(kIdAiPetRemarksEnabled, ControlKind::Toggle, L"AI 宠物评论",
                    kAiPetRemarksHint, 40.0f, kRowTallH);
+    builder.addButton(kIdAiPetRemarksModel, L"评论模型", L"跟随默认模型", L"选择…", kRowTallH)
+        .nested = true;
     builder.addRadio(kIdPetRemarkTone, L"评论语气", L"选择「随机」时一首歌混合多种语气，出现顺序随机。",
                      {L"随机", L"温柔", L"俏皮", L"毒舌", L"文艺", L"中二"},
                      std::clamp(state.petRemarkTone, 0, 5), false, kRowTallH)
@@ -89,6 +115,8 @@ std::vector<Row> createAiRows(const SettingsState& state) {
         kIdAiTrackMatchEnabled, ControlKind::Toggle, L"AI 辅助识别歌曲",
         L"找不到歌词时由 AI 识别歌名后重试一次。会发送歌名、歌手、专辑和来源应用标识。",
         40.0f, kRowTallH);
+    builder.addButton(kIdAiTrackMatchModel, L"模型", L"跟随默认模型", L"选择…", kRowTallH).nested =
+        true;
     builder.addRow(
         kIdAiTrackMatchFirstPlayers, ControlKind::AppList, L"优先使用 AI 识别的播放器",
         L"这些播放器先由 AI 识别歌名再检索，失败时回退到常规匹配。",
@@ -107,6 +135,17 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
     };
     // 总开关关闭时其余行全部置灰，勾选状态和配置内容保持不变。
     const bool on = s.aiServiceEnabled;
+    const bool canFetch = !s.aiBaseUrl.empty() && s.aiApiKeyConfigured;
+    const bool easterEggsAvailable =
+        s.editingMonitorEasterEggsAvailable && s.renderMode != kRenderModeMinimal;
+    auto updateFeatureModelRow = [&](int id, const std::wstring& overrideModel, bool featureOn,
+                                     bool sharedAnalysisHint = false) {
+        if (auto* row = findRow(id)) {
+            setHint(*row, featureModelHint(s, overrideModel, sharedAnalysisHint));
+            row->controlText = s.aiModelsLoading ? L"获取中…" : L"选择…";
+            row->enabled = on && canFetch && featureOn && !s.aiModelsLoading;
+        }
+    };
     if (auto* row = findRow(kIdAiServiceEnabled)) {
         row->checked = on;
         setHint(*row, !on ? std::wstring(L"已停用全部 AI 功能，配置已保留。")
@@ -132,7 +171,6 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->enabled = on;
     }
     if (auto* row = findRow(kIdAiModel)) {
-        const bool canFetch = !s.aiBaseUrl.empty() && s.aiApiKeyConfigured;
         setHint(*row, !s.aiModelStatus.empty() ? s.aiModelStatus
                       : !s.aiModel.empty()     ? s.aiModel
                       : canFetch ? std::wstring(L"未选择，点击从接口获取可用模型")
@@ -140,6 +178,16 @@ void updateAiRows(std::vector<Row>& rows, const SettingsState& s) {
         row->controlText = s.aiModelsLoading ? L"获取中…" : L"选择…";
         row->enabled = on && canFetch && !s.aiModelsLoading;
     }
+    updateFeatureModelRow(kIdAiSecondaryModel, s.aiSecondaryModel, s.aiSecondaryEnabled);
+    updateFeatureModelRow(kIdAiSyllableTimingModel, s.aiSyllableTimingModel,
+                          s.aiSyllableTimingEnabled);
+    updateFeatureModelRow(kIdAiEasterEggsModel, s.aiEasterEggsModel,
+                          easterEggsAvailable && s.aiEasterEggsEnabled, true);
+    updateFeatureModelRow(kIdAiPetChoreographyModel, s.aiPetChoreographyModel,
+                          s.petVisible && s.aiPetChoreographyEnabled, true);
+    updateFeatureModelRow(kIdAiPetRemarksModel, s.aiPetRemarksModel,
+                          s.petVisible && s.aiPetRemarksEnabled, true);
+    updateFeatureModelRow(kIdAiTrackMatchModel, s.aiTrackMatchModel, s.aiTrackMatchEnabled);
     if (auto* row = findRow(kIdAiApiKey)) {
         row->controlText = s.aiApiKeyConfigured ? L"已配置" : L"编辑…";
         row->enabled = on;
@@ -282,6 +330,30 @@ bool handleAiCommand(int id, Row& value, std::vector<Row>& rows, SettingsState& 
     case kIdAiModel:
         if (actions.onPickAiModel)
             actions.onPickAiModel();
+        break;
+    case kIdAiSecondaryModel:
+        if (actions.onPickAiFeatureModel)
+            actions.onPickAiFeatureModel(static_cast<int>(AiFeature::Secondary));
+        break;
+    case kIdAiSyllableTimingModel:
+        if (actions.onPickAiFeatureModel)
+            actions.onPickAiFeatureModel(static_cast<int>(AiFeature::SyllableTiming));
+        break;
+    case kIdAiEasterEggsModel:
+        if (actions.onPickAiFeatureModel)
+            actions.onPickAiFeatureModel(static_cast<int>(AiFeature::EasterEggs));
+        break;
+    case kIdAiPetChoreographyModel:
+        if (actions.onPickAiFeatureModel)
+            actions.onPickAiFeatureModel(static_cast<int>(AiFeature::PetChoreography));
+        break;
+    case kIdAiPetRemarksModel:
+        if (actions.onPickAiFeatureModel)
+            actions.onPickAiFeatureModel(static_cast<int>(AiFeature::PetRemarks));
+        break;
+    case kIdAiTrackMatchModel:
+        if (actions.onPickAiFeatureModel)
+            actions.onPickAiFeatureModel(static_cast<int>(AiFeature::TrackMatch));
         break;
     case kIdAiApiKey:
         if (actions.onEditAiApiKey)

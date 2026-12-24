@@ -619,9 +619,7 @@ void App::syncTaskbarOrientation() {
     });
     if (!verticalChanged) {
         if (compactChanged) {
-            syncAiEasterEggs();
-            syncAiPetChoreography();
-            syncAiPetRemarks();
+            syncAiSongAnalysis();
             refreshSettingsDialog(true);
         }
         return;

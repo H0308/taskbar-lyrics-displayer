@@ -96,6 +96,62 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
             if (state.aiModelsLoading)
                 return say(L"正在获取模型列表，请稍候");
             return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
+        case kIdAiSecondaryModel:
+            if (!state.aiSecondaryEnabled)
+                return requireOn(kIdAiSecondaryEnabled);
+            if (state.aiModelsLoading)
+                return say(L"正在获取模型列表，请稍候");
+            return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
+        case kIdAiSyllableTimingModel:
+            if (!state.aiSyllableTimingEnabled)
+                return requireOn(kIdAiSyllableTimingEnabled);
+            if (state.aiModelsLoading)
+                return say(L"正在获取模型列表，请稍候");
+            return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
+        case kIdAiEasterEggsModel:
+            if (minimal)
+                return minimalMode();
+            if (!monitorActive)
+                return requireOn(kIdMonitorEnabled);
+            if (state.taskbarViewMode == 3 && state.floatingStyle == 1)
+                return say(state.multiMonitorConnected
+                               ? L"当前配置的显示器为悬浮胶囊模式，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                               : L"悬浮胶囊中停用，切换到透明歌词条或其他展示模式后恢复");
+            if (state.taskbarViewMode == 3 && state.floatingStyle == 2)
+                return say(state.multiMonitorConnected
+                               ? L"当前配置的显示器为悬浮歌词面板，暂时停用；如需调整其他显示器，可在页面标题右侧切换当前配置显示器"
+                               : L"悬浮歌词面板中停用，切换到透明歌词条或其他展示模式后恢复");
+            if (state.editingMonitorLayoutVertical)
+                return say(kVerticalTaskbar);
+            if (state.compactTaskbar)
+                return say(kCompactTaskbar);
+            if (!state.aiEasterEggsEnabled)
+                return requireOn(kIdAiEasterEggsEnabled);
+            if (state.aiModelsLoading)
+                return say(L"正在获取模型列表，请稍候");
+            return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
+        case kIdAiPetChoreographyModel:
+            if (!state.petVisible)
+                return requireOn(kIdPetVisible);
+            if (!state.aiPetChoreographyEnabled)
+                return requireOn(kIdAiPetChoreographyEnabled);
+            if (state.aiModelsLoading)
+                return say(L"正在获取模型列表，请稍候");
+            return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
+        case kIdAiPetRemarksModel:
+            if (!state.petVisible)
+                return requireOn(kIdPetVisible);
+            if (!state.aiPetRemarksEnabled)
+                return requireOn(kIdAiPetRemarksEnabled);
+            if (state.aiModelsLoading)
+                return say(L"正在获取模型列表，请稍候");
+            return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
+        case kIdAiTrackMatchModel:
+            if (!state.aiTrackMatchEnabled)
+                return requireOn(kIdAiTrackMatchEnabled);
+            if (state.aiModelsLoading)
+                return say(L"正在获取模型列表，请稍候");
+            return {{L"需要先填写"}, {{}, kIdAiBaseUrl}, {L"和"}, {{}, kIdAiApiKey}};
         case kIdAiTestConnection:
             return say(state.aiConnectionTesting ? L"正在测试连接，请稍候" : kAiNotConfigured);
         case kIdAiAlwaysTranslate:

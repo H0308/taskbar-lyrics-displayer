@@ -5,6 +5,7 @@
 
 #include <curl/curl.h>
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -39,6 +40,7 @@ struct QqSongIntro {
 
 // 按歌名、歌手和时长在 QQ 音乐检索最匹配的一首，取其简介与专辑名；没有足够匹配的候选时返回 false。
 bool fetchQqSongIntro(CURL* curl, const std::wstring& title, const std::wstring& artist,
-                      int64_t durationMs, QqSongIntro& out);
+                      int64_t durationMs, QqSongIntro& out,
+                      const std::atomic<bool>* cancel = nullptr, long timeoutMs = 0);
 
 } // namespace lyric_detail

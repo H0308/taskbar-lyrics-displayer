@@ -695,7 +695,8 @@ struct ManualSearchDialog::Impl : std::enable_shared_from_this<ManualSearchDialo
             return;
 
         AiTrackMatchRequest request;
-        request.service = service->service;
+        request.service = service->trackMatchService.model.empty() ? service->service
+                                                                   : service->trackMatchService;
         request.title = titleEdit.buffer.text;
         request.artist = artistEdit.buffer.text;
         request.album = targetAlbum;

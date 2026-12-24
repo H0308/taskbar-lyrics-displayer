@@ -186,6 +186,12 @@ struct SettingsState {
     std::vector<GenericSmtcAppRule> aiTrackMatchFirstPlayers;
     std::wstring aiBaseUrl;
     std::wstring aiModel;
+    std::wstring aiSecondaryModel;
+    std::wstring aiSyllableTimingModel;
+    std::wstring aiEasterEggsModel;
+    std::wstring aiPetChoreographyModel;
+    std::wstring aiPetRemarksModel;
+    std::wstring aiTrackMatchModel;
     bool aiModelsLoading = false;
     std::wstring aiModelStatus; // 拉取模型列表的进度或失败原因
     bool aiApiKeyConfigured = false;
@@ -355,7 +361,8 @@ struct SettingsActions {
     std::function<void()> onAddAiTrackMatchFirstPlayer;
     std::function<void(int)> onRemoveAiTrackMatchFirstPlayer;
     std::function<void()> onEditAiBaseUrl;
-    std::function<void()> onPickAiModel; // 从接口拉取模型列表并弹出选择菜单
+    std::function<void()> onPickAiModel; // 从接口拉取模型列表并弹出默认模型选择菜单
+    std::function<void(int)> onPickAiFeatureModel; // 按 AiFeature 选择某功能的独立覆盖模型
     std::function<void()> onEditAiApiKey;
     std::function<void()> onTestAiConnection;
     std::function<void(bool)> onQqLocalLyricsEnabled;

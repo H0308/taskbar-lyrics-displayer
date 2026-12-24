@@ -374,6 +374,10 @@ private:
     uint64_t aiModelListRevision_ = 0;
     std::wstring aiModelStatus_;
     POINT aiModelMenuPoint_{};
+    AiFeature aiModelPickerTarget_ = AiFeature::Default;
+    std::wstring aiModelListRequestBaseUrl_;
+    std::wstring aiModelListCachedBaseUrl_;
+    std::vector<AiModelInfo> aiModelListCache_;
 
     // 清除缓存：勾选项只在本次菜单内有效；占用统计按版本接收；清除结果仅本次运行显示。
     std::array<bool, kCacheKindCount> cacheCleanupSelection_{};
@@ -883,6 +887,8 @@ private:
     bool alwaysAiTranslationApplies() const;
     // 当前歌曲该类辅助歌词应使用的版本：本首歌的选择优先，其次「始终使用 AI 翻译」，其余为接口内容。
     SecondaryVersion effectiveSecondaryVersion(AiSecondaryKind kind) const;
+    // 按功能解析生效的 AI 服务配置（含 API Key）；未配置或凭据读取失败时返回 false。
+    bool resolveAiServiceConfig(AiFeature feature, AiServiceConfig& out);
     // 让显示内容与 effectiveSecondaryVersion 一致：改回接口内容，或为正在显示的一类请求 AI 结果。
     void syncAiSecondary(bool userInitiated = false);
     // 模拟逐字与 AI 音节估算均开启且服务可用时为当前歌词请求估算，否则撤下已应用的结果。
@@ -890,20 +896,21 @@ private:
     // AI 歌词彩蛋开启、服务可用、存在可显示彩蛋的活跃宿主且当前歌词有逐字或模拟逐字时间轴时请求判定；
     // 功能关闭或服务不可用时撤下已应用的结果。
     bool anyHostDisplaysLyricEasterEggs() const;
-    void syncAiEasterEggs();
     // 伴听宠物与 AI 宠物编排开启、服务可用且存在会显示宠物的宿主（沉浸模式，或开启内嵌宠物的
     // 横向标准任务栏）时，在歌词加载结束后请求编排；功能关闭或服务不可用时撤下已接收的结果。
     bool anyHostShowsPet() const;
-    void syncAiPetChoreography();
-    // AI 宠物评论开启时与编排相同的请求条件；语气为「随机」时每次请求抽取一种。
-    void syncAiPetRemarks();
+    // 统一协调歌词彩蛋、宠物编排与宠物评论：清理已停用项，并将未尝试项按生效模型合并提交。
+    void syncAiSongAnalysis();
     PetRemarkContext petRemarkContext() const;
     // 菜单中选择版本：「始终」生效时 AI 翻译版本写入设置，其余记为本首歌的选择；同时显示该类。
     void chooseSecondaryVersion(AiSecondaryKind kind, const SecondaryVersion& version);
     std::optional<fluent::FluentMenuItem> secondaryLyricMenuItem() const;
     std::wstring aiSecondaryStatusText() const;
     void editAiServiceField(int field);
-    void fetchAiModels();
+    void pickAiModel(AiFeature target);
+    void fetchAiModels(AiFeature target, bool forceRefresh = false);
+    void showAiModelMenu(AiFeature target);
+    void applyAiModel(AiFeature target, const std::wstring& model);
     void onAiModelListReady(std::unique_ptr<AiModelListPayload> payload);
     void resetAiServiceStatus();
     // 已打开的手动搜索窗口按当前 AI 开关与服务配置撤下预览、作废在途请求。
