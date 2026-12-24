@@ -340,6 +340,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
     case kIdSimulateWordByWord:
     case kIdInterludeIndicator:
         return minimal ? minimalMode() : NoticeParts{};
+    case kIdInterludeIndicatorStyle:
+        if (minimal)
+            return minimalMode();
+        return requireOn(kIdInterludeIndicator);
     case kIdCoverBackgroundOpacity:
         if (minimal)
             return minimalMode();

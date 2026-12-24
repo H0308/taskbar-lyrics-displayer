@@ -680,6 +680,7 @@ void SettingsSections::create() {
                          kIdSongToastSkipFullscreen, kIdSongToastInteractive,
                          kIdFullscreenRenderModeMonitor,
                          kIdFullscreenRenderMode, kIdSpectrumColor, kIdSpectrumOpacity,
+                         kIdInterludeIndicatorStyle,
                          kIdSecondaryType, kIdCustomLocalLyricsPath, kIdCustomLocalLyricsScope,
                          kIdQqLocalLyricsPath}) {
         if (auto* row = findRow(id))

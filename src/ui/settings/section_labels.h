@@ -254,6 +254,7 @@ inline settings_icon::Kind iconForRow(int id) {
     case kIdSimulateWordByWord:
         return Kind::WordByWord;
     case kIdInterludeIndicator:
+    case kIdInterludeIndicatorStyle:
         return Kind::InterludePulse;
     case kIdConvertTraditionalChinese:
         return Kind::Font;

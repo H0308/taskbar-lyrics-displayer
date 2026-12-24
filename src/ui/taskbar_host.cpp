@@ -439,6 +439,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             setSimulateWordByWordLyrics(value.simulateWordByWordLyrics);
         if (!appearance_ || appearance_->interludeIndicator != value.interludeIndicator)
             setInterludeIndicator(value.interludeIndicator);
+        if (!appearance_ || appearance_->interludeIndicatorStyle != value.interludeIndicatorStyle)
+            setInterludeIndicatorStyle(value.interludeIndicatorStyle);
         if (!appearance_ || appearance_->lyricEffects != value.lyricEffects)
             setLyricEffects(value.lyricEffects);
         if (!appearance_ || appearance_->lyricEasterEggs != value.lyricEasterEggs)
@@ -998,7 +1000,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     taskbar_detail::LyricPanelFan panelRenderedFan_{};
     uint64_t panelRenderedRevision_ = 0;
     bool interludeIndicator_ = false;
+    InterludeIndicatorStyle interludeIndicatorStyle_ = InterludeIndicatorStyle::Dots;
     bool interludeWasActive_ = false;
+    taskbar_detail::InterludeAudioEnvelope interludeAudio_;
     // 倾斜面板的窗口区域：只让投影后的面板接收鼠标，四角透明区交给下层窗口。
     bool panelRegionApplied_ = false;
     std::array<POINT, 4> panelRegionQuad_{};
@@ -4861,8 +4865,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (interludeIndicator_ == on)
             return;
         interludeIndicator_ = on;
-        if (!on)
+        if (!on) {
             interludeWasActive_ = false;
+            interludeAudio_.reset();
+        }
+        requestFrameAndFlush();
+    }
+
+    void setInterludeIndicatorStyle(InterludeIndicatorStyle style) {
+        if (interludeIndicatorStyle_ == style)
+            return;
+        interludeIndicatorStyle_ = style;
+        interludeAudio_.reset();
         requestFrameAndFlush();
     }
 
@@ -4895,16 +4909,19 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         ID2D1Brush* dimBrush = brushLyricDim_.Get()
                                    ? static_cast<ID2D1Brush*>(brushLyricDim_.Get())
                                    : static_cast<ID2D1Brush*>(brushDim_.Get());
-        taskbar_detail::drawInterludeDots({
+        taskbar_detail::drawInterludeIndicator({
             .rt = rt,
             .area = area,
             .alignment = alignment,
             .vertical = vertical,
             .fontSize = fontSize_,
+            .style = interludeIndicatorStyle_,
             .state = state,
             .activeBrush = activeBrush,
             .dimBrush = dimBrush,
             .animate = clientAnimations_ && !isMinimalMode(),
+            .audioLevels = interludeAudio_.levels(),
+            .audioPresence = interludeAudio_.signalPresence(),
         });
     }
 
@@ -5835,8 +5852,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                            frame.lineSelectionPositionMs, frame.currentLine, frame.media.playing,
                            frame.positionSampledAtMs};
         syncLyricEffectClock(frame.actualPositionMs, frame.media.playing, trackChanged);
-        if (trackChanged)
+        if (trackChanged) {
             resetSpectrumVisuals();
+            interludeAudio_.reset();
+        }
         const int64_t previousDurationMs = media.durationMs;
         const bool lyricsChanged = !sameLyrics(sourceLines_, frame.lyrics);
         const bool lineChanged = frame.currentLine != currentLine;
@@ -6016,6 +6035,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             rebuildDisplayLyrics();
             currentLine = frame.currentLine;
             interludeWasActive_ = false;
+            interludeAudio_.reset();
             if (!sceneTransitionInProgress) {
                 resetLyricTransition();
                 typesetter_.clearNextContent();
@@ -12211,6 +12231,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             requestFrame();
         lyricFxWasAnimating_ = lyricAnimating;
         const bool interludeActive = currentInterludeState().active;
+        if (interludeActive && interludeIndicatorStyle_ == InterludeIndicatorStyle::AudioPulse) {
+            const bool allowAudio = isRenderMode(RenderMode::Normal) &&
+                                    static_cast<bool>(spectrumReader_);
+            if (allowAudio) {
+                if (spectrumVisible_) {
+                    interludeAudio_.update(spectrum_.bands(), frameNowMs_, media.playing, true);
+                } else {
+                    const auto bands = spectrumReader_();
+                    interludeAudio_.update(bands, frameNowMs_, media.playing, true);
+                }
+            } else {
+                interludeAudio_.update({}, frameNowMs_, media.playing, false);
+            }
+        } else if (interludeWasActive_) {
+            interludeAudio_.reset();
+        }
         if (interludeActive || interludeWasActive_)
             requestFrame();
         interludeWasActive_ = interludeActive;

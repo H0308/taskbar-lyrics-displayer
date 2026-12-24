@@ -1329,8 +1329,9 @@ struct SettingsDialog::Impl {
 
     static bool isSegmentedChoice(const Row& row) {
         return row.kind == ControlKind::Radio && row.id != kIdCoverEffect &&
-               row.id != kIdSpectrumStyle && row.id != kIdHoverControlStyle &&
-               row.id != kIdSongToastPosition && row.id != kIdIdleQuoteBackground;
+               row.id != kIdSpectrumStyle && row.id != kIdInterludeIndicatorStyle &&
+               row.id != kIdHoverControlStyle && row.id != kIdSongToastPosition &&
+               row.id != kIdIdleQuoteBackground;
     }
 
     void updateHintHeights(fluent::FluentDialogSurface::Painter& painter) {
@@ -1435,6 +1436,11 @@ struct SettingsDialog::Impl {
                         requiredHeight = std::max(
                             requiredHeight, kTitleTopPadding + titleHeight + kModeGridTopGap +
                                                 kHoverControlStyleCardH + kModeGridNoteGap +
+                                                hintHeight + kHintBottomPadding);
+                    } else if (row.id == kIdInterludeIndicatorStyle) {
+                        requiredHeight = std::max(
+                            requiredHeight, kTitleTopPadding + titleHeight + kModeGridTopGap +
+                                                kInterludeStyleCardH + kModeGridNoteGap +
                                                 hintHeight + kHintBottomPadding);
                     } else {
                         requiredHeight = std::max(
@@ -2086,6 +2092,23 @@ struct SettingsDialog::Impl {
                 row.controlRect = D2D1::RectF(
                     innerX, gridTop, innerRight,
                     gridTop + kSpectrumStyleCardH * 2.0f + kSpectrumStyleCardGap);
+                y += rowH + row.gapAfter;
+                continue;
+            }
+            if (row.id == kIdInterludeIndicatorStyle) {
+                const float titleTop = y + kTitleTopPadding;
+                placeIcon(titleTop);
+                row.labelRect = D2D1::RectF(labelX, titleTop, innerRight,
+                                            titleTop + row.titleHeight);
+
+                const float gridTop = titleTop + row.titleHeight + kModeGridTopGap;
+                row.controlRect = D2D1::RectF(innerX, gridTop, innerRight,
+                                              gridTop + kInterludeStyleCardH);
+                if (row.showHint) {
+                    const float hintTop = row.controlRect.bottom + kModeGridNoteGap;
+                    row.hintRect = D2D1::RectF(labelX, hintTop, innerRight,
+                                               y + rowH - kHintBottomPadding);
+                }
                 y += rowH + row.gapAfter;
                 continue;
             }

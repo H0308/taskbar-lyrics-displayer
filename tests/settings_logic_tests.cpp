@@ -7,6 +7,7 @@
 #include "settings/settings_store.h"
 #include "ui/lyric_effects.h"
 #include "ui/spectrum_effects.h"
+#include "ui/taskbar/interlude_indicator.h"
 
 #include <nlohmann/json.hpp>
 
@@ -548,4 +549,85 @@ TEST_CASE("app_settings.cache_limits_round_trip_and_clamp") {
     clamped.readJson(outOfRange, false, migrateLog);
     EXPECT_EQ(clamped.mediaCacheLimitMb_, 10);
     EXPECT_EQ(clamped.aiCacheLimitMb_, 4096);
+}
+
+TEST_CASE("interlude_indicator.style_persistence_rules_and_audio_envelope") {
+    AppSettings settings;
+    EXPECT_FALSE(settings.interludeIndicator_);
+    EXPECT_EQ(settings.interludeIndicatorStyle_, InterludeIndicatorStyle::Dots);
+    EXPECT_FALSE(display_rules::interludeAudioRequested(settings, RenderMode::Normal));
+
+    settings.interludeIndicator_ = true;
+    settings.interludeIndicatorStyle_ = InterludeIndicatorStyle::AudioPulse;
+    EXPECT_TRUE(display_rules::interludeAudioRequested(settings, RenderMode::Normal));
+    EXPECT_FALSE(display_rules::interludeAudioRequested(settings, RenderMode::Low));
+    EXPECT_FALSE(display_rules::interludeAudioRequested(settings, RenderMode::Minimal));
+    EXPECT_FALSE(display_rules::interludeAudioRequested(settings, RenderMode::Stopped));
+
+    const nlohmann::json serialized = settings.toJson();
+    EXPECT_EQ(serialized.at("interludeIndicatorStyle"), "audioPulse");
+
+    AppSettings loaded;
+    bool migrateLog = false;
+    loaded.readJson(serialized, false, migrateLog);
+    EXPECT_TRUE(loaded.interludeIndicator_);
+    EXPECT_EQ(loaded.interludeIndicatorStyle_, InterludeIndicatorStyle::AudioPulse);
+
+    nlohmann::json unknownStyle = serialized;
+    unknownStyle["interludeIndicatorStyle"] = "unknown";
+    AppSettings fallback;
+    fallback.readJson(unknownStyle, false, migrateLog);
+    EXPECT_EQ(fallback.interludeIndicatorStyle_, InterludeIndicatorStyle::Dots);
+
+    // 极简模式临时关闭指示器显示，同时保留已选样式偏好并在恢复后沿用。
+    AppearanceContext minimalCtx;
+    minimalCtx.renderMode = RenderMode::Minimal;
+    const auto minimalAppearance = resolveTaskbarAppearance(loaded, minimalCtx);
+    EXPECT_FALSE(minimalAppearance.interludeIndicator);
+    EXPECT_EQ(minimalAppearance.interludeIndicatorStyle, InterludeIndicatorStyle::AudioPulse);
+
+    AppearanceContext normalCtx;
+    normalCtx.renderMode = RenderMode::Normal;
+    const auto normalAppearance = resolveTaskbarAppearance(loaded, normalCtx);
+    EXPECT_TRUE(normalAppearance.interludeIndicator);
+    EXPECT_EQ(normalAppearance.interludeIndicatorStyle, InterludeIndicatorStyle::AudioPulse);
+
+    // 长前奏状态精确输出剩余时间，方便倒计时微光细条做临近开口提示。
+    std::vector<LyricLine> lines(1);
+    lines[0].ms = 10000;
+    lines[0].text = L"第一句";
+    const auto st = taskbar_detail::evaluateInterlude({
+        .enabled = true,
+        .animations = true,
+        .minimal = false,
+        .playing = true,
+        .scene = DisplayScene::Lyrics,
+        .lines = lines,
+        .currentLine = -1,
+        .positionMs = 8850,
+        .showsTrackInfoBeforeLyrics = true,
+    });
+    EXPECT_TRUE(st.active);
+    EXPECT_TRUE(st.isPrelude);
+    EXPECT_EQ(st.remainingMs, 1000);
+
+    // 音频包络：有信号时上升并标记 presence，无信号时平滑回落，暂停时冻结。
+    taskbar_detail::InterludeAudioEnvelope env;
+    const std::array<float, 12> activeBands{0.9f, 0.7f, 0.5f, 0.4f, 0.3f, 0.3f,
+                                            0.2f, 0.2f, 0.1f, 0.1f, 0.05f, 0.05f};
+    env.update(activeBands, 1000, true, true);
+    env.update(activeBands, 1060, true, true);
+    EXPECT_TRUE(env.levels()[0] > 0.3f);
+    EXPECT_TRUE(env.signalPresence() > 0.2f);
+
+    const float frozenLevel = env.levels()[0];
+    const float frozenPresence = env.signalPresence();
+    env.update({}, 1200, false, false);
+    EXPECT_EQ(env.levels()[0], frozenLevel);
+    EXPECT_EQ(env.signalPresence(), frozenPresence);
+
+    for (uint64_t t = 1300; t <= 2500; t += 100)
+        env.update({}, t, true, false);
+    EXPECT_TRUE(env.levels()[0] < 0.05f);
+    EXPECT_TRUE(env.signalPresence() < 0.15f);
 }

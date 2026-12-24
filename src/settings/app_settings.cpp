@@ -761,6 +761,13 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     lyricPlayedGradient_ = j.value("lyricPlayedGradient", false);
     simulateWordByWordLyrics_ = j.value("simulateWordByWordLyrics", false);
     interludeIndicator_ = j.value("interludeIndicator", false);
+    {
+        const std::string style = j.value("interludeIndicatorStyle", std::string("dots"));
+        interludeIndicatorStyle_ = style == "countdownBar"    ? InterludeIndicatorStyle::CountdownBar
+                                   : style == "floatingNotes" ? InterludeIndicatorStyle::FloatingNotes
+                                   : style == "audioPulse"    ? InterludeIndicatorStyle::AudioPulse
+                                                              : InterludeIndicatorStyle::Dots;
+    }
     convertTraditionalChinese_ = j.value("convertTraditionalChinese", false);
     lyricEffects_ = j.value("lyricEffects", 0u) & kLyricEffectsMask;
     if ((lyricEffects_ & lyricEffectBit(LyricEffect::WordWave)) != 0)
@@ -1228,6 +1235,11 @@ nlohmann::json AppSettings::toJson() const {
     j["lyricPlayedGradient"] = lyricPlayedGradient_;
     j["simulateWordByWordLyrics"] = simulateWordByWordLyrics_;
     j["interludeIndicator"] = interludeIndicator_;
+    j["interludeIndicatorStyle"] =
+        interludeIndicatorStyle_ == InterludeIndicatorStyle::CountdownBar    ? "countdownBar"
+        : interludeIndicatorStyle_ == InterludeIndicatorStyle::FloatingNotes ? "floatingNotes"
+        : interludeIndicatorStyle_ == InterludeIndicatorStyle::AudioPulse    ? "audioPulse"
+                                                                             : "dots";
     j["convertTraditionalChinese"] = convertTraditionalChinese_;
     j["lyricAlignment"] = lyricAlignment_ == LyricAlignment::Center  ? "center"
                           : lyricAlignment_ == LyricAlignment::Right ? "right"

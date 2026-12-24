@@ -39,6 +39,14 @@ enum class SongTransitionStyle {
     CoverFlip,
 };
 
+// 长前奏与长间奏指示器表现样式；默认保持原有三点呼吸脉动。
+enum class InterludeIndicatorStyle {
+    Dots,
+    CountdownBar,
+    FloatingNotes,
+    AudioPulse,
+};
+
 // 切歌弹窗停靠位置（按设置页 2 行 × 3 列顺序排列；默认中下）。
 enum class SongToastPosition {
     TopLeft = 0,

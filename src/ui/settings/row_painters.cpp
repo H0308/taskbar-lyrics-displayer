@@ -129,6 +129,57 @@ void drawSpectrumStyleRadio(fluent::FluentDialogSurface::Painter& painter,
     }
 }
 
+void drawInterludeStyleRadio(fluent::FluentDialogSurface::Painter& painter,
+                             const RowPaintContext& ctx, Row& row) {
+    const auto& p = painter.colors();
+    auto* titleFormat = painter.textFormat(fluent::font_sizes::label, 500, true, true);
+    if (!titleFormat)
+        return;
+
+    const float gridW = row.controlRect.right - row.controlRect.left;
+    row.optionRects.clear();
+    const size_t count = std::min<size_t>(
+        row.options.size(), static_cast<size_t>(InterludeIndicatorStyle::AudioPulse) + 1);
+    if (count == 0)
+        return;
+    const size_t columns = std::min<size_t>(count, 4);
+    const float cardW = (gridW - kInterludeStyleCardGap * static_cast<float>(columns - 1)) /
+                        static_cast<float>(columns);
+    for (size_t i = 0; i < count; ++i) {
+        const float left = row.controlRect.left + static_cast<float>(i % columns) *
+                           (cardW + kInterludeStyleCardGap);
+        const float top = row.controlRect.top + static_cast<float>(i / columns) *
+                          (kInterludeStyleCardH + kInterludeStyleCardGap);
+        const D2D1_RECT_F card = D2D1::RectF(left, top, left + cardW,
+                                             top + kInterludeStyleCardH);
+        row.optionRects.push_back(card);
+
+        const bool selected = static_cast<int>(i) == row.selected;
+        const bool hovered = row.enabled && ctx.hoverId == row.id &&
+                             ctx.hoverOption == static_cast<int>(i);
+        const bool pressed = row.enabled && ctx.pressedId == row.id &&
+                             ctx.pressedOption == static_cast<int>(i);
+        drawRadioCardBackground(painter, ctx, row, card, selected,
+                                row.enabled ? hoverWeight(ctx, row.id, static_cast<int>(i)) : 0.0f,
+                                pressed);
+
+        const D2D1_RECT_F artwork =
+            D2D1::RectF(card.left + 8.0f, card.top + 8.0f, card.right - 8.0f,
+                        card.bottom - 28.0f);
+        ctx.artwork.drawInterludeStyleArtwork(painter, artwork,
+                                              static_cast<InterludeIndicatorStyle>(i),
+                                              row.enabled);
+
+        painter.drawText(row.options[i], titleFormat,
+                         D2D1::RectF(card.left + 6.0f, card.bottom - 24.0f,
+                                     card.right - 6.0f, card.bottom - 5.0f),
+                         row.enabled ? p.text : p.disabled);
+
+        // 示意图和标题先画，单选圆点最后画，确保始终位于最上层。
+        drawRadioIndicator(painter, row, card, selected, hovered, pressed, 14.0f, 14.0f);
+    }
+}
+
 void drawCoverEffectRadio(fluent::FluentDialogSurface::Painter& painter,
                           const RowPaintContext& ctx, Row& row) {
     const auto& p = painter.colors();
@@ -515,6 +566,10 @@ void drawRadio(fluent::FluentDialogSurface::Painter& painter, const RowPaintCont
                Row& row) {
     if (row.id == kIdSpectrumStyle) {
         drawSpectrumStyleRadio(painter, ctx, row);
+        return;
+    }
+    if (row.id == kIdInterludeIndicatorStyle) {
+        drawInterludeStyleRadio(painter, ctx, row);
         return;
     }
     if (row.id == kIdCoverEffect) {

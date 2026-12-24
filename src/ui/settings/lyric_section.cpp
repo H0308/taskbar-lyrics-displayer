@@ -242,11 +242,17 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     simulateKaraoke.checked = state.simulateWordByWordLyrics;
     simulateKaraoke.enabled = !minimal;
     Row& interlude = builder.addRow(
-        kIdInterludeIndicator, ControlKind::Toggle, L"长间奏呼吸脉动",
-        L"长前奏（保留前 3 秒歌名后）与长间奏期间以三点呼吸脉动提示进唱节奏；极简模式下停用。",
+        kIdInterludeIndicator, ControlKind::Toggle, L"长间奏指示器",
+        L"长前奏（保留前 3 秒歌名后）与长间奏期间显示进唱指示；极简模式下停用。",
         40.0f, kRowTallH);
     interlude.checked = state.interludeIndicator;
     interlude.enabled = !minimal;
+    builder.addRadio(
+        kIdInterludeIndicatorStyle, L"指示器样式",
+        L"倒计时细条随剩余时间收束以提示开口；音量律动随音乐能量跳动，低渲染或无信号时退回柔和脉动。",
+        {L"呼吸点", L"倒计时细条", L"浮起音符", L"音量律动"},
+        std::clamp(state.interludeIndicatorStyle, 0, 3), !minimal && state.interludeIndicator,
+        kInterludeStyleRowH);
     builder.addHeader(L"歌词特效");
     const wchar_t* lyricEffectNames[kLyricEffectCount] = {L"星尘跟唱", L"跟唱流光", L"笔触下划线",
                                                           L"字间涟漪", L"逐字浮波", L"",
@@ -344,6 +350,10 @@ void updateLyricRows(std::vector<Row>& rows, const SettingsState& s) {
     if (auto* row = findRow(kIdInterludeIndicator)) {
         row->checked = s.interludeIndicator;
         row->enabled = !minimal;
+    }
+    if (auto* row = findRow(kIdInterludeIndicatorStyle)) {
+        row->selected = std::clamp(s.interludeIndicatorStyle, 0, 3);
+        row->enabled = !minimal && s.interludeIndicator;
     }
     if (auto* row = findRow(kIdConvertTraditionalChinese))
         row->checked = s.convertTraditionalChinese;
@@ -469,8 +479,15 @@ bool handleLyricCommand(int id, Row& value, std::vector<Row>& rows, SettingsStat
     case kIdInterludeIndicator:
         row->checked = !row->checked;
         state.interludeIndicator = row->checked;
+        if (auto* style = findRow(kIdInterludeIndicatorStyle))
+            style->enabled = state.renderMode != kRenderModeMinimal && row->checked;
         if (actions.onInterludeIndicator)
             actions.onInterludeIndicator(row->checked);
+        break;
+    case kIdInterludeIndicatorStyle:
+        state.interludeIndicatorStyle = std::clamp(row->selected, 0, 3);
+        if (actions.onInterludeIndicatorStyle)
+            actions.onInterludeIndicatorStyle(state.interludeIndicatorStyle);
         break;
     case kIdConvertTraditionalChinese:
         row->checked = !row->checked;

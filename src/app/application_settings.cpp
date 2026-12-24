@@ -3237,6 +3237,7 @@ SettingsState App::currentSettingsState() const {
     st.lyricPlayedGradient = settings_.lyricPlayedGradient_;
     st.simulateWordByWordLyrics = settings_.simulateWordByWordLyrics_;
     st.interludeIndicator = settings_.interludeIndicator_;
+    st.interludeIndicatorStyle = static_cast<int>(settings_.interludeIndicatorStyle_);
     st.convertTraditionalChinese = settings_.convertTraditionalChinese_;
     // 双行与对齐展示保存的偏好，临时限制由设置页按当前配置显示器推导。
     st.doubleLineLyrics = settings_.doubleLineLyricsEnabled_;
@@ -3459,6 +3460,14 @@ SettingsActions App::buildSettingsActions() {
         settings_.interludeIndicator_ = on;
         logSettingBool(L"interlude-indicator", on);
         commitAppearanceSettings();
+        syncSpectrumWithMode();
+    };
+    act.onInterludeIndicatorStyle = [this](int style) {
+        const int normalized = std::clamp(style, 0, 3);
+        settings_.interludeIndicatorStyle_ = static_cast<InterludeIndicatorStyle>(normalized);
+        logSettingInt(L"interlude-indicator-style", normalized);
+        commitAppearanceSettings();
+        syncSpectrumWithMode();
     };
     act.onConvertTraditionalChinese = [this](bool on) {
         settings_.convertTraditionalChinese_ = on;

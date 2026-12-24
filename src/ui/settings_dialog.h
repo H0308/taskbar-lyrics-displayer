@@ -172,6 +172,7 @@ struct SettingsState {
     bool lyricPlayedGradient = false;
     bool simulateWordByWordLyrics = false;
     bool interludeIndicator = false;
+    int interludeIndicatorStyle = 0; // 0 呼吸点 1 倒计时细条 2 浮起音符 3 音量律动
     bool convertTraditionalChinese = false;
     bool doubleLineLyrics = false;
     uint32_t lyricEffects = 0;
@@ -354,6 +355,7 @@ struct SettingsActions {
     std::function<void(bool)> onLyricPlayedGradient;
     std::function<void(bool)> onSimulateWordByWordLyrics;
     std::function<void(bool)> onInterludeIndicator;
+    std::function<void(int)> onInterludeIndicatorStyle;
     std::function<void(bool)> onConvertTraditionalChinese;
     std::function<void(bool)> onDoubleLineLyrics;
     std::function<void(int, bool)> onLyricEffect;

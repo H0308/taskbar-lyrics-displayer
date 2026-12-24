@@ -543,22 +543,26 @@ void App::syncSpectrumWithMode() {
         return;
     }
     // 每个宿主只判定一次：判定需要同步查询宿主方向，避免对同一宿主重复等待宿主线程。
+    // 音频采集与频谱显示解耦：悬浮/竖排模式或未开频谱时仍不显示频谱，但若存在活跃宿主
+    // 启用了「音量律动」长间奏指示器，仍可按需启动 WASAPI 捕获。
     std::vector<std::pair<TaskbarHost*, bool>> requested;
-    bool anyHostActive = false;
+    bool anyAudioCaptureWanted = false;
     forEachHost([&](TaskbarHost* host) {
+        const RenderMode hostRenderMode = effectiveRenderModeForHost(host);
         const bool wanted =
             !taskbarSpectrumSuppressedForNoSpace_ &&
-            display_rules::spectrumRequested(settings_, effectiveRenderModeForHost(host),
-                                             host->isVerticalTaskbar(),
+            display_rules::spectrumRequested(settings_, hostRenderMode, host->isVerticalTaskbar(),
                                              monitorSettingsForHost(host).viewMode);
-        anyHostActive = anyHostActive || wanted;
+        const bool interludeAudio =
+            display_rules::interludeAudioRequested(settings_, hostRenderMode);
+        anyAudioCaptureWanted = anyAudioCaptureWanted || wanted || interludeAudio;
         requested.emplace_back(host, wanted);
     });
     const SmtcSnapshot snap = monitor.snapshot();
     const AudioSessionTarget audioTarget = audioTargetForSnapshot(snap);
-    // 播放中但确实解析不到音频进程/包族的未知来源临时抑制频谱显示，不覆盖用户开关偏好。
+    // 播放中但确实解析不到音频进程/包族的未知来源临时抑制音频采集与频谱显示，不覆盖用户开关偏好。
     const bool sourceBlocked = snap.sessionAlive && audioTarget.empty();
-    if (anyHostActive && !sourceBlocked) {
+    if (anyAudioCaptureWanted && !sourceBlocked) {
         if (!audioTarget.empty())
             spectrum_.setTarget(audioTarget);
         spectrum_.start();

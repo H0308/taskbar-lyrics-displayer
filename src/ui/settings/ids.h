@@ -71,6 +71,7 @@ inline constexpr int kIdFollowAlbum = 422;
 inline constexpr int kIdLyricPlayedGradient = 513;
 inline constexpr int kIdSimulateWordByWord = 521;
 inline constexpr int kIdInterludeIndicator = 582;
+inline constexpr int kIdInterludeIndicatorStyle = 600;
 inline constexpr int kIdConvertTraditionalChinese = 574;
 inline constexpr int kIdFullscreenRenderModeEnabled = 514;
 inline constexpr int kIdFullscreenRenderMode = 515;

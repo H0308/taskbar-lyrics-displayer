@@ -27,6 +27,7 @@ struct TaskbarAppearance {
     bool lyricPlayedGradient{};
     bool simulateWordByWordLyrics{};
     bool interludeIndicator{};
+    InterludeIndicatorStyle interludeIndicatorStyle = InterludeIndicatorStyle::Dots;
     LyricAlignment lyricAlignment{};
     LyricAlignment idleQuoteAlignment{};
     bool songInfoVisible{};
