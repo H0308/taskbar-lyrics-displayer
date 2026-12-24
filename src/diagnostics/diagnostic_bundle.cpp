@@ -103,6 +103,27 @@ std::string truncateLogContent(std::string_view raw, size_t maxBytes, bool& trun
 std::vector<HealthFinding> analyzeHealth(const DiagnosticBundleInput& input) {
     std::vector<HealthFinding> findings;
 
+    if (input.selfHealing.hasPreviousCrash ||
+        input.selfHealing.categoryCounts[static_cast<size_t>(HealingCategory::NativeCrash)] > 0) {
+        std::string summary = "检测到原生崩溃转储记录";
+        if (!input.selfHealing.previousCrashSummary.empty()) {
+            summary += "（" +
+                       redactLogText(input.selfHealing.previousCrashSummary, input.redaction) +
+                       "）";
+        }
+        findings.push_back(
+            {"warning", "native_crash", std::move(summary),
+             "建议勾选附带本地崩溃转储（.dmp）导出诊断包，并结合同版本符号文件（.pdb）定位故障堆栈。"});
+    } else if (input.localCrashDumpCount > 0) {
+        findings.push_back(
+            {"info", "native_crash",
+             "本地保留有 " + std::to_string(input.localCrashDumpCount) +
+                 " 份近期崩溃/卡死转储文件（.dmp）",
+             input.crashDumpsRequested
+                 ? "本次导出已按勾选附带相关转储文件，可直接用调试器加载分析。"
+                 : "如需定位历史闪退或卡死，可在导出诊断包时勾选附带本地转储文件。"});
+    }
+
     if (input.startedAfterUiHang ||
         input.selfHealing.categoryCounts[static_cast<size_t>(HealingCategory::UiHang)] > 0) {
         std::string summary = "检测到 UI 线程卡死看门狗触发记录";
@@ -210,7 +231,19 @@ std::string buildSummaryMarkdown(const DiagnosticBundleInput& input,
                                  const std::vector<HealthFinding>& findings) {
     std::ostringstream md;
     md << "# 诊断与异常自愈报告\n\n";
-    md << "> 本诊断包已自动脱敏，不包含 AI API Key、滴答清单 Token、今日诗词 Token 及本地用户目录隐私。\n\n";
+    size_t includedDumps = 0;
+    for (const auto& dump : input.crashDumpFiles) {
+        if (!dump.fileName.empty() && !dump.omittedForSizeLimit && !dump.rawBytes.empty())
+            ++includedDumps;
+    }
+    if (includedDumps > 0) {
+        md << "> 本诊断包的配置与日志已自动脱敏（不含 AI API Key、滴答清单 Token、今日诗词 Token 及用户目录隐私）；"
+              "同时由用户主动勾选附带了 "
+           << includedDumps
+           << " 份原始崩溃/卡死转储文件（位于 `crashes/` 目录，二进制内容未脱敏，仅用于定位异常）。\n\n";
+    } else {
+        md << "> 本诊断包已自动脱敏，不包含 AI API Key、滴答清单 Token、今日诗词 Token 及本地用户目录隐私。\n\n";
+    }
 
     md << "## 基本环境\n\n";
     md << "- 应用版本：" << input.appName << " " << input.appVersion << " (" << input.buildConfig
@@ -245,8 +278,29 @@ std::string buildSummaryMarkdown(const DiagnosticBundleInput& input,
 
     md << "## 异常自愈摘要\n\n";
     md << "- 累计记录事件：" << input.selfHealing.totalEvents << " 条\n";
-    if (!input.selfHealing.previousHangSummary.empty())
-        md << "- 上一次看门狗恢复记录：" << input.selfHealing.previousHangSummary << "\n";
+    if (!input.selfHealing.previousHangSummary.empty()) {
+        md << "- 上一次看门狗恢复记录："
+           << redactLogText(input.selfHealing.previousHangSummary, input.redaction) << "\n";
+    }
+    if (!input.selfHealing.previousCrashSummary.empty()) {
+        md << "- 上一次原生崩溃记录："
+           << redactLogText(input.selfHealing.previousCrashSummary, input.redaction) << "\n";
+    }
+    if (input.localCrashDumpCount > 0 || !input.crashDumpFiles.empty()) {
+        md << "- 本地崩溃/卡死转储：" << input.localCrashDumpCount << " 份（"
+           << input.localCrashDumpBytes << " 字节），本次导出勾选附带："
+           << (input.crashDumpsRequested ? "是" : "否") << "\n";
+        for (const auto& dump : input.crashDumpFiles) {
+            if (dump.fileName.empty())
+                continue;
+            md << "  - `" << dump.fileName << "`（" << dump.originalSizeBytes << " 字节";
+            if (dump.omittedForSizeLimit)
+                md << "，超过单文件体积上限未打包";
+            else if (!dump.rawBytes.empty())
+                md << "，已打包至 `crashes/" << dump.fileName << "`";
+            md << "）\n";
+        }
+    }
     bool anyCategory = false;
     for (size_t i = 0; i < kHealingCategoryCount; ++i) {
         if (input.selfHealing.categoryCounts[i] == 0)
@@ -585,9 +639,31 @@ nlohmann::json buildSelfHealingJson(const DiagnosticBundleInput& input,
         });
     }
 
+    nlohmann::json dumpFiles = nlohmann::json::array();
+    for (const auto& dump : input.crashDumpFiles) {
+        if (dump.fileName.empty())
+            continue;
+        dumpFiles.push_back({
+            {"fileName", dump.fileName},
+            {"sizeBytes", dump.originalSizeBytes},
+            {"included", !dump.omittedForSizeLimit && !dump.rawBytes.empty()},
+            {"omittedForSizeLimit", dump.omittedForSizeLimit},
+        });
+    }
+
     return {
         {"startedAfterUiHang", input.selfHealing.startedAfterUiHang},
         {"previousHangSummary", redactLogText(input.selfHealing.previousHangSummary, input.redaction)},
+        {"hasPreviousCrash", input.selfHealing.hasPreviousCrash},
+        {"previousCrashSummary",
+         redactLogText(input.selfHealing.previousCrashSummary, input.redaction)},
+        {"crashDumps",
+         {
+             {"requested", input.crashDumpsRequested},
+             {"localCount", input.localCrashDumpCount},
+             {"localBytes", input.localCrashDumpBytes},
+             {"files", std::move(dumpFiles)},
+         }},
         {"totalEvents", input.selfHealing.totalEvents},
         {"categoryCounts", std::move(counts)},
         {"recentEvents", std::move(events)},
@@ -630,11 +706,24 @@ ExportResult exportDiagnosticBundle(const DiagnosticBundleInput& input,
         ++includedLogs;
     }
 
+    size_t includedDumps = 0;
+    if (input.crashDumpsRequested) {
+        for (const auto& dumpFile : input.crashDumpFiles) {
+            if (dumpFile.fileName.empty() || dumpFile.omittedForSizeLimit ||
+                dumpFile.rawBytes.empty())
+                continue;
+            if (!zip.addFile("crashes/" + dumpFile.fileName, dumpFile.rawBytes, &result.error))
+                return result;
+            ++includedDumps;
+        }
+    }
+
     if (!zip.finish(&result.bytesWritten, &result.error))
         return result;
 
     result.ok = true;
     result.includedLogCount = includedLogs;
+    result.includedDumpCount = includedDumps;
     return result;
 }
 

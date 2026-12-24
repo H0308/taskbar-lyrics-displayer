@@ -6,6 +6,7 @@
 #include "ui/fluent_chrome.h"
 #include "ui/fluent_dialog_surface.h"
 #include "ui/fluent_theme.h"
+#include "util/cache_cleanup.h"
 
 #include <objbase.h>
 #include <objidl.h>
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -46,6 +48,7 @@ constexpr int kHitRetention = 3;
 constexpr int kHitCoverToggle = 4;
 constexpr int kHitDiagnostics = 5;
 constexpr int kHitExportDiagnostics = 6;
+constexpr int kHitIncludeCrashDumps = 7;
 
 const std::array<int, 4> kRetentionDays{0, 7, 30, 90};
 
@@ -174,6 +177,9 @@ struct RuntimeLogDialog::Impl {
     RetentionCallback onRetentionChanged;
     ExportDiagnosticsCallback onExportDiagnostics;
     bool exportBusy = false;
+    size_t crashDumpCount = 0;
+    uint64_t crashDumpBytes = 0;
+    bool includeCrashDumps = false;
     fluent::FluentDialogSurface surface;
     fluent::CaptionBar caption;
     // 启用自定义标题栏时滚动视口从标题栏下方开始。
@@ -206,13 +212,14 @@ struct RuntimeLogDialog::Impl {
     D2D1_RECT_F openRect{};
     D2D1_RECT_F exportRect{};
     D2D1_RECT_F retentionRect{};
+    D2D1_RECT_F includeDumpsRect{};
     D2D1_RECT_F coverToggleRect{};
     D2D1_RECT_F diagnosticsRect{};
     float frameDetailsHeight = 0;
 
     float contentHeight(float height) const {
         return std::max(height,
-                        statusTop + (showDiagnostics ? 888.0f : 718.0f) + frameDetailsHeight);
+                        statusTop + (showDiagnostics ? 918.0f : 748.0f) + frameDetailsHeight);
     }
 
     float scrollBarDirtyLeft() const {
@@ -285,6 +292,8 @@ struct RuntimeLogDialog::Impl {
             return kHitOpenDirectory;
         if (!exportBusy && contains(exportRect, x, y))
             return kHitExportDiagnostics;
+        if (!exportBusy && crashDumpCount > 0 && contains(includeDumpsRect, x, y))
+            return kHitIncludeCrashDumps;
         if (contains(retentionRect, x, y))
             return kHitRetention;
         return 0;
@@ -321,7 +330,7 @@ struct RuntimeLogDialog::Impl {
             coverCardRight - 14.0f,
             gridTop + 9.0f + kCoverToggleHeightDip);
 
-        const float settingsTop = std::max(0.0f, height - 188.0f);
+        const float settingsTop = std::max(0.0f, height - 218.0f);
         const float buttonTop = settingsTop + 118.0f;
         const float buttonH = 32.0f;
         const float buttonInset = 14.0f;
@@ -339,9 +348,11 @@ struct RuntimeLogDialog::Impl {
         const float buttonRight = width - kPagePadding - buttonInset;
         retentionRect = D2D1::RectF(buttonRight - retentionW, buttonTop, buttonRight,
                                     buttonTop + buttonH);
+        const float checkTop = buttonTop + buttonH + 10.0f;
+        includeDumpsRect = D2D1::RectF(buttonLeft, checkTop, buttonRight, checkTop + 22.0f);
         fluent::offsetDialogRects(content.offsetX,
-            {&chooseRect, &openRect, &exportRect, &retentionRect, &coverToggleRect,
-             &diagnosticsRect});
+            {&chooseRect, &openRect, &exportRect, &retentionRect, &includeDumpsRect,
+             &coverToggleRect, &diagnosticsRect});
     }
 
     void layout() {
@@ -571,7 +582,7 @@ struct RuntimeLogDialog::Impl {
             }
         }
 
-        const float settingsTop = std::max(0.0f, height - 188.0f);
+        const float settingsTop = std::max(0.0f, height - 218.0f);
         const D2D1_RECT_F settingsRect = D2D1::RectF(contentLeft, settingsTop,
                                                      contentRight, height - kPagePadding);
         painter.fillRoundRect(p.cardFill, settingsRect, kCardRadius);
@@ -603,6 +614,31 @@ struct RuntimeLogDialog::Impl {
         drawButton(painter, exportRect, exportBusy ? L"正在导出…" : L"导出诊断包",
                    kHitExportDiagnostics, false, !exportBusy && static_cast<bool>(onExportDiagnostics));
         drawButton(painter, retentionRect, retentionLabel(snapshot.retentionDays), kHitRetention);
+        {
+            const bool checkEnabled =
+                !exportBusy && crashDumpCount > 0 && static_cast<bool>(onExportDiagnostics);
+            const bool checked = includeCrashDumps && crashDumpCount > 0;
+            constexpr float kBoxSize = 16.0f;
+            const float boxTop =
+                includeDumpsRect.top + (includeDumpsRect.bottom - includeDumpsRect.top - kBoxSize) * 0.5f;
+            const D2D1_RECT_F boxRect = D2D1::RectF(
+                includeDumpsRect.left, boxTop, includeDumpsRect.left + kBoxSize, boxTop + kBoxSize);
+            fluent::drawCheckBox(painter, boxRect, checked, checkEnabled,
+                                 checkEnabled && hoverId == kHitIncludeCrashDumps ? 1.0f : 0.0f,
+                                 checkEnabled && pressedId == kHitIncludeCrashDumps,
+                                 checkEnabled && focusVisible && focusedId == kHitIncludeCrashDumps);
+            const std::wstring label =
+                crashDumpCount > 0
+                    ? (L"导出时附带最近 " + std::to_wstring(crashDumpCount) +
+                       L" 份崩溃/卡死转储（.dmp，未脱敏，共 " +
+                       cache_cleanup::formatBytes(crashDumpBytes) + L"）")
+                    : L"暂无本地崩溃/卡死转储（.dmp）";
+            painter.drawTrimmedText(
+                label, painter.textFormat(fluent::font_sizes::caption, 400, false, true),
+                D2D1::RectF(boxRect.right + 8.0f, includeDumpsRect.top, includeDumpsRect.right,
+                            includeDumpsRect.bottom),
+                checkEnabled ? (checked ? p.text : p.textSecondary) : p.disabled);
+        }
         painter.target()->SetTransform(previousTransform);
     }
 
@@ -652,7 +688,13 @@ struct RuntimeLogDialog::Impl {
                 logger->openDirectory();
         } else if (id == kHitExportDiagnostics) {
             if (!exportBusy && onExportDiagnostics)
-                onExportDiagnostics();
+                onExportDiagnostics(includeCrashDumps && crashDumpCount > 0);
+        } else if (id == kHitIncludeCrashDumps) {
+            if (!exportBusy && crashDumpCount > 0) {
+                includeCrashDumps = !includeCrashDumps;
+                runtime_log::writef(L"[action][runtime-log] include-crash-dumps=%s",
+                                    includeCrashDumps ? L"on" : L"off");
+            }
         } else if (id == kHitRetention) {
             const int current = logger ? logger->retentionDays() : 30;
             auto it = std::find(kRetentionDays.begin(), kRetentionDays.end(), current);
@@ -667,9 +709,12 @@ struct RuntimeLogDialog::Impl {
     }
 
     void focusStep(int direction) {
-        constexpr std::array<int, 6> ids{kHitChooseDirectory, kHitOpenDirectory,
-                                         kHitExportDiagnostics, kHitRetention,
-                                         kHitCoverToggle, kHitDiagnostics};
+        std::vector<int> ids{kHitChooseDirectory, kHitOpenDirectory, kHitExportDiagnostics,
+                             kHitRetention};
+        if (!exportBusy && crashDumpCount > 0 && onExportDiagnostics)
+            ids.push_back(kHitIncludeCrashDumps);
+        ids.push_back(kHitCoverToggle);
+        ids.push_back(kHitDiagnostics);
         auto it = std::find(ids.begin(), ids.end(), focusedId);
         int index = it == ids.end() ? 0 : static_cast<int>(it - ids.begin());
         index = (index + direction + static_cast<int>(ids.size())) % static_cast<int>(ids.size());
@@ -679,7 +724,8 @@ struct RuntimeLogDialog::Impl {
             : focusedId == kHitCoverToggle ? coverToggleRect
             : focusedId == kHitChooseDirectory ? chooseRect
             : focusedId == kHitOpenDirectory ? openRect
-            : focusedId == kHitExportDiagnostics ? exportRect : retentionRect;
+            : focusedId == kHitExportDiagnostics ? exportRect
+            : focusedId == kHitIncludeCrashDumps ? includeDumpsRect : retentionRect;
         scrollY = scrollView.offset();
         const float height = viewHeight;
         if (rect.top < scrollY)
@@ -950,7 +996,8 @@ RuntimeLogDialog::~RuntimeLogDialog() {
 bool RuntimeLogDialog::create(HINSTANCE inst, HWND parent, runtime_log::RuntimeLogger* logger,
                               PickDirectoryCallback onPickDirectory,
                               RetentionCallback onRetentionChanged,
-                              ExportDiagnosticsCallback onExportDiagnostics, bool exportBusy) {
+                              ExportDiagnosticsCallback onExportDiagnostics, bool exportBusy,
+                              size_t crashDumpCount, uint64_t crashDumpBytes) {
     if (!impl_ || impl_->hwnd)
         return impl_ && impl_->hwnd != nullptr;
     impl_->showCover = false;
@@ -961,6 +1008,9 @@ bool RuntimeLogDialog::create(HINSTANCE inst, HWND parent, runtime_log::RuntimeL
     impl_->onRetentionChanged = std::move(onRetentionChanged);
     impl_->onExportDiagnostics = std::move(onExportDiagnostics);
     impl_->exportBusy = exportBusy;
+    impl_->crashDumpCount = crashDumpCount;
+    impl_->crashDumpBytes = crashDumpBytes;
+    impl_->includeCrashDumps = false;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -998,9 +1048,27 @@ void RuntimeLogDialog::setExportBusy(bool busy) {
         return;
     impl_->exportBusy = busy;
     if (busy) {
-        if (impl_->hoverId == kHitExportDiagnostics)
+        if (impl_->hoverId == kHitExportDiagnostics || impl_->hoverId == kHitIncludeCrashDumps)
             impl_->hoverId = 0;
-        if (impl_->pressedId == kHitExportDiagnostics)
+        if (impl_->pressedId == kHitExportDiagnostics || impl_->pressedId == kHitIncludeCrashDumps)
+            impl_->pressedId = 0;
+    }
+    if (impl_->hwnd)
+        impl_->invalidateContent();
+}
+
+void RuntimeLogDialog::setCrashDumpSummary(size_t count, uint64_t totalBytes) {
+    if (!impl_)
+        return;
+    if (impl_->crashDumpCount == count && impl_->crashDumpBytes == totalBytes)
+        return;
+    impl_->crashDumpCount = count;
+    impl_->crashDumpBytes = totalBytes;
+    if (count == 0) {
+        impl_->includeCrashDumps = false;
+        if (impl_->hoverId == kHitIncludeCrashDumps)
+            impl_->hoverId = 0;
+        if (impl_->pressedId == kHitIncludeCrashDumps)
             impl_->pressedId = 0;
     }
     if (impl_->hwnd)

@@ -247,6 +247,7 @@ struct CacheEvictPayload {
 
 struct DiagnosticExportPathPayload {
     std::wstring path;
+    bool includeCrashDumps = false;
 };
 
 struct DiagnosticExportFinishedPayload {
@@ -254,6 +255,7 @@ struct DiagnosticExportFinishedPayload {
     std::wstring outputPath;
     uint64_t bytesWritten = 0;
     size_t includedLogCount = 0;
+    size_t includedDumpCount = 0;
     std::wstring error;
 };
 
@@ -488,6 +490,7 @@ private:
     bool updatePromptFocusVisible_ = false;
     std::wstring settingsPath_;
     std::wstring recoveryRecordPath_;
+    std::wstring crashesDir_;
     bool qqLocalLyricsPickerOpen_ = false;
     bool customLocalLyricsPickerOpen_ = false;
     bool logDirectoryPickerOpen_ = false;
@@ -1147,10 +1150,11 @@ private:
     void launchIdleApp(const std::wstring& path);
     void onMenuCommand(int cmd, const wchar_t* source);
     void showRuntimeLog();
-    void exportDiagnosticBundle();
+    void exportDiagnosticBundle(bool includeCrashDumps = false);
     void onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayload> payload);
     void onDiagnosticExportFinished(std::unique_ptr<DiagnosticExportFinishedPayload> payload);
     void syncDiagnosticExportBusy();
+    void syncCrashDumpSummary();
     void initializeRuntimeLogger();
     void setLogDirectory(const std::wstring& path);
     void setLogRetentionDays(int days);

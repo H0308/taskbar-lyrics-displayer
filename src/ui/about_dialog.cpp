@@ -11,6 +11,7 @@
 #include "ui/release_notes_view.h"
 #include "update/startup_update_check.h"
 #include "update/update_service.h"
+#include "util/cache_cleanup.h"
 
 #include <windowsx.h>
 #include <shellapi.h>
@@ -43,12 +44,13 @@ constexpr int kIdDialogNotifyButton = 320;
 constexpr int kIdSystemNotifyButton = 321;
 constexpr int kIdPreviewNotifyButton = 322;
 constexpr int kIdExportDiagnosticsButton = 323;
+constexpr int kIdIncludeCrashDumpsCheck = 324;
 
 constexpr UINT kMsgUpdateReady = WM_APP + 30;
 constexpr UINT kMsgDownloadProgress = WM_APP + 31;
 constexpr UINT kMsgDownloadFinished = WM_APP + 32;
 constexpr float kMinClientWidthDip = 440.0f;
-constexpr float kMinClientHeightDip = 460.0f;
+constexpr float kMinClientHeightDip = 500.0f;
 // 关于页为竖向布局，比例下限保留原设计比例，不按最小宽高直接相除。
 constexpr float kAspectWidthDip = 520.0f;
 constexpr float kAspectHeightDip = 620.0f;
@@ -206,8 +208,11 @@ struct AboutDialog::Impl {
     std::function<bool(const std::wstring&)> onInstallUpdate;
     std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
         onCheckResult;
-    std::function<void()> onExportDiagnostics;
+    std::function<void(bool)> onExportDiagnostics;
     bool exportBusy = false;
+    size_t crashDumpCount = 0;
+    uint64_t crashDumpBytes = 0;
+    bool includeCrashDumps = false;
     std::optional<update_service::ReleaseInfo> latestRelease;
     std::shared_ptr<std::atomic_bool> downloadCancel;
     // 当前窗口的存活令牌：后台检查与下载回调先确认窗口仍在，再分配载荷并投递，
@@ -245,6 +250,7 @@ struct AboutDialog::Impl {
     D2D1_RECT_F updateSourceLabelRect{};
     D2D1_RECT_F githubSourceRect{};
     D2D1_RECT_F giteeSourceRect{};
+    D2D1_RECT_F includeDumpsRect{};
     D2D1_RECT_F exportDiagnosticsRect{};
     D2D1_RECT_F checkRect{};
     D2D1_RECT_F releaseRect{};
@@ -290,6 +296,8 @@ struct AboutDialog::Impl {
     bool isEnabled(int id) const {
         if (id == kIdExportDiagnosticsButton)
             return !exportBusy && static_cast<bool>(onExportDiagnostics);
+        if (id == kIdIncludeCrashDumpsCheck)
+            return !exportBusy && crashDumpCount > 0 && static_cast<bool>(onExportDiagnostics);
         if (id == kIdCheckButton)
             return !checking && !downloading && !installingUpdate && downloadedInstallerPath.empty();
         if (id == kIdReleaseButton)
@@ -475,6 +483,32 @@ struct AboutDialog::Impl {
         painter.drawText(statusText, painter.textFormat(fluent::font_sizes::label, 400), statusRect, p.textSecondary);
         painter.drawText(latestText, painter.textFormat(fluent::font_sizes::label, 400), latestRect, p.textSecondary);
 
+        {
+            const bool checkEnabled = isEnabled(kIdIncludeCrashDumpsCheck);
+            const bool checked = includeCrashDumps && crashDumpCount > 0;
+            constexpr float kBoxSize = 16.0f;
+            const float boxTop =
+                includeDumpsRect.top + (includeDumpsRect.bottom - includeDumpsRect.top - kBoxSize) * 0.5f;
+            const D2D1_RECT_F boxRect = D2D1::RectF(
+                includeDumpsRect.left, boxTop, includeDumpsRect.left + kBoxSize, boxTop + kBoxSize);
+            fluent::drawCheckBox(painter, boxRect, checked, checkEnabled,
+                                 checkEnabled ? motion.hover(kIdIncludeCrashDumpsCheck) : 0.0f,
+                                 checkEnabled && pressedId == kIdIncludeCrashDumpsCheck,
+                                 checkEnabled && focusVisible &&
+                                     focusedId == kIdIncludeCrashDumpsCheck);
+            const std::wstring label =
+                crashDumpCount > 0
+                    ? (L"导出时附带 " + std::to_wstring(crashDumpCount) +
+                       L" 份崩溃/卡死转储（.dmp，未脱敏，共 " +
+                       cache_cleanup::formatBytes(crashDumpBytes) + L"）")
+                    : L"暂无本地崩溃/卡死转储（.dmp）";
+            painter.drawTrimmedText(
+                label, painter.textFormat(fluent::font_sizes::caption, 400, false, true),
+                D2D1::RectF(boxRect.right + 8.0f, includeDumpsRect.top, includeDumpsRect.right,
+                            includeDumpsRect.bottom),
+                checkEnabled ? (checked ? p.text : p.textSecondary) : p.disabled);
+        }
+
         drawButton(painter, exportDiagnosticsRect, exportBusy ? L"正在导出…" : L"导出诊断包",
                    false, kIdExportDiagnosticsButton);
         drawButton(painter, checkRect, L"检查更新", true, kIdCheckButton);
@@ -504,6 +538,8 @@ struct AboutDialog::Impl {
             return kIdGithubSourceButton;
         if (contains(giteeSourceRect, x, y))
             return kIdGiteeSourceButton;
+        if (isEnabled(kIdIncludeCrashDumpsCheck) && contains(includeDumpsRect, x, y))
+            return kIdIncludeCrashDumpsCheck;
         if (contains(exportDiagnosticsRect, x, y))
             return kIdExportDiagnosticsButton;
         if (contains(checkRect, x, y))
@@ -523,8 +559,9 @@ struct AboutDialog::Impl {
                                kIdSystemNotifyButton,      kIdPreviewNotifyButton,
                                kIdReleaseNotesTab,         kIdDisclaimerTab,
                                kIdGithubSourceButton,      kIdGiteeSourceButton,
-                               kIdExportDiagnosticsButton, kIdCheckButton,
-                               kIdReleaseButton,           kIdCloseButton};
+                               kIdIncludeCrashDumpsCheck,  kIdExportDiagnosticsButton,
+                               kIdCheckButton,             kIdReleaseButton,
+                               kIdCloseButton};
         order.erase(std::remove_if(order.begin(), order.end(),
                                    [this](int id) { return !isEnabled(id); }),
                     order.end());
@@ -619,9 +656,16 @@ struct AboutDialog::Impl {
             if (onPreviewNotification)
                 onPreviewNotification(useSystemUpdateNotification);
             break;
+        case kIdIncludeCrashDumpsCheck:
+            if (isEnabled(kIdIncludeCrashDumpsCheck)) {
+                includeCrashDumps = !includeCrashDumps;
+                runtime_log::writef(L"[action][about] include-crash-dumps=%s",
+                                    includeCrashDumps ? L"on" : L"off");
+            }
+            break;
         case kIdExportDiagnosticsButton:
             if (!exportBusy && onExportDiagnostics)
-                onExportDiagnostics();
+                onExportDiagnostics(includeCrashDumps && crashDumpCount > 0);
             break;
         case kIdCheckButton:
             releaseNotes.setActiveTab(AboutPanelTab::ReleaseNotes);
@@ -1085,7 +1129,9 @@ struct AboutDialog::Impl {
         const float notesY = releaseTitleY + tabH + fluent::metrics::compactGap;
         const float statusH = 22.0f;
         const float latestH = 20.0f;
-        const float latestY = btnY - gap - latestH;
+        const float dumpCheckH = 22.0f;
+        const float dumpCheckY = btnY - gap - dumpCheckH;
+        const float latestY = dumpCheckY - 6.0f - latestH;
         const float statusY = latestY - statusH;
         const float notesBottom = statusY - gap;
         const float sourceLabelW = 56.0f;
@@ -1114,13 +1160,15 @@ struct AboutDialog::Impl {
                                 std::max(notesY + 80.0f, notesBottom));
         statusRect = D2D1::RectF(pad, statusY, std::max(pad, w - pad), statusY + statusH);
         latestRect = D2D1::RectF(pad, latestY, std::max(pad, w - pad), latestY + latestH);
+        includeDumpsRect =
+            D2D1::RectF(pad, dumpCheckY, std::max(pad, w - pad), dumpCheckY + dumpCheckH);
         fluent::offsetDialogRects(content.offsetX, {
             &autoSwitchRect, &infoCardRect, &appNameRect,
             &versionRect, &autoCheckLabelRect, &notifyModeLabelRect, &dialogNotifyRect,
             &systemNotifyRect, &previewNotifyRect, &systemNotifyHintRect, &releaseNotesTabRect,
-            &disclaimerTabRect, &statusRect, &latestRect, &projectRect, &giteeProjectRect,
-            &updateSourceLabelRect, &githubSourceRect, &giteeSourceRect, &exportDiagnosticsRect,
-            &checkRect, &releaseRect, &closeRect, &notesRect});
+            &disclaimerTabRect, &statusRect, &latestRect, &includeDumpsRect, &projectRect,
+            &giteeProjectRect, &updateSourceLabelRect, &githubSourceRect, &giteeSourceRect,
+            &exportDiagnosticsRect, &checkRect, &releaseRect, &closeRect, &notesRect});
     }
 
     void clearDownloadedInstaller() {
@@ -1277,7 +1325,8 @@ bool AboutDialog::create(
     std::function<bool(const std::wstring&)> onInstallUpdate, StartupUpdateCheck* startupCheck,
     std::function<void(update_service::UpdateSource, const update_service::UpdateCheckResult&)>
         onCheckResult,
-    std::function<void()> onExportDiagnostics, bool exportBusy) {
+    std::function<void(bool)> onExportDiagnostics, bool exportBusy, size_t crashDumpCount,
+    uint64_t crashDumpBytes) {
     impl_->notifyHwnd = parent; // 仅用于关闭通知；托盘窗口不能作为普通窗口的可见所有者。
     impl_->inst = inst;
     impl_->autoCheckOnStartup = autoCheckOnStartup;
@@ -1292,6 +1341,9 @@ bool AboutDialog::create(
     impl_->onCheckResult = std::move(onCheckResult);
     impl_->onExportDiagnostics = std::move(onExportDiagnostics);
     impl_->exportBusy = exportBusy;
+    impl_->crashDumpCount = crashDumpCount;
+    impl_->crashDumpBytes = crashDumpBytes;
+    impl_->includeCrashDumps = false;
     impl_->downloadAfterCheck = false;
     impl_->checking = false;
     impl_->downloading = false;
@@ -1352,9 +1404,29 @@ void AboutDialog::setExportBusy(bool busy) {
         return;
     impl_->exportBusy = busy;
     if (busy) {
-        if (impl_->hoverId == kIdExportDiagnosticsButton)
+        if (impl_->hoverId == kIdExportDiagnosticsButton ||
+            impl_->hoverId == kIdIncludeCrashDumpsCheck)
             impl_->hoverId = 0;
-        if (impl_->pressedId == kIdExportDiagnosticsButton)
+        if (impl_->pressedId == kIdExportDiagnosticsButton ||
+            impl_->pressedId == kIdIncludeCrashDumpsCheck)
+            impl_->pressedId = 0;
+    }
+    if (impl_->hwnd)
+        impl_->surface.invalidate();
+}
+
+void AboutDialog::setCrashDumpSummary(size_t count, uint64_t totalBytes) {
+    if (!impl_)
+        return;
+    if (impl_->crashDumpCount == count && impl_->crashDumpBytes == totalBytes)
+        return;
+    impl_->crashDumpCount = count;
+    impl_->crashDumpBytes = totalBytes;
+    if (count == 0) {
+        impl_->includeCrashDumps = false;
+        if (impl_->hoverId == kIdIncludeCrashDumpsCheck)
+            impl_->hoverId = 0;
+        if (impl_->pressedId == kIdIncludeCrashDumpsCheck)
             impl_->pressedId = 0;
     }
     if (impl_->hwnd)

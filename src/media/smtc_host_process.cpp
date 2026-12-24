@@ -1,7 +1,9 @@
 #include "media/smtc_host_process.h"
 
+#include "diagnostics/crash_dump.h"
 #include "diagnostics/self_healing.h"
 #include "logging/runtime_logger.h"
+#include "util/text_encoding.h"
 
 #include <algorithm>
 #include <chrono>
@@ -333,6 +335,23 @@ void SmtcHostProcess::run() {
             diagnostics::self_healing::record(diagnostics::HealingCategory::SmtcHostRestart,
                                               diagnostics::HealingOutcome::Recovered,
                                               "schedule_restart", detailBuf);
+            if (const auto cfgDir = diagnostics::crash_dump::installedConfigDir();
+                !cfgDir.empty()) {
+                if (const auto crashRec = diagnostics::consumeLastCrashRecord(
+                        diagnostics::crash_dump::smtcCrashRecordPath(cfgDir))) {
+                    const std::string crashSummary =
+                        diagnostics::formatCrashRecordSummary(*crashRec);
+                    diagnostics::self_healing::record(
+                        diagnostics::HealingCategory::NativeCrash,
+                        crashRec->dumpWritten ? diagnostics::HealingOutcome::Degraded
+                                              : diagnostics::HealingOutcome::Failed,
+                        "smtc_host_native_crash", crashSummary);
+                    diagnostics::crash_dump::pruneDumps(
+                        diagnostics::crash_dump::crashesDirectory(cfgDir));
+                    runtime_log::writef(L"[crash] smtc-host native crash detected %s",
+                                        text_encoding::toWide(crashSummary).c_str());
+                }
+            }
             runtime_log::writef(
                 L"[smtc-host] exited code=0x%08lX uptime=%llums restarts=%u restart-in=%lums",
                 exitCode, static_cast<unsigned long long>(uptimeMs), restarts, restartDelayMs);

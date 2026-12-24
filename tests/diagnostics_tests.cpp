@@ -1,5 +1,6 @@
 #include "test_support.h"
 
+#include "diagnostics/crash_dump.h"
 #include "diagnostics/diagnostic_bundle.h"
 #include "diagnostics/redaction.h"
 #include "diagnostics/self_healing.h"
@@ -277,4 +278,139 @@ TEST_CASE("diagnostics.truncate_log_keeps_head_and_tail_on_line_boundaries") {
     EXPECT_TRUE(out.find("line-0 ") == 0u);
     EXPECT_TRUE(out.find("diagnostic bundle truncated") != std::string::npos);
     EXPECT_TRUE(out.find("line-199 ") != std::string::npos);
+}
+
+TEST_CASE("diagnostics.last_crash_and_hang_dump_fields_round_trip") {
+    diagnostics::self_healing::reset();
+    const auto dir = makeTestDirectory(L"crash-rec");
+
+    const auto hangPath = dir / L"last_recovery.json";
+    diagnostics::LastHangRecord hang;
+    hang.timestamp = "2026-12-24 10:00:00.000";
+    hang.role = "taskbar-host";
+    hang.threadId = 2001;
+    hang.hungMs = 15000;
+    hang.restartLaunched = true;
+    hang.dumpFileName = "hang-main-20261224-100000-pid100.dmp";
+    hang.dumpWritten = true;
+    EXPECT_TRUE(diagnostics::writeLastHangRecord(hangPath, hang));
+    const auto consumedHang = diagnostics::consumeLastHangRecord(hangPath);
+    EXPECT_TRUE(consumedHang.has_value());
+    EXPECT_EQ(consumedHang->dumpFileName, "hang-main-20261224-100000-pid100.dmp");
+    EXPECT_TRUE(consumedHang->dumpWritten);
+
+    const auto crashPath = diagnostics::crash_dump::mainCrashRecordPath(dir);
+    diagnostics::LastCrashRecord crash;
+    crash.timestamp = "2026-12-24 10:05:00.123";
+    crash.processRole = "main";
+    crash.kind = "seh";
+    crash.exceptionCode = 0xC0000005u;
+    crash.exceptionAddress = 0x7FF600012345ull;
+    crash.faultModule = "WindowsTaskbarLyrics.exe";
+    crash.faultOffset = 0x12345ull;
+    crash.threadId = 8888;
+    crash.dumpFileName = "crash-main-20261224-100500-pid200.dmp";
+    crash.dumpWritten = true;
+    EXPECT_TRUE(diagnostics::writeLastCrashRecord(crashPath, crash));
+    EXPECT_TRUE(std::filesystem::exists(crashPath));
+
+    const auto consumedCrash = diagnostics::consumeLastCrashRecord(crashPath);
+    EXPECT_TRUE(consumedCrash.has_value());
+    EXPECT_EQ(consumedCrash->processRole, "main");
+    EXPECT_EQ(consumedCrash->kind, "seh");
+    EXPECT_EQ(consumedCrash->exceptionCode, 0xC0000005u);
+    EXPECT_EQ(consumedCrash->faultModule, "WindowsTaskbarLyrics.exe");
+    EXPECT_EQ(consumedCrash->faultOffset, 0x12345ull);
+    EXPECT_EQ(consumedCrash->dumpFileName, "crash-main-20261224-100500-pid200.dmp");
+    EXPECT_TRUE(consumedCrash->dumpWritten);
+    EXPECT_FALSE(std::filesystem::exists(crashPath));
+
+    const std::string summary = diagnostics::formatCrashRecordSummary(*consumedCrash);
+    EXPECT_TRUE(summary.find("0xC0000005") != std::string::npos);
+    EXPECT_TRUE(summary.find("WindowsTaskbarLyrics.exe+0x12345") != std::string::npos);
+    EXPECT_TRUE(summary.find("crash-main-20261224-100500-pid200.dmp") != std::string::npos);
+    removeTestDirectory(dir);
+}
+
+TEST_CASE("diagnostics.crash_dump_prune_and_hang_capture") {
+    const auto dir = makeTestDirectory(L"dump-prune");
+    const auto crashesDir = diagnostics::crash_dump::crashesDirectory(dir);
+    std::filesystem::create_directories(crashesDir);
+
+    auto writeDummy = [&](const wchar_t* name, const std::string& bytes) {
+        std::ofstream out(crashesDir / name, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    writeDummy(L"crash-main-20261220-010000-pid1.dmp", "dump1");
+    writeDummy(L"crash-main-20261221-010000-pid2.dmp", "dump22");
+    writeDummy(L"crash-main-20261222-010000-pid3.dmp", "dump333");
+    writeDummy(L"crash-main-20261223-010000-pid4.dmp", "dump4444");
+    writeDummy(L"crash-main-20261224-010000-pid5.dmp.tmp", "partial");
+
+    const size_t removed = diagnostics::crash_dump::pruneDumps(crashesDir, 3);
+    EXPECT_EQ(removed, 2u);
+
+    const auto inv = diagnostics::crash_dump::listDumps(crashesDir, 3);
+    EXPECT_EQ(inv.count, 3u);
+    EXPECT_TRUE(inv.totalBytes > 0u);
+
+    const auto hangDir = makeTestDirectory(L"hang-dump");
+    const auto hangRes = diagnostics::crash_dump::writeHangDump(hangDir, GetCurrentThreadId());
+    EXPECT_TRUE(hangRes.ok);
+    EXPECT_TRUE(hangRes.fileName.rfind("hang-", 0) == 0u);
+    const auto dumpPath = hangDir / std::filesystem::path(hangRes.fileName);
+    EXPECT_TRUE(std::filesystem::exists(dumpPath));
+    std::ifstream in(dumpPath, std::ios::binary);
+    char magic[4]{};
+    in.read(magic, 4);
+    EXPECT_EQ(std::string(magic, 4), "MDMP");
+
+    removeTestDirectory(dir);
+    removeTestDirectory(hangDir);
+}
+
+TEST_CASE("diagnostics.bundle_includes_binary_dumps_only_when_requested") {
+    diagnostics::DiagnosticBundleInput input;
+    input.generatedAt = "2026-12-24 11:00:00";
+    input.appName = "Windows Taskbar Lyrics";
+    input.appVersion = "3.4.0";
+    input.buildConfig = "Release";
+    input.redaction.userProfile = L"C:\\Users\\SecretUser";
+    input.selfHealing.hasPreviousCrash = true;
+    input.selfHealing.previousCrashSummary =
+        "time=2026-12-24 role=main code=0xC0000005 dump=crash-main.dmp";
+
+    const std::string binaryPayload = std::string("MDMP\0\x01\x02C:\\Users\\SecretUser", 27);
+    diagnostics::CrashDumpFileEntry dumpEntry;
+    dumpEntry.fileName = "crash-main.dmp";
+    dumpEntry.rawBytes = binaryPayload;
+    dumpEntry.originalSizeBytes = binaryPayload.size();
+    input.localCrashDumpCount = 1;
+    input.localCrashDumpBytes = binaryPayload.size();
+    input.crashDumpFiles.push_back(dumpEntry);
+
+    const auto dir = makeTestDirectory(L"bundle-dump");
+
+    // 1. 未勾选附带时，不把 .dmp 打进 ZIP。
+    input.crashDumpsRequested = false;
+    const auto zipWithout = dir / L"without_dumps.zip";
+    const auto resWithout = diagnostics::exportDiagnosticBundle(input, zipWithout);
+    EXPECT_TRUE(resWithout.ok);
+    EXPECT_EQ(resWithout.includedDumpCount, 0u);
+    const auto entriesWithout = readAndVerifyZip(zipWithout);
+    EXPECT_EQ(entriesWithout.count("crashes/crash-main.dmp"), 0u);
+    EXPECT_TRUE(entriesWithout.at("summary.md").find("上一次原生崩溃记录") != std::string::npos);
+
+    // 2. 勾选附带时，二进制 .dmp 原样写入 crashes/，不经文本脱敏破坏内容。
+    input.crashDumpsRequested = true;
+    const auto zipWith = dir / L"with_dumps.zip";
+    const auto resWith = diagnostics::exportDiagnosticBundle(input, zipWith);
+    EXPECT_TRUE(resWith.ok);
+    EXPECT_EQ(resWith.includedDumpCount, 1u);
+    const auto entriesWith = readAndVerifyZip(zipWith);
+    EXPECT_EQ(entriesWith.count("crashes/crash-main.dmp"), 1u);
+    EXPECT_EQ(entriesWith.at("crashes/crash-main.dmp"), binaryPayload);
+    EXPECT_TRUE(entriesWith.at("summary.md").find("二进制内容未脱敏") != std::string::npos);
+
+    removeTestDirectory(dir);
 }

@@ -75,6 +75,7 @@ set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/resource.rc
 
 set(WINDOWS_TASKBAR_LYRICS_CORE_SOURCES
     src/app/presentation_model.cpp
+    src/diagnostics/crash_dump.cpp
     src/diagnostics/diagnostic_bundle.cpp
     src/diagnostics/redaction.cpp
     src/diagnostics/self_healing.cpp
@@ -160,7 +161,8 @@ add_library(WindowsTaskbarLyricsCore OBJECT ${WINDOWS_TASKBAR_LYRICS_CORE_SOURCE
 target_include_directories(WindowsTaskbarLyricsCore PUBLIC src)
 target_compile_definitions(WindowsTaskbarLyricsCore PUBLIC
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-target_compile_options(WindowsTaskbarLyricsCore PUBLIC /utf-8 /EHsc)
+target_compile_options(WindowsTaskbarLyricsCore PUBLIC /utf-8 /EHsc
+    $<$<CONFIG:Release>:/Zi /FS>)
 target_link_libraries(WindowsTaskbarLyricsCore PUBLIC
     CURL::libcurl
     nlohmann_json::nlohmann_json
@@ -285,9 +287,11 @@ add_executable(WindowsTaskbarLyrics
 
 # 清单文件已通过 resource.rc 嵌入（app.manifest），关闭链接器的默认清单生成，避免重复。
 # Release 使用 Windows 子系统（不弹控制台黑窗），代码入口是 main()，
-# 需显式指定 CRT 入口 mainCRTStartup；Debug 保留控制台便于查看日志
+# 需显式指定 CRT 入口 mainCRTStartup；Debug 保留控制台便于查看日志。
+# Release 同时生成独立 PDB 符号文件（仅用于 CI 归档排查线上 MiniDump，不打进安装包），
+# 并显式保留 /OPT:REF /OPT:ICF 优化，避免 /DEBUG 关闭死代码消除。
 target_link_options(WindowsTaskbarLyrics PRIVATE /MANIFEST:NO
-    $<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup>)
+    $<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /DEBUG:FULL /OPT:REF /OPT:ICF>)
 
 target_compile_definitions(WindowsTaskbarLyrics PRIVATE
     $<$<CONFIG:Release>:QQMUSICLYRIC_RELEASE_BUILD=1>)
@@ -347,7 +351,10 @@ add_dependencies(WindowsTaskbarLyrics KugouTimelinePlugin)
 target_include_directories(KugouTimelinePlugin PRIVATE src)
 target_compile_definitions(KugouTimelinePlugin PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-target_compile_options(KugouTimelinePlugin PRIVATE /utf-8 /EHsc)
+target_compile_options(KugouTimelinePlugin PRIVATE /utf-8 /EHsc
+    $<$<CONFIG:Release>:/Zi /FS>)
+target_link_options(KugouTimelinePlugin PRIVATE
+    $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
 
 if(BUILD_TESTING)
     add_executable(WindowsTaskbarLyricsParserTests

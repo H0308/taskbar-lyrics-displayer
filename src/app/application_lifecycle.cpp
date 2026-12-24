@@ -1,5 +1,6 @@
 #include "app/application_internal.h"
 #include "app/application.h"
+#include "diagnostics/crash_dump.h"
 #include "diagnostics/self_healing.h"
 #include "graphics/gdiplus_runtime.h"
 #include "logging/ui_timing.h"
@@ -100,6 +101,10 @@ void App::onUiThreadHung(const ui_watchdog::UiHangInfo& info) {
         TerminateProcess(GetCurrentProcess(), 1);
         return;
     }
+    const auto hangDump =
+        diagnostics::crash_dump::writeHangDump(std::filesystem::path(crashesDir_), info.threadId);
+    runtimeLogger_.writef(L"[watchdog] hang-dump written=%d file=%s", hangDump.ok ? 1 : 0,
+                          hangDump.ok ? text_encoding::toWide(hangDump.fileName).c_str() : L"none");
     if (startedAfterUiHang_ && GetTickCount64() - startedTickMs_ < kRepeatedUiHangWindowMs) {
         diagnostics::LastHangRecord record;
         record.role = info.role ? text_encoding::toUtf8(info.role) : "unknown";
@@ -107,6 +112,8 @@ void App::onUiThreadHung(const ui_watchdog::UiHangInfo& info) {
         record.hungMs = info.hungMs;
         record.restartLaunched = false;
         record.suppressed = true;
+        record.dumpFileName = hangDump.fileName;
+        record.dumpWritten = hangDump.ok;
         diagnostics::writeLastHangRecord(std::filesystem::path(recoveryRecordPath_), record);
         runtimeLogger_.write(L"[watchdog] restart suppressed: repeated hang within 5m");
         runtimeLogger_.flushSync();
@@ -130,6 +137,8 @@ void App::onUiThreadHung(const ui_watchdog::UiHangInfo& info) {
     record.hungMs = info.hungMs;
     record.restartLaunched = restartLaunched;
     record.suppressed = false;
+    record.dumpFileName = hangDump.fileName;
+    record.dumpWritten = hangDump.ok;
     diagnostics::writeLastHangRecord(std::filesystem::path(recoveryRecordPath_), record);
     runtimeLogger_.flushSync();
     TerminateProcess(GetCurrentProcess(), 1);
@@ -435,20 +444,31 @@ LRESULT CALLBACK App::appMessageWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) 
 bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) {
     startedAfterUiHang_ = startedAfterUiHang;
     startedTickMs_ = GetTickCount64();
-    if (const std::wstring dir = configDir(); !dir.empty())
-        recoveryRecordPath_ = dir + L"\\last_recovery.json";
+    const std::wstring cfgDir = configDir();
+    if (!cfgDir.empty()) {
+        recoveryRecordPath_ = cfgDir + L"\\last_recovery.json";
+        crashesDir_ = diagnostics::crash_dump::crashesDirectory(cfgDir).wstring();
+    }
     loadSettings();
     applyUiFont();
     idle_.prepareIdleApps();
     initializeRuntimeLogger();
+    if (!crashesDir_.empty()) {
+        const size_t pruned =
+            diagnostics::crash_dump::pruneDumps(std::filesystem::path(crashesDir_));
+        if (pruned > 0)
+            runtime_log::writef(L"[crash] pruned old dump files count=%zu", pruned);
+    }
     if (const auto lastHang =
             diagnostics::consumeLastHangRecord(std::filesystem::path(recoveryRecordPath_))) {
-        const std::string summary =
+        std::string summary =
             "time=" + lastHang->timestamp + " role=" + lastHang->role +
             " tid=" + std::to_string(lastHang->threadId) +
             " hung=" + std::to_string(lastHang->hungMs) + "ms" +
             (lastHang->suppressed ? " suppressed=1" : "") +
             (lastHang->restartLaunched ? " restarted=1" : "");
+        if (lastHang->dumpWritten && !lastHang->dumpFileName.empty())
+            summary += " dump=" + lastHang->dumpFileName;
         diagnostics::self_healing::setStartupRecoveryContext(startedAfterUiHang_, summary);
         diagnostics::self_healing::record(
             diagnostics::HealingCategory::UiHang,
@@ -463,6 +483,35 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
                                           diagnostics::HealingOutcome::Recovered,
                                           "restarted_after_ui_hang",
                                           "recovery_record_missing");
+    }
+    if (!cfgDir.empty()) {
+        bool recordedStartupCrash = false;
+        if (const auto lastCrash = diagnostics::consumeLastCrashRecord(
+                diagnostics::crash_dump::mainCrashRecordPath(cfgDir))) {
+            const std::string summary = diagnostics::formatCrashRecordSummary(*lastCrash);
+            diagnostics::self_healing::setPreviousCrashContext(true, summary);
+            diagnostics::self_healing::record(
+                diagnostics::HealingCategory::NativeCrash,
+                lastCrash->dumpWritten ? diagnostics::HealingOutcome::Degraded
+                                       : diagnostics::HealingOutcome::Failed,
+                "previous_native_crash", summary);
+            runtime_log::writef(L"[crash] previous native crash detected %s",
+                                text_encoding::toWide(summary).c_str());
+            recordedStartupCrash = true;
+        }
+        if (const auto smtcCrash = diagnostics::consumeLastCrashRecord(
+                diagnostics::crash_dump::smtcCrashRecordPath(cfgDir))) {
+            const std::string summary = diagnostics::formatCrashRecordSummary(*smtcCrash);
+            if (!recordedStartupCrash)
+                diagnostics::self_healing::setPreviousCrashContext(true, summary);
+            diagnostics::self_healing::record(
+                diagnostics::HealingCategory::NativeCrash,
+                smtcCrash->dumpWritten ? diagnostics::HealingOutcome::Degraded
+                                       : diagnostics::HealingOutcome::Failed,
+                "previous_smtc_host_crash", summary);
+            runtime_log::writef(L"[crash] previous smtc-host crash detected %s",
+                                text_encoding::toWide(summary).c_str());
+        }
     }
     if (startedAfterUiHang_)
         runtime_log::writef(L"[watchdog] started after ui-thread hang restart");
@@ -705,6 +754,9 @@ int runApplication() {
         return 1;
     // SMTC 子进程不参与单实例检查，也不创建任何界面。
     if (options.smtcHost) {
+        const std::string versionUtf8 = text_encoding::toUtf8(app_info::kVersion);
+        diagnostics::crash_dump::install(std::filesystem::path(configDir()), "smtc-host",
+                                         versionUtf8.c_str());
         return smtc_host::run(options.smtcCommandPipe, options.smtcEventPipe,
                               [](const std::wstring& sourceId) {
             return platform_icon::resolveSourceAudioTarget(SmtcPlayerType::Generic, sourceId);
@@ -751,6 +803,11 @@ int runApplication() {
 
     SetConsoleOutputCP(CP_UTF8);
     _setmode(_fileno(stdout), _O_U8TEXT); // 否则 wprintf 中文输出为 '?'
+    {
+        const std::string versionUtf8 = text_encoding::toUtf8(app_info::kVersion);
+        diagnostics::crash_dump::install(std::filesystem::path(configDir()), "main",
+                                         versionUtf8.c_str());
+    }
     // DPI 感知由 app.manifest 声明 PerMonitorV2（运行时 API 请求 V2 会被静默降级为 V1）
     // 核心视觉动画已迁至 FrameScheduler（合成器时钟 / 高精度等待定时器），不再常驻请求 1ms 系统时钟粒度。
     winrt::init_apartment();

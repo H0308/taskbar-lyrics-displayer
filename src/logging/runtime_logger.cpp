@@ -49,6 +49,9 @@ constexpr uint64_t kResourceMemoryDeltaBytes = 1024ull * 1024ull;
 
 std::atomic<RuntimeLogger*> g_activeLogger{nullptr};
 std::atomic<ForwardSink> g_forwardSink{nullptr};
+// 注册前已存在的处理器（如崩溃转储捕获器），日志处理器写完后转调，不能将其覆盖。
+std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_previousExceptionFilter{nullptr};
+std::atomic<std::terminate_handler> g_previousTerminateHandler{nullptr};
 struct FrameSample {
     TaskbarFrameRate rate;
     uint64_t frames = 0;
@@ -261,6 +264,10 @@ private:
 };
 
 LONG WINAPI unhandledExceptionFilter(EXCEPTION_POINTERS* pointers) {
+    // 先交给先前的处理器写转储：随后的 flushSync 需要取日志锁，崩溃现场可能等不到。
+    LONG disposition = EXCEPTION_CONTINUE_SEARCH;
+    if (const auto previous = g_previousExceptionFilter.load(std::memory_order_acquire))
+        disposition = previous(pointers);
     RuntimeLogger* logger = g_activeLogger.load(std::memory_order_acquire);
     if (logger) {
         const DWORD code = pointers && pointers->ExceptionRecord
@@ -273,7 +280,7 @@ LONG WINAPI unhandledExceptionFilter(EXCEPTION_POINTERS* pointers) {
                        address);
         logger->flushSync();
     }
-    return EXCEPTION_CONTINUE_SEARCH;
+    return disposition;
 }
 
 [[noreturn]] void terminateHandler() {
@@ -282,6 +289,9 @@ LONG WINAPI unhandledExceptionFilter(EXCEPTION_POINTERS* pointers) {
         logger->write(L"[crash] std::terminate invoked");
         logger->flushSync();
     }
+    // 先前的处理器（崩溃转储）写完转储后自行结束进程，不会返回。
+    if (const auto previous = g_previousTerminateHandler.load(std::memory_order_acquire))
+        previous();
     std::abort();
 }
 
@@ -548,8 +558,12 @@ void RuntimeLogger::start(const std::wstring& directory, int retentionDays) {
         impl_->openFileLocked();
     }
 
-    std::set_terminate(terminateHandler);
-    SetUnhandledExceptionFilter(unhandledExceptionFilter);
+    // 更换日志目录会再次进入 start，此时取回的是自身处理器，不能记为先前处理器，否则转调成环。
+    if (const auto previous = std::set_terminate(terminateHandler); previous != terminateHandler)
+        g_previousTerminateHandler.store(previous, std::memory_order_release);
+    if (const auto previous = SetUnhandledExceptionFilter(unhandledExceptionFilter);
+        previous != unhandledExceptionFilter)
+        g_previousExceptionFilter.store(previous, std::memory_order_release);
     impl_->worker = std::thread([this] { impl_->run(); });
     writef(L"[lifecycle] runtime logger started: file=%s", session.c_str());
     // 编译时间戳：排查时用它确认当前跑的到底是不是刚编出来的那一版。

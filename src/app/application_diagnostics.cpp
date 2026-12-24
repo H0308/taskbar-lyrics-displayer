@@ -1,4 +1,5 @@
 #include "app/application_internal.h"
+#include "diagnostics/crash_dump.h"
 #include "diagnostics/diagnostic_bundle.h"
 #include "diagnostics/redaction.h"
 #include "diagnostics/self_healing.h"
@@ -395,6 +396,73 @@ std::vector<diagnostics::LogFileEntry> collectRecentLogsOnWorker(
     return entries;
 }
 
+bool readBinaryFileBounded(const std::filesystem::path& path, uint64_t maxBytes,
+                           std::string& out) {
+    out.clear();
+    HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(handle, &fileSize) || fileSize.QuadPart <= 0 ||
+        static_cast<uint64_t>(fileSize.QuadPart) > maxBytes) {
+        CloseHandle(handle);
+        return false;
+    }
+
+    const auto expected = static_cast<size_t>(fileSize.QuadPart);
+    out.resize(expected);
+    size_t total = 0;
+    while (total < expected) {
+        const DWORD want = static_cast<DWORD>(std::min<size_t>(expected - total, 1024 * 1024));
+        DWORD got = 0;
+        if (!ReadFile(handle, out.data() + total, want, &got, nullptr) || got == 0)
+            break;
+        total += got;
+    }
+    CloseHandle(handle);
+    if (total != expected) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+std::vector<diagnostics::CrashDumpFileEntry> collectCrashDumpsOnWorker(
+    const std::wstring& crashesDir, bool includeRawBytes, size_t& localCountOut,
+    uint64_t& localBytesOut) {
+    std::vector<diagnostics::CrashDumpFileEntry> entries;
+    localCountOut = 0;
+    localBytesOut = 0;
+    if (crashesDir.empty())
+        return entries;
+
+    const auto inv = diagnostics::crash_dump::listDumps(
+        std::filesystem::path(crashesDir), diagnostics::crash_dump::kMaxRetainedDumps);
+    localCountOut = inv.count;
+    localBytesOut = inv.totalBytes;
+
+    entries.reserve(inv.files.size());
+    for (const auto& item : inv.files) {
+        diagnostics::CrashDumpFileEntry entry;
+        entry.fileName = text_encoding::toUtf8(item.fileName);
+        entry.originalSizeBytes = item.sizeBytes;
+        if (includeRawBytes) {
+            if (item.sizeBytes > diagnostics::crash_dump::kMaxSingleDumpExportBytes) {
+                entry.omittedForSizeLimit = true;
+            } else {
+                readBinaryFileBounded(item.path,
+                                      diagnostics::crash_dump::kMaxSingleDumpExportBytes,
+                                      entry.rawBytes);
+            }
+        }
+        entries.push_back(std::move(entry));
+    }
+    return entries;
+}
+
 } // namespace
 
 void App::syncDiagnosticExportBusy() {
@@ -405,11 +473,21 @@ void App::syncDiagnosticExportBusy() {
         aboutDialog->setExportBusy(busy);
 }
 
-void App::exportDiagnosticBundle() {
+void App::syncCrashDumpSummary() {
+    const auto inv = diagnostics::crash_dump::listDumps(
+        std::filesystem::path(crashesDir_), diagnostics::crash_dump::kMaxRetainedDumps);
+    if (runtimeLogDialog && runtimeLogDialog->isOpen())
+        runtimeLogDialog->setCrashDumpSummary(inv.count, inv.totalBytes);
+    if (aboutDialog && aboutDialog->isOpen())
+        aboutDialog->setCrashDumpSummary(inv.count, inv.totalBytes);
+}
+
+void App::exportDiagnosticBundle(bool includeCrashDumps) {
     if (shutdownRequested_ || diagnosticSavePickerOpen_ || diagnosticExporting_)
         return;
 
-    runtime_log::writef(L"[action][diagnostics] export-dialog start");
+    runtime_log::writef(L"[action][diagnostics] export-dialog start include-dumps=%d",
+                        includeCrashDumps ? 1 : 0);
     diagnosticSavePickerOpen_ = true;
     syncDiagnosticExportBusy();
 
@@ -417,7 +495,7 @@ void App::exportDiagnosticBundle() {
     const std::wstring defaultName = defaultDiagnosticZipFileName();
 
     // IFileSaveDialog 要求 STA；主线程由 C++/WinRT 初始化为 MTA，沿用既有独立 STA 模式。
-    std::thread([messageWindow, defaultName] {
+    std::thread([messageWindow, defaultName, includeCrashDumps] {
         std::wstring selectedPath;
         const HRESULT init =
             CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -462,7 +540,8 @@ void App::exportDiagnosticBundle() {
             CoUninitialize();
         }
 
-        auto* payload = new DiagnosticExportPathPayload{std::move(selectedPath)};
+        auto* payload =
+            new DiagnosticExportPathPayload{std::move(selectedPath), includeCrashDumps};
         if (!PostMessageW(messageWindow, kMsgDiagnosticExportPathReady, 0,
                           reinterpret_cast<LPARAM>(payload)))
             delete payload;
@@ -478,9 +557,11 @@ void App::onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayloa
     }
 
     const std::wstring outputPath = payload->path;
+    const bool includeCrashDumps = payload->includeCrashDumps;
     diagnosticExporting_ = true;
     syncDiagnosticExportBusy();
-    runtime_log::writef(L"[action][diagnostics] export start");
+    runtime_log::writef(L"[action][diagnostics] export start include-dumps=%d",
+                        includeCrashDumps ? 1 : 0);
 
     // 1. 主线程快速采集无阻塞快照（绝不通过 UiThread::invoke 等待任务栏显示线程，
     //    也绝不调用 RuntimeLogger::flushSync）。
@@ -690,22 +771,30 @@ void App::onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayloa
     input.aiApiKeyConfigured = aiApiKeyConfigured_;
     input.tickTickTokenConfigured = idle_.hasTickTickToken();
     input.selfHealing = diagnostics::self_healing::snapshot();
+    input.crashDumpsRequested = includeCrashDumps;
     input.redaction = diagnostics::captureSystemRedactionContext(
         configDir(), currentExecutableDirectory(), logSnap.logDirectory);
 
     const std::wstring logDirectory = logSnap.logDirectory;
     const std::wstring sessionFileName = logSnap.sessionFileName;
+    const std::wstring crashesDirectory = crashesDir_;
     const std::string pendingTail = runtimeLogger_.pendingUtf8TailCopy(kMaxPendingLogTailBytes);
     const HWND messageWindow = appMessageHwnd_;
 
-    // 2. 后台可回收线程读取日志、脱敏并写 ZIP，结束后投递回主线程。
+    // 2. 后台可回收线程读取日志与可选转储、脱敏并写 ZIP，结束后投递回主线程。
     diagnosticExportThreads_.start(
-        [messageWindow, outputPath, logDirectory, sessionFileName, pendingTail,
+        [messageWindow, outputPath, logDirectory, sessionFileName, crashesDirectory, pendingTail,
+         includeCrashDumps,
          input = std::move(input)](const std::atomic<bool>& cancelled) mutable {
             if (cancelled.load())
                 return;
             input.logFiles =
                 collectRecentLogsOnWorker(logDirectory, sessionFileName, pendingTail);
+            if (cancelled.load())
+                return;
+            input.crashDumpFiles = collectCrashDumpsOnWorker(
+                crashesDirectory, includeCrashDumps, input.localCrashDumpCount,
+                input.localCrashDumpBytes);
             if (cancelled.load())
                 return;
             const auto result =
@@ -714,7 +803,7 @@ void App::onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayloa
                 return;
             auto* payload = new DiagnosticExportFinishedPayload{
                 result.ok, outputPath, result.bytesWritten, result.includedLogCount,
-                text_encoding::toWide(result.error)};
+                result.includedDumpCount, text_encoding::toWide(result.error)};
             if (!PostMessageW(messageWindow, kMsgDiagnosticExportFinished, 0,
                               reinterpret_cast<LPARAM>(payload)))
                 delete payload;
@@ -724,13 +813,15 @@ void App::onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayloa
 void App::onDiagnosticExportFinished(std::unique_ptr<DiagnosticExportFinishedPayload> payload) {
     diagnosticExporting_ = false;
     syncDiagnosticExportBusy();
+    syncCrashDumpSummary();
     if (!payload || shutdownRequested_)
         return;
 
-    runtime_log::writef(L"[action][diagnostics] export result=%s bytes=%llu logs=%zu error=%s",
+    runtime_log::writef(L"[action][diagnostics] export result=%s bytes=%llu logs=%zu dumps=%zu error=%s",
                         payload->ok ? L"ok" : L"failed",
                         static_cast<unsigned long long>(payload->bytesWritten),
-                        payload->includedLogCount, payload->error.c_str());
+                        payload->includedLogCount, payload->includedDumpCount,
+                        payload->error.c_str());
 
     HWND owner = trayHwnd;
     if (runtimeLogDialog && runtimeLogDialog->isOpen())
@@ -748,11 +839,22 @@ void App::onDiagnosticExportFinished(std::unique_ptr<DiagnosticExportFinishedPay
     }
 
     const std::wstring sizeText = cache_cleanup::formatBytes(payload->bytesWritten);
-    const std::wstring message =
-        L"脱敏诊断包已导出（" + sizeText + L"，包含 " +
-        std::to_wstring(payload->includedLogCount) + L" 份近期日志与异常自愈报告）。\n\n" +
-        L"已自动移除 AI API Key、滴答清单与今日诗词 Token 及本地用户路径隐私。\n\n" +
-        L"保存位置：\n" + payload->outputPath;
+    std::wstring message;
+    if (payload->includedDumpCount > 0) {
+        message = L"诊断包已导出（" + sizeText + L"，包含 " +
+                  std::to_wstring(payload->includedLogCount) + L" 份近期日志、" +
+                  std::to_wstring(payload->includedDumpCount) +
+                  L" 份崩溃/卡死转储与异常自愈报告）。\n\n" +
+                  L"配置与日志已自动脱敏；所附 .dmp 转储文件为原始二进制快照（未脱敏），"
+                  L"请仅在需要定位闪退或卡死时提交。\n\n" +
+                  L"保存位置：\n" + payload->outputPath;
+    } else {
+        message = L"脱敏诊断包已导出（" + sizeText + L"，包含 " +
+                  std::to_wstring(payload->includedLogCount) +
+                  L" 份近期日志与异常自愈报告）。\n\n" +
+                  L"已自动移除 AI API Key、滴答清单与今日诗词 Token 及本地用户路径隐私。\n\n" +
+                  L"保存位置：\n" + payload->outputPath;
+    }
     const message_dialog::Result choice = message_dialog::showModal(
         GetModuleHandleW(nullptr), owner, L"导出诊断包完成", message, L"打开所在文件夹", L"关闭");
     if (choice == message_dialog::Result::Primary && !shutdownRequested_) {

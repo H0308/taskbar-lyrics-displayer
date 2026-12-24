@@ -170,6 +170,13 @@ struct LogFileEntry {
     bool truncated = false;
 };
 
+struct CrashDumpFileEntry {
+    std::string fileName;
+    std::string rawBytes; // 二进制原始转储内容，不经文本脱敏
+    uint64_t originalSizeBytes = 0;
+    bool omittedForSizeLimit = false;
+};
+
 struct DiagnosticBundleInput {
     std::string generatedAt;
     std::string appName;
@@ -207,6 +214,10 @@ struct DiagnosticBundleInput {
 
     SelfHealingSnapshot selfHealing;
     std::vector<LogFileEntry> logFiles;
+    bool crashDumpsRequested = false;
+    size_t localCrashDumpCount = 0;
+    uint64_t localCrashDumpBytes = 0;
+    std::vector<CrashDumpFileEntry> crashDumpFiles;
     RedactionContext redaction;
 };
 
@@ -221,6 +232,7 @@ struct ExportResult {
     bool ok = false;
     uint64_t bytesWritten = 0;
     size_t includedLogCount = 0;
+    size_t includedDumpCount = 0;
     std::string error;
 };
 
