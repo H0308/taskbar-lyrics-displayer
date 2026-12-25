@@ -303,6 +303,12 @@ bool prefersDarkTextOnBackdrop(float bgY, std::optional<bool> previousPreferDark
     return darkScore > lightScore;
 }
 
+bool resolvePreferDarkText(const BackdropContrastContext& backdrop) {
+    if (backdrop.lockPolarity && backdrop.preferDarkText.has_value())
+        return *backdrop.preferDarkText;
+    return prefersDarkTextOnBackdrop(backdrop.luminance, backdrop.preferDarkText);
+}
+
 float blendBackdropLuminance(float baseY, const D2D1_COLOR_F& overlay) {
     const float alpha = std::clamp(overlay.a, 0.0f, 1.0f);
     if (alpha <= 0.0f)
@@ -321,7 +327,7 @@ D2D1_COLOR_F adaptColorForBackdrop(COLORREF seed, const BackdropContrastContext&
     const D2D1_COLOR_F seedColor = colorFromRef(seed, alpha);
     const Oklch seedLch = oklabToOklch(srgbToOklab(seedColor));
     const float bgY = std::clamp(backdrop.luminance, 0.0f, 1.0f);
-    const bool preferDark = prefersDarkTextOnBackdrop(bgY, backdrop.preferDarkText);
+    const bool preferDark = resolvePreferDarkText(backdrop);
     const RoleSpec spec = roleSpecFor(role, backdrop);
 
     if (role == ColorContrastRole::SurfaceTint) {
@@ -349,7 +355,7 @@ adaptGradientEndpoints(const D2D1_COLOR_F& base, const BackdropContrastContext& 
                        ColorContrastRole role) {
     const Oklch baseLch = oklabToOklch(srgbToOklab(base));
     const float bgY = std::clamp(backdrop.luminance, 0.0f, 1.0f);
-    const bool preferDark = prefersDarkTextOnBackdrop(bgY, backdrop.preferDarkText);
+    const bool preferDark = resolvePreferDarkText(backdrop);
     const RoleSpec spec = roleSpecFor(role, backdrop);
     const float maxChroma = hueChromaGuard(baseLch.h, spec.maxChroma, role);
     const bool achromatic = baseLch.c < kAchromaticChromaThreshold;

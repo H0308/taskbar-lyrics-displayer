@@ -3863,7 +3863,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             mediaPopup.setAnchor(hwnd);
         diagLastPlacement_ = placement;
         publishDiagnosticsSnapshot();
-        if (isWindowVisible() &&
+        if (usesUnderlyingBackdropSampling() && isWindowVisible() &&
             (!hasSampledBackdrop_ || std::abs(placement.x - lastBackdropSampleRect_.left) >= 32 ||
              std::abs(placement.y - lastBackdropSampleRect_.top) >= 32)) {
             sampleUnderlyingBackdrop(false);
@@ -4473,10 +4473,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         spectrum_.updatePlayedColor(color);
     }
 
+    // 沉浸模式覆盖整条系统任务栏、Dock 紧贴最大化窗口边界，窗口外缘像素并非其真实底色，
+    // 不参与外缘采样；仅内嵌模式（系统任务栏相邻区域）与悬浮模式允许外缘采样。
+    bool usesUnderlyingBackdropSampling() const {
+        return viewMode_ == TaskbarViewMode::Embedded || isFloatingView();
+    }
+
     graphics::BackdropContrastContext effectiveBackdropContext() const {
         float bgY = lightTheme_ ? 0.72f : 0.045f;
         float spread = 0.15f;
-        if (hasSampledBackdrop_) {
+        if (hasSampledBackdrop_ && usesUnderlyingBackdropSampling()) {
             bgY = sampledBackdrop_.luminance;
             spread = sampledBackdrop_.spread;
         }
@@ -4489,6 +4495,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             spread *= (1.0f - a);
         };
 
+        bool lockPolarity = false;
+        std::optional<bool> polarity = lastLyricPreferDark_;
+
         if (isFloatingView()) {
             // 使用非悬停静态底板透明度，避免鼠标掠过透明歌词条时临时改变歌词主色。
             const float basePanelAlpha = floating_.panelAlpha(true, false, false);
@@ -4496,9 +4505,36 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 applyOverlay(lightTheme_ ? D2D1::ColorF(0.98f, 0.98f, 0.98f, basePanelAlpha)
                                          : D2D1::ColorF(0.13f, 0.13f, 0.13f, basePanelAlpha));
             }
+            // 不透明/高半透明悬浮面板自身底色已主导背景，锁定与主题（含反转）一致的极性；
+            // 透明歌词条和低不透明度面板保留外缘采样自适应，以便浮在任意深浅窗口上可读。
+            if (basePanelAlpha >= 0.45f) {
+                lockPolarity = true;
+                polarity = lightTheme_;
+            }
         } else if (isExpandedView()) {
-            applyOverlay(lightTheme_ ? D2D1::ColorF(0.95f, 0.95f, 0.95f, 0.38f)
-                                     : D2D1::ColorF(0.12f, 0.12f, 0.12f, 0.42f));
+            // DockBackdrop 模糊模式（0）仅模糊底层无遮罩；纯色模式（1）按不透明度叠加应用主题纯色。
+            const int adjustment = viewMode_ == TaskbarViewMode::Immersive
+                                       ? immersiveBackgroundAdjustment_
+                                       : dockBackgroundAdjustment_;
+            const int percent = viewMode_ == TaskbarViewMode::Immersive
+                                    ? immersiveBackgroundBlurPct_
+                                    : dockBackgroundBlurPct_;
+            bool solidOppositeTheme = false;
+            if (adjustment == 1) {
+                const bool solidDark = fluent::isWindowsAppDarkMode();
+                const COLORREF solidColor = solidDark ? RGB(32, 32, 32) : RGB(243, 243, 243);
+                const float alpha = std::clamp(percent / 100.0f, 0.0f, 1.0f);
+                applyOverlay(graphics::colorFromRef(solidColor, alpha));
+                solidOppositeTheme = (solidDark == lightTheme_) && alpha >= 0.45f;
+            }
+            if (!solidOppositeTheme) {
+                lockPolarity = true;
+                polarity = lightTheme_;
+            }
+        } else {
+            // 内嵌模式的图标、歌曲信息与未唱歌词均跟随任务栏主题，锁定极性避免相邻图标误翻极性。
+            lockPolarity = true;
+            polarity = lightTheme_;
         }
 
         if (albumGlowActive()) {
@@ -4536,8 +4572,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!isExpandedView() && progressBackgroundActive()) {
             const COLORREF rawProgress =
                 media.hasDominantColor ? media.dominantColor : fluent::accentColor();
-            const graphics::BackdropContrastContext progressCtx{bgY, spread, false,
-                                                                lastLyricPreferDark_};
+            const graphics::BackdropContrastContext progressCtx{bgY, spread, false, polarity,
+                                                                lockPolarity};
             const D2D1_COLOR_F progressTint =
                 media.hasDominantColor
                     ? graphics::adaptColorForBackdrop(rawProgress, progressCtx,
@@ -4549,7 +4585,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
 
         return {std::clamp(bgY, 0.0f, 1.0f), std::clamp(spread, 0.0f, 1.0f), lyricOutline_,
-                lastLyricPreferDark_};
+                polarity, lockPolarity};
     }
 
     COLORREF resolveAdaptedLyricColor(const graphics::BackdropContrastContext& ctx) const {
@@ -4561,8 +4597,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             graphics::oklabToOklch(graphics::srgbToOklab(graphics::colorFromRef(lyricAlbumColor_)));
         if (seedLch.c < 0.015f) {
             // 纯白/纯黑无彩度封面保持纯粹深炭灰或雾白，并确保与未播放歌词拉开足够的推进层次。
-            const bool preferDark =
-                graphics::prefersDarkTextOnBackdrop(ctx.luminance, ctx.preferDarkText);
+            const bool preferDark = graphics::resolvePreferDarkText(ctx);
             const float unplayedAlpha = std::clamp(lyricUnplayedAlphaPct_ / 100.0f, 0.0f, 1.0f);
             const float unplayedY = graphics::blendBackdropLuminance(
                 ctx.luminance, graphics::colorFromRef(lyricUnplayedColor_, unplayedAlpha));
@@ -4578,8 +4613,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     void syncAdaptedColors(bool animate) {
         const auto ctx = effectiveBackdropContext();
-        lastLyricPreferDark_ =
-            graphics::prefersDarkTextOnBackdrop(ctx.luminance, lastLyricPreferDark_);
+        lastLyricPreferDark_ = graphics::resolvePreferDarkText(ctx);
         const COLORREF nextPlayed = resolveAdaptedLyricColor(ctx);
         const bool playedChanged = lyricColor_ != nextPlayed;
         if (playedChanged) {
@@ -4610,6 +4644,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     // 低频、无闪烁地采样宿主紧邻外缘的桌面或任务栏像素，作为半透明磨砂底板的真实亮度依据。
     void sampleUnderlyingBackdrop(bool force) {
+        if (!usesUnderlyingBackdropSampling()) {
+            const bool hadSampled = hasSampledBackdrop_;
+            hasSampledBackdrop_ = false;
+            if (hadSampled || force)
+                syncAdaptedColors(false);
+            return;
+        }
         if (!hwnd || destroying_ || !IsWindow(hwnd))
             return;
         const ULONGLONG now = monotonicNowMs();
@@ -4753,8 +4794,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         lyricSecondaryCustom_ = secondaryCustom;
 
         const auto ctx = effectiveBackdropContext();
-        lastLyricPreferDark_ =
-            graphics::prefersDarkTextOnBackdrop(ctx.luminance, lastLyricPreferDark_);
+        lastLyricPreferDark_ = graphics::resolvePreferDarkText(ctx);
         const COLORREF effectivePlayed = resolveAdaptedLyricColor(ctx);
         const bool playedChanged = lyricColor_ != effectivePlayed;
         if (firstInit)
@@ -5424,6 +5464,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             dockBackdrop_.setBlurPercent(immersiveBackgroundBlurPct_);
             if (!dockBackdrop_.available())
                 backgroundBlurSupported_ = false;
+            if (immersiveBackgroundAdjustment_ == 1)
+                syncAdaptedColors(true);
             requestFrame();
         }
     }
@@ -5437,6 +5479,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             dockBackdrop_.setBlurPercent(dockBackgroundBlurPct_);
             if (!dockBackdrop_.available())
                 backgroundBlurSupported_ = false;
+            if (dockBackgroundAdjustment_ == 1)
+                syncAdaptedColors(true);
             requestFrame();
         }
     }
@@ -5451,6 +5495,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             dockBackdrop_.setAdjustmentMode(immersiveBackgroundAdjustment_);
             if (!dockBackdrop_.available())
                 backgroundBlurSupported_ = false;
+            syncAdaptedColors(true);
             requestFrameAndFlush();
         }
     }
@@ -5465,6 +5510,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             dockBackdrop_.setAdjustmentMode(dockBackgroundAdjustment_);
             if (!dockBackdrop_.available())
                 backgroundBlurSupported_ = false;
+            syncAdaptedColors(true);
             requestFrameAndFlush();
         }
     }

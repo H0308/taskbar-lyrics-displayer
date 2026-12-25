@@ -31,7 +31,8 @@ struct BackdropContrastContext {
     float luminance = 0.045f;           // 有效背景线性亮度 [0, 1]
     float spread = 0.0f;                // 背景明暗离散度 [0, 1]，高对比花壁纸接近 1
     bool hasTextOutline = false;        // 文本已开启描边保护时可适度放宽 Lc
-    std::optional<bool> preferDarkText; // 上一次极性判定，用于临界滞回防抖动
+    std::optional<bool> preferDarkText; // 上一次极性判定（或锁定极性），用于临界滞回防抖动
+    bool lockPolarity = false;          // 为 true 时按 preferDarkText 锁定深浅极性，不因背景亮度翻转
 };
 
 float srgbToLinear(float channel);
@@ -55,6 +56,9 @@ float apcaContrast(const D2D1_COLOR_F& textColor, float bgY);
 
 // 基于 APCA 双极性余量判定背景更适合深色字（true）还是浅色字（false）。
 bool prefersDarkTextOnBackdrop(float bgY, std::optional<bool> previousPreferDark = std::nullopt);
+
+// 解析有效极性：启用 lockPolarity 且给出极性时直接采用，否则按 APCA 双极性余量判定。
+bool resolvePreferDarkText(const BackdropContrastContext& backdrop);
 
 // 将半透明前景图层按 sRGB 渲染近似（sqrt(Y) 空间）叠加到已有背景亮度上。
 float blendBackdropLuminance(float baseY, const D2D1_COLOR_F& overlay);
