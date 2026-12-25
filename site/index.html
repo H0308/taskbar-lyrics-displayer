@@ -70,43 +70,66 @@
 
   <main id="top">
 
-    <!-- 第一幕：Hero 与产品介绍视频 -->
+    <!-- 第一幕：Hero 左右分栏（左文案下载 + 右产品视频） -->
     <section class="hero" id="hero">
       <div class="container">
-        <div class="hero-copy">
-          <h1>让音乐，融入 Windows 任务栏</h1>
-          <p class="hero-sub">
-            将 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐与酷狗音乐的逐字歌词、音频频谱与媒体控制原生嵌入桌面。C++20 编写，无 Electron、WebView 与 .NET 运行时。
-          </p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/H0308/taskbar-lyrics-displayer/releases/latest" target="_blank" rel="noopener">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-              <span>GitHub 下载</span>
-            </a>
-            <a class="btn btn-ghost" href="https://gitee.com/EPSDA/taskbar-lyrics-displayer/releases" target="_blank" rel="noopener">Gitee 下载（国内推荐）</a>
-            <a class="btn btn-subtle" href="#product-video">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5a1 1 0 0 1 1.5-.86l9.5 6a1 1 0 0 1 0 1.72l-9.5 6A1 1 0 0 1 8 17.5z"/></svg>
-              <span>观看产品视频</span>
-            </a>
-          </div>
-          <div class="hero-meta">
-            <span class="meta-version" id="heroVersion" hidden>最新版本 <span id="latestVersion"></span></span>
-            <span>Windows 10 / 11 (x64)</span>
-            <span>常驻内存 20–90 MB<sup class="hero-footnote"><a href="#memory-note" aria-label="查看内存占用说明">1</a></sup></span>
-            <span>Apache-2.0 开源</span>
-          </div>
-        </div>
+        <div class="hero-split">
+          <div class="hero-copy">
+            <div class="hero-eyebrow">
+              <img src="assets/img/logo.png" alt="" width="18" height="18" aria-hidden="true">
+              <span>Windows 10 / 11 (x64)</span>
+              <a class="hero-ver-tag" id="heroVersion" href="releases.html" title="查看更新日志" hidden><span id="latestVersion"></span></a>
+            </div>
+            <h1>让音乐，<br>融入 Windows 任务栏</h1>
+            <p class="hero-sub">
+              将 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐与酷狗音乐的逐字歌词、音频频谱与媒体控制原生嵌入桌面。C++20 编写，无 Electron、WebView 与 .NET 运行时。
+            </p>
+            <div class="dl-channels" aria-label="下载 Windows 任务栏歌词">
+              <a class="dl-item dl-item-primary" href="https://github.com/H0308/taskbar-lyrics-displayer/releases/latest" target="_blank" rel="noopener">
+                <span class="dl-item-icon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+                </span>
+                <span class="dl-item-text">
+                  <strong>GitHub 下载</strong>
+                  <span>官方 Release 最新版</span>
+                </span>
+                <svg class="dl-item-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0-4-4m4 4 4-4M5 19h14"/></svg>
+              </a>
 
-        <figure class="film-card" id="product-video">
-          <video controls playsinline preload="none" poster="assets/img/social-preview.png" aria-label="任务栏歌词产品介绍视频" width="2560" height="1440">
-            <source src="assets/media/taskbar-lyrics-promo.mp4" type="video/mp4">
-            <a href="assets/media/taskbar-lyrics-promo.mp4">观看产品介绍视频</a>
-          </video>
-          <figcaption class="film-caption">
-            <span>完整产品介绍视频：预览日常桌面、逐字特效、媒体控制与多模式切换。</span>
-            <a href="showcase.html">前往截图与示例页</a>
-          </figcaption>
-        </figure>
+              <a class="dl-item dl-item-secondary" href="https://gitee.com/EPSDA/taskbar-lyrics-displayer/releases" target="_blank" rel="noopener">
+                <span class="dl-item-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.984 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.016 0zm6.09 5.333c.328 0 .593.266.592.593v1.482a.594.594 0 0 1-.593.592H9.777c-.982 0-1.778.796-1.778 1.778v5.63c0 .327.266.592.593.592h5.63c.982 0 1.778-.796 1.778-1.778v-.296a.593.593 0 0 0-.592-.593h-4.15a.592.592 0 0 1-.592-.592v-1.482a.593.593 0 0 1 .593-.592h6.815c.327 0 .593.265.593.592v3.408a4 4 0 0 1-4 4H5.926a.593.593 0 0 1-.593-.593V9.778a4.444 4.444 0 0 1 4.445-4.444h8.296Z"/></svg>
+                </span>
+                <span class="dl-item-text">
+                  <span class="dl-item-title-row">
+                    <strong>Gitee 下载</strong>
+                    <span class="dl-badge">国内</span>
+                  </span>
+                  <span>国内镜像高速下载</span>
+                </span>
+                <svg class="dl-item-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0-4-4m4 4 4-4M5 19h14"/></svg>
+              </a>
+            </div>
+            <div class="hero-meta">
+              <span>常驻内存 20–90 MB<sup class="hero-footnote"><a href="#memory-note" aria-label="查看内存占用说明">1</a></sup></span>
+              <span class="hero-meta-dot" aria-hidden="true"></span>
+              <span>Apache-2.0 开源</span>
+              <span class="hero-meta-dot" aria-hidden="true"></span>
+              <a href="docs.html#getting-started">快速上手指南</a>
+            </div>
+          </div>
+
+          <figure class="film-card" id="product-video">
+            <video controls playsinline preload="none" poster="assets/img/social-preview.png" aria-label="任务栏歌词产品介绍视频" width="2560" height="1440">
+              <source src="assets/media/taskbar-lyrics-promo.mp4" type="video/mp4">
+              <a href="assets/media/taskbar-lyrics-promo.mp4">观看产品介绍视频</a>
+            </video>
+            <figcaption class="film-caption">
+              <span>产品介绍视频 · 桌面歌词、频谱与多模式演示</span>
+              <a href="showcase.html">全部截图与示例</a>
+            </figcaption>
+          </figure>
+        </div>
       </div>
     </section>
 
