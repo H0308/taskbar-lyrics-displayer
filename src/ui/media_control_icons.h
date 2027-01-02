@@ -9,7 +9,9 @@ struct Geometry {
     ID2D1PathGeometry* play = nullptr;
     ID2D1PathGeometry* previous = nullptr;
     ID2D1PathGeometry* next = nullptr;
-    ID2D1PathGeometry* repeat[3] = {nullptr, nullptr, nullptr}; // 顺序/列表、单曲、随机
+    ID2D1PathGeometry* repeat[3] = {nullptr, nullptr, nullptr};       // 顺序/列表、单曲、随机
+    ID2D1PathGeometry* repeatStroke[3] = {nullptr, nullptr, nullptr}; // 加粗描边用轮廓（含镂空徽章时排除徽章与内孔）
+    bool repeatHasCutout[3] = {false, false, false};                  // 该槽位字形是否含镂空内孔
     D2D1_RECT_F repeatBounds[3] = {};
     ID2D1PathGeometry* heart[2] = {nullptr, nullptr}; // 0 空心 Heart (U+EB51)，1 实心 HeartFill (U+EB52)
     D2D1_RECT_F heartBounds[2] = {};

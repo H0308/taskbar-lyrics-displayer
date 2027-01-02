@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <dwrite.h>
+#include <vector>
 
 namespace media_control {
 namespace {
@@ -99,14 +100,145 @@ IDWriteFontFace* findIconFontFace(IDWriteFactory* dwrite) {
     return face;
 }
 
-// 把单个字形转成单位 em 坐标下的路径几何（笔形轮廓由 GetGlyphRunOutline 展平）。
-bool buildGlyphGeometry(ID2D1Factory* factory, IDWriteFontFace* face, UINT32 codepoint,
-                        ID2D1PathGeometry** out, D2D1_RECT_F* bounds) {
-    if (!factory || !face || !out || !bounds)
+struct CollectedCommand {
+    bool isBezier = false;
+    D2D1_POINT_2F linePoint{};
+    D2D1_BEZIER_SEGMENT bezier{};
+};
+
+struct CollectedFigure {
+    D2D1_POINT_2F startPoint{};
+    D2D1_FIGURE_BEGIN figureBegin = D2D1_FIGURE_BEGIN_FILLED;
+    D2D1_FIGURE_END figureEnd = D2D1_FIGURE_END_CLOSED;
+    std::vector<CollectedCommand> commands;
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minY = 0.0f;
+    float maxY = 0.0f;
+    float signedArea2 = 0.0f;
+};
+
+// 栈上轮廓收集器：供单次 GetGlyphRunOutline 回调记录各 figure，
+// 以便把含镂空内孔的字形（如 Win11 单曲循环徽章）拆分为主填充与外围描边两份几何。
+class GlyphOutlineCollector final : public ID2D1SimplifiedGeometrySink {
+public:
+    std::vector<CollectedFigure> figures;
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
+        if (!ppvObject)
+            return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(ID2D1SimplifiedGeometrySink)) {
+            *ppvObject = static_cast<ID2D1SimplifiedGeometrySink*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppvObject = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+    void STDMETHODCALLTYPE SetFillMode(D2D1_FILL_MODE) override {}
+    void STDMETHODCALLTYPE SetSegmentFlags(D2D1_PATH_SEGMENT) override {}
+
+    void STDMETHODCALLTYPE BeginFigure(D2D1_POINT_2F startPoint,
+                                       D2D1_FIGURE_BEGIN figureBegin) override {
+        current_ = CollectedFigure{};
+        current_.startPoint = startPoint;
+        current_.figureBegin = figureBegin;
+        current_.minX = current_.maxX = startPoint.x;
+        current_.minY = current_.maxY = startPoint.y;
+        currentPoint_ = startPoint;
+        inFigure_ = true;
+    }
+
+    void STDMETHODCALLTYPE AddLines(const D2D1_POINT_2F* points, UINT32 pointsCount) override {
+        if (!inFigure_ || !points)
+            return;
+        for (UINT32 i = 0; i < pointsCount; ++i) {
+            const D2D1_POINT_2F pt = points[i];
+            CollectedCommand cmd{};
+            cmd.isBezier = false;
+            cmd.linePoint = pt;
+            current_.commands.push_back(cmd);
+            extendBoundsAndArea(pt);
+        }
+    }
+
+    void STDMETHODCALLTYPE AddBeziers(const D2D1_BEZIER_SEGMENT* beziers,
+                                      UINT32 beziersCount) override {
+        if (!inFigure_ || !beziers)
+            return;
+        for (UINT32 i = 0; i < beziersCount; ++i) {
+            const D2D1_BEZIER_SEGMENT seg = beziers[i];
+            CollectedCommand cmd{};
+            cmd.isBezier = true;
+            cmd.bezier = seg;
+            current_.commands.push_back(cmd);
+
+            const D2D1_POINT_2F p0 = currentPoint_;
+            constexpr int kSamples = 8;
+            for (int k = 1; k <= kSamples; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(kSamples);
+                const float u = 1.0f - t;
+                const float c0 = u * u * u;
+                const float c1 = 3.0f * u * u * t;
+                const float c2 = 3.0f * u * t * t;
+                const float c3 = t * t * t;
+                const D2D1_POINT_2F pt{
+                    c0 * p0.x + c1 * seg.point1.x + c2 * seg.point2.x + c3 * seg.point3.x,
+                    c0 * p0.y + c1 * seg.point1.y + c2 * seg.point2.y + c3 * seg.point3.y,
+                };
+                extendBoundsAndArea(pt);
+            }
+        }
+    }
+
+    void STDMETHODCALLTYPE EndFigure(D2D1_FIGURE_END figureEnd) override {
+        if (!inFigure_)
+            return;
+        current_.figureEnd = figureEnd;
+        if (figureEnd == D2D1_FIGURE_END_CLOSED) {
+            current_.signedArea2 += currentPoint_.x * current_.startPoint.y -
+                                    current_.startPoint.x * currentPoint_.y;
+        }
+        figures.push_back(std::move(current_));
+        inFigure_ = false;
+    }
+
+    HRESULT STDMETHODCALLTYPE Close() override { return S_OK; }
+
+private:
+    void extendBoundsAndArea(const D2D1_POINT_2F& pt) {
+        current_.minX = std::min(current_.minX, pt.x);
+        current_.maxX = std::max(current_.maxX, pt.x);
+        current_.minY = std::min(current_.minY, pt.y);
+        current_.maxY = std::max(current_.maxY, pt.y);
+        current_.signedArea2 += currentPoint_.x * pt.y - pt.x * currentPoint_.y;
+        currentPoint_ = pt;
+    }
+
+    CollectedFigure current_{};
+    D2D1_POINT_2F currentPoint_{};
+    bool inFigure_ = false;
+};
+
+bool buildPathFromFigures(ID2D1Factory* factory, const std::vector<CollectedFigure>& figures,
+                          const std::vector<bool>* includeMask, ID2D1PathGeometry** out) {
+    if (!factory || !out)
         return false;
-    UINT16 glyphIndex = 0;
-    if (FAILED(face->GetGlyphIndices(&codepoint, 1, &glyphIndex)) || glyphIndex == 0)
-        return false; // 该字体里没有这个码位
+    *out = nullptr;
+
+    bool hasAny = false;
+    for (size_t i = 0; i < figures.size(); ++i) {
+        if (!includeMask || (i < includeMask->size() && (*includeMask)[i])) {
+            hasAny = true;
+            break;
+        }
+    }
+    if (!hasAny)
+        return true;
 
     ID2D1PathGeometry* path = nullptr;
     if (FAILED(factory->CreatePathGeometry(&path)) || !path)
@@ -116,24 +248,143 @@ bool buildGlyphGeometry(ID2D1Factory* factory, IDWriteFontFace* face, UINT32 cod
         path->Release();
         return false;
     }
-    // 字形轮廓按 nonzero winding 填充，PathGeometry 默认的 alternate 会让
-    // 箭头这类多轮廓字形出现空洞。
     sink->SetFillMode(D2D1_FILL_MODE_WINDING);
-    const HRESULT outlineHr =
-        face->GetGlyphRunOutline(1.0f, &glyphIndex, nullptr, nullptr, 1, FALSE, FALSE, sink);
+    for (size_t i = 0; i < figures.size(); ++i) {
+        if (includeMask && (i >= includeMask->size() || !(*includeMask)[i]))
+            continue;
+        const CollectedFigure& fig = figures[i];
+        sink->BeginFigure(fig.startPoint, fig.figureBegin);
+        for (const CollectedCommand& cmd : fig.commands) {
+            if (cmd.isBezier)
+                sink->AddBezier(cmd.bezier);
+            else
+                sink->AddLine(cmd.linePoint);
+        }
+        sink->EndFigure(fig.figureEnd);
+    }
     const HRESULT closeHr = sink->Close();
     sink->Release();
-    if (FAILED(outlineHr) || FAILED(closeHr)) {
+    if (FAILED(closeHr)) {
         path->Release();
         return false;
     }
+    *out = path;
+    return true;
+}
+
+// 把单个字形转成单位 em 坐标下的路径几何（笔形轮廓由 GetGlyphRunOutline 展平）。
+// 传入 outStroke 时，若字形包含绕向相反的镂空内孔，则额外生成排除内孔及其所属外轮廓的描边几何。
+bool buildGlyphGeometry(ID2D1Factory* factory, IDWriteFontFace* face, UINT32 codepoint,
+                        ID2D1PathGeometry** out, D2D1_RECT_F* bounds,
+                        ID2D1PathGeometry** outStroke = nullptr, bool* outHasCutout = nullptr) {
+    if (!factory || !face || !out || !bounds)
+        return false;
+    if (outStroke)
+        *outStroke = nullptr;
+    if (outHasCutout)
+        *outHasCutout = false;
+
+    UINT16 glyphIndex = 0;
+    if (FAILED(face->GetGlyphIndices(&codepoint, 1, &glyphIndex)) || glyphIndex == 0)
+        return false; // 该字体里没有这个码位
+
+    if (!outStroke) {
+        ID2D1PathGeometry* path = nullptr;
+        if (FAILED(factory->CreatePathGeometry(&path)) || !path)
+            return false;
+        ID2D1GeometrySink* sink = nullptr;
+        if (FAILED(path->Open(&sink)) || !sink) {
+            path->Release();
+            return false;
+        }
+        // 字形轮廓按 nonzero winding 填充，PathGeometry 默认的 alternate 会让
+        // 箭头这类多轮廓字形出现空洞。
+        sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+        const HRESULT outlineHr =
+            face->GetGlyphRunOutline(1.0f, &glyphIndex, nullptr, nullptr, 1, FALSE, FALSE, sink);
+        const HRESULT closeHr = sink->Close();
+        sink->Release();
+        if (FAILED(outlineHr) || FAILED(closeHr)) {
+            path->Release();
+            return false;
+        }
+        D2D1_RECT_F rect{};
+        if (FAILED(path->GetBounds(nullptr, &rect))) {
+            path->Release();
+            return false;
+        }
+        *out = path;
+        *bounds = rect;
+        return true;
+    }
+
+    GlyphOutlineCollector collector;
+    const HRESULT outlineHr =
+        face->GetGlyphRunOutline(1.0f, &glyphIndex, nullptr, nullptr, 1, FALSE, FALSE, &collector);
+    if (FAILED(outlineHr))
+        return false;
+
+    ID2D1PathGeometry* path = nullptr;
+    if (!buildPathFromFigures(factory, collector.figures, nullptr, &path) || !path)
+        return false;
     D2D1_RECT_F rect{};
     if (FAILED(path->GetBounds(nullptr, &rect))) {
         path->Release();
         return false;
     }
+
+    constexpr float kEps = 1e-4f;
+    const size_t count = collector.figures.size();
+    std::vector<bool> strokeInclude(count, true);
+    bool hasCutout = false;
+    for (size_t i = 0; i < count; ++i) {
+        const CollectedFigure& inner = collector.figures[i];
+        if (inner.figureEnd != D2D1_FIGURE_END_CLOSED)
+            continue;
+        const float innerAbsArea = std::fabs(inner.signedArea2);
+        if (innerAbsArea <= 1e-6f)
+            continue;
+
+        size_t bestParent = count;
+        float bestParentAbsArea = 0.0f;
+        for (size_t j = 0; j < count; ++j) {
+            if (i == j)
+                continue;
+            const CollectedFigure& outer = collector.figures[j];
+            if (outer.figureEnd != D2D1_FIGURE_END_CLOSED)
+                continue;
+            if (inner.signedArea2 * outer.signedArea2 >= 0.0f)
+                continue;
+            const float outerAbsArea = std::fabs(outer.signedArea2);
+            if (outerAbsArea <= innerAbsArea)
+                continue;
+            if (outer.minX - kEps <= inner.minX && outer.maxX + kEps >= inner.maxX &&
+                outer.minY - kEps <= inner.minY && outer.maxY + kEps >= inner.maxY) {
+                if (bestParent == count || outerAbsArea < bestParentAbsArea) {
+                    bestParent = j;
+                    bestParentAbsArea = outerAbsArea;
+                }
+            }
+        }
+        if (bestParent != count) {
+            hasCutout = true;
+            strokeInclude[i] = false;
+            strokeInclude[bestParent] = false;
+        }
+    }
+
+    ID2D1PathGeometry* strokePath = nullptr;
+    if (hasCutout) {
+        if (!buildPathFromFigures(factory, collector.figures, &strokeInclude, &strokePath)) {
+            strokePath = nullptr;
+        }
+    }
+
     *out = path;
     *bounds = rect;
+    *outStroke = strokePath;
+    if (outHasCutout)
+        *outHasCutout = hasCutout;
     return true;
 }
 
@@ -150,7 +401,8 @@ void createRepeatGlyphs(ID2D1Factory* factory, Geometry& geometry) {
     if (face) {
         for (int i = 0; i < 3; ++i) {
             buildGlyphGeometry(factory, face, kRepeatCodepoints[i], &geometry.repeat[i],
-                               &geometry.repeatBounds[i]);
+                               &geometry.repeatBounds[i], &geometry.repeatStroke[i],
+                               &geometry.repeatHasCutout[i]);
         }
         for (int i = 0; i < 2; ++i) {
             buildGlyphGeometry(factory, face, kHeartCodepoints[i], &geometry.heart[i],
@@ -177,6 +429,8 @@ void release(Geometry& geometry) {
     releaseGeometry(geometry.next);
     for (int i = 0; i < 3; ++i) {
         releaseGeometry(geometry.repeat[i]);
+        releaseGeometry(geometry.repeatStroke[i]);
+        geometry.repeatHasCutout[i] = false;
         geometry.repeatBounds[i] = {};
     }
     for (int i = 0; i < 2; ++i) {
@@ -460,8 +714,12 @@ void drawRepeat(ID2D1RenderTarget* target, const Geometry& geometry,
     target->FillGeometry(glyph, brush);
     // 图标字体是线性笔画，而上一首/播放/下一首是实心图块，等尺寸下会显得"细一档"。
     // 再描一圈同色轮廓把笔画加厚（strokeWidth 是 em 单位，会随 scale 一起放大），
-    // 让这组按钮的视觉分量对得上。
-    target->DrawGeometry(glyph, brush, 0.045f);
+    // 让这组按钮的视觉分量对得上；含镂空内孔的字形（如 Win11 单曲循环徽章）
+    // 仅对外部箭头描边，避免侵蚀徽章内的数字 1。
+    ID2D1PathGeometry* strokeGlyph =
+        geometry.repeatHasCutout[slot] ? geometry.repeatStroke[slot] : glyph;
+    if (strokeGlyph)
+        target->DrawGeometry(strokeGlyph, brush, 0.045f);
     target->SetTransform(saved);
 }
 
