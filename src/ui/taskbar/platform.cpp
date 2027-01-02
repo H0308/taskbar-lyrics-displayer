@@ -318,13 +318,17 @@ bool rectFromCachedVariant(const VARIANT& v, RECT& rc) {
     long lo = 0, hi = 0;
     SafeArrayGetLBound(v.parray, 1, &lo);
     SafeArrayGetUBound(v.parray, 1, &hi);
-    SafeArrayUnaccessData(v.parray);
+    RECT parsed{};
+    if (hi - lo + 1 >= 4) {
+        parsed.left = static_cast<LONG>(data[0]);
+        parsed.top = static_cast<LONG>(data[1]);
+        parsed.right = static_cast<LONG>(data[0] + data[2]);
+        parsed.bottom = static_cast<LONG>(data[1] + data[3]);
+    }
+    SafeArrayUnaccessData(v.parray); // 解锁前完成数据读取，避免悬挂指针
     if (hi - lo + 1 < 4)
         return false;
-    rc.left = static_cast<LONG>(data[0]);
-    rc.top = static_cast<LONG>(data[1]);
-    rc.right = static_cast<LONG>(data[0] + data[2]);
-    rc.bottom = static_cast<LONG>(data[1] + data[3]);
+    rc = parsed;
     return rc.right > rc.left && rc.bottom > rc.top;
 }
 
@@ -537,21 +541,39 @@ bool queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
                         continue;
                     BOOL offscreen = FALSE;
                     RECT rc{};
+                    // 缓存读取优先；失败时回退 Current 读取。部分宿主进程里
+                    // GetCachedPropertyValue 对缓存请求中已包含的属性仍返回
+                    // E_INVALIDARG（实测本程序），Current 跨进程往返可正常取值，
+                    // 因此逐属性回退而不是直接判失败。
                     VARIANT vOff{};
-                    el->GetCachedPropertyValue(UIA_IsOffscreenPropertyId, &vOff);
+                    if (FAILED(el->GetCachedPropertyValue(UIA_IsOffscreenPropertyId, &vOff)) ||
+                        vOff.vt != VT_BOOL) {
+                        VariantClear(&vOff);
+                        el->GetCurrentPropertyValue(UIA_IsOffscreenPropertyId, &vOff);
+                    }
                     if (vOff.vt == VT_BOOL)
                         offscreen = vOff.boolVal;
                     VariantClear(&vOff);
                     VARIANT vRect{};
-                    const bool haveRect =
+                    bool haveRect =
                         SUCCEEDED(el->GetCachedPropertyValue(UIA_BoundingRectanglePropertyId,
                                                              &vRect)) &&
                         rectFromCachedVariant(vRect, rc);
+                    if (!haveRect) {
+                        VariantClear(&vRect);
+                        haveRect = SUCCEEDED(el->GetCurrentPropertyValue(
+                                                 UIA_BoundingRectanglePropertyId, &vRect)) &&
+                                   rectFromCachedVariant(vRect, rc);
+                    }
                     VariantClear(&vRect);
                     bool appSlot = false;
                     VARIANT vAid{};
-                    if (SUCCEEDED(el->GetCachedPropertyValue(UIA_AutomationIdPropertyId, &vAid)) &&
-                        vAid.vt == VT_BSTR && vAid.bstrVal)
+                    if (FAILED(el->GetCachedPropertyValue(UIA_AutomationIdPropertyId, &vAid)) ||
+                        vAid.vt != VT_BSTR) {
+                        VariantClear(&vAid);
+                        el->GetCurrentPropertyValue(UIA_AutomationIdPropertyId, &vAid);
+                    }
+                    if (vAid.vt == VT_BSTR && vAid.bstrVal)
                         appSlot = _wcsnicmp(vAid.bstrVal, L"Appid:", 6) == 0;
                     VariantClear(&vAid);
                     el->Release();
