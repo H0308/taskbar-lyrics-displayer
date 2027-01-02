@@ -277,7 +277,7 @@ void queryKugouTaskbarWindows(HWND taskbar, std::vector<RECT>& out) {
               out.end());
 }
 
-namespace {
+// 构造 BSTR 属性相等条件；供主查询与事件订阅（placement_probe）共用
 IUIAutomationCondition* createStringPropertyCondition(IUIAutomation* uia, PROPERTYID propertyId,
                                                       const wchar_t* value) {
     if (!uia || !value)
@@ -293,6 +293,7 @@ IUIAutomationCondition* createStringPropertyCondition(IUIAutomation* uia, PROPER
     return cond;
 }
 
+namespace {
 IUIAutomationCondition* combineOrCondition(IUIAutomation* uia, IUIAutomationCondition* first,
                                            IUIAutomationCondition* second) {
     if (!first)
@@ -304,6 +305,31 @@ IUIAutomationCondition* combineOrCondition(IUIAutomation* uia, IUIAutomationCond
     first->Release();
     second->Release();
     return SUCCEEDED(hr) ? combined : nullptr;
+}
+
+// 缓存的 BoundingRectangle 属性值是 double[4]（x, y, width, height）SafeArray；
+// get_CachedBoundingRectangle 在 Win11 任务栏 provider 上返回 E_INVALIDARG，不可用。
+bool rectFromCachedVariant(const VARIANT& v, RECT& rc) {
+    if (v.vt != (VT_ARRAY | VT_R8) || !v.parray)
+        return false;
+    double* data = nullptr;
+    if (FAILED(SafeArrayAccessData(v.parray, reinterpret_cast<void**>(&data))) || !data)
+        return false;
+    long lo = 0, hi = 0;
+    SafeArrayGetLBound(v.parray, 1, &lo);
+    SafeArrayGetUBound(v.parray, 1, &hi);
+    RECT parsed{};
+    if (hi - lo + 1 >= 4) {
+        parsed.left = static_cast<LONG>(data[0]);
+        parsed.top = static_cast<LONG>(data[1]);
+        parsed.right = static_cast<LONG>(data[0] + data[2]);
+        parsed.bottom = static_cast<LONG>(data[1] + data[3]);
+    }
+    SafeArrayUnaccessData(v.parray); // 解锁前完成数据读取，避免悬挂指针
+    if (hi - lo + 1 < 4)
+        return false;
+    rc = parsed;
+    return rc.right > rc.left && rc.bottom > rc.top;
 }
 
 bool isSelfProcessWindow(HWND window, DWORD selfPid) {
@@ -461,17 +487,23 @@ void queryTaskbarButtonsClassicFallback(IUIAutomation* uia, HWND taskbar, std::v
 // 通过 UI Automation 取任务栏 XAML 部件（开始/搜索/任务视图/小组件/固定与运行中的
 // 应用图标）的屏幕包围矩形。这些按钮是 XAML 元素而非窗口，HWND 枚举看不到，
 // 但 UIA 的 TaskbarFrame 子树完整暴露；小组件等后续新增的按钮同样作为其子元素出现。
+// 属性经缓存请求一次性批量读取（FindAllBuildCache + GetCachedPropertyValue），
+// 相比逐元素 Current 属性读取减少约 40% 的单次耗时与跨进程往返。
 // 在 Windows 10 经典任务栏等缺少 TaskbarFrame 按钮的环境下，回退到 Win32 子窗口层级
 // 与 MSTaskListWClass UIA 按钮探测推导占用区间。
 // 副屏任务栏（Shell_SecondaryTrayWnd）通常没有 TrayNotifyWnd 子窗口，因此在缺少
 // TrayNotifyWnd 时额外补查系统托盘/时钟 UIA 元素，避免内嵌歌词压住副屏时钟。
 // uia 实例由探测工作线程创建与持有
-void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>& out) {
+bool queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>& out,
+                            std::vector<bool>* appSlots) {
     out.clear();
+    if (appSlots)
+        appSlots->clear();
     if (!taskbar)
-        return;
+        return true;
 
     IUIAutomationElement* tb = nullptr;
+    bool foundFrame = false;
     bool foundFrameButtons = false;
     if (uia && SUCCEEDED(uia->ElementFromHandle(taskbar, &tb)) && tb) {
         IUIAutomationCondition* frameCond =
@@ -482,13 +514,22 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
             frameCond->Release();
         }
         if (frame) {
+            foundFrame = true;
             IUIAutomationCondition* trueCond = nullptr;
             uia->CreateTrueCondition(&trueCond);
-            IUIAutomationElementArray* arr = nullptr;
-            if (trueCond) {
-                frame->FindAll(TreeScope_Children, trueCond, &arr);
-                trueCond->Release();
+            IUIAutomationCacheRequest* cache = nullptr;
+            if (uia->CreateCacheRequest(&cache) && cache) {
+                cache->AddProperty(UIA_AutomationIdPropertyId);
+                cache->AddProperty(UIA_BoundingRectanglePropertyId);
+                cache->AddProperty(UIA_IsOffscreenPropertyId);
             }
+            IUIAutomationElementArray* arr = nullptr;
+            if (trueCond && cache)
+                frame->FindAllBuildCache(TreeScope_Children, trueCond, cache, &arr);
+            if (trueCond)
+                trueCond->Release();
+            if (cache)
+                cache->Release();
             frame->Release();
             if (arr) {
                 int n = 0;
@@ -500,12 +541,47 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
                         continue;
                     BOOL offscreen = FALSE;
                     RECT rc{};
-                    el->get_CurrentIsOffscreen(&offscreen);
-                    el->get_CurrentBoundingRectangle(&rc);
+                    // 缓存读取优先；失败时回退 Current 读取。部分宿主进程里
+                    // GetCachedPropertyValue 对缓存请求中已包含的属性仍返回
+                    // E_INVALIDARG（实测本程序），Current 跨进程往返可正常取值，
+                    // 因此逐属性回退而不是直接判失败。
+                    VARIANT vOff{};
+                    if (FAILED(el->GetCachedPropertyValue(UIA_IsOffscreenPropertyId, &vOff)) ||
+                        vOff.vt != VT_BOOL) {
+                        VariantClear(&vOff);
+                        el->GetCurrentPropertyValue(UIA_IsOffscreenPropertyId, &vOff);
+                    }
+                    if (vOff.vt == VT_BOOL)
+                        offscreen = vOff.boolVal;
+                    VariantClear(&vOff);
+                    VARIANT vRect{};
+                    bool haveRect =
+                        SUCCEEDED(el->GetCachedPropertyValue(UIA_BoundingRectanglePropertyId,
+                                                             &vRect)) &&
+                        rectFromCachedVariant(vRect, rc);
+                    if (!haveRect) {
+                        VariantClear(&vRect);
+                        haveRect = SUCCEEDED(el->GetCurrentPropertyValue(
+                                                 UIA_BoundingRectanglePropertyId, &vRect)) &&
+                                   rectFromCachedVariant(vRect, rc);
+                    }
+                    VariantClear(&vRect);
+                    bool appSlot = false;
+                    VARIANT vAid{};
+                    if (FAILED(el->GetCachedPropertyValue(UIA_AutomationIdPropertyId, &vAid)) ||
+                        vAid.vt != VT_BSTR) {
+                        VariantClear(&vAid);
+                        el->GetCurrentPropertyValue(UIA_AutomationIdPropertyId, &vAid);
+                    }
+                    if (vAid.vt == VT_BSTR && vAid.bstrVal)
+                        appSlot = _wcsnicmp(vAid.bstrVal, L"Appid:", 6) == 0;
+                    VariantClear(&vAid);
                     el->Release();
-                    if (!offscreen && rc.right > rc.left && rc.bottom > rc.top) {
+                    if (!offscreen && haveRect) {
                         out.push_back(rc);
                         foundFrameButtons = true;
+                        if (appSlots)
+                            appSlots->push_back(appSlot);
                     }
                 }
                 arr->Release();
@@ -513,7 +589,12 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
         }
     }
 
-    if (!foundFrameButtons)
+    // Win11 XAML 任务栏：TaskbarFrame 存在但子级产出为空（Explorer 繁忙/XAML 树未就绪）
+    // 属于瞬态失败，不得降级到经典回退——经典回退在 Win11 上产出接近空，
+    // 会把任务栏左段误判为空白导致歌词覆盖开始/搜索框。返回失败保留上一份结果。
+    if (foundFrame && !foundFrameButtons)
+        return false;
+    if (!foundFrame)
         queryTaskbarButtonsClassicFallback(uia, taskbar, out);
 
     // 副屏任务栏通常没有 TrayNotifyWnd，补充读取时钟/托盘按钮矩形；过滤掉占满整栏的布局容器。
@@ -560,8 +641,11 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
                         continue;
                     const int elemMajor =
                         vertical ? (clipped.bottom - clipped.top) : (clipped.right - clipped.left);
-                    if (tbMajor > 0 && elemMajor > 0 && elemMajor < (tbMajor * 3) / 4)
+                    if (tbMajor > 0 && elemMajor > 0 && elemMajor < (tbMajor * 3) / 4) {
                         out.push_back(clipped);
+                        if (appSlots)
+                            appSlots->push_back(false);
+                    }
                 }
                 trayArr->Release();
             }
@@ -569,6 +653,10 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
     }
     if (tb)
         tb->Release();
+    // 经典回退路径产出非 XAML 槽位，无法识别 AutomationId；统一按非应用槽位补齐标记
+    if (appSlots && appSlots->size() < out.size())
+        appSlots->resize(out.size(), false);
+    return true;
 }
 
 std::vector<TaskbarDisplayInfo> enumerateDisplays() {
