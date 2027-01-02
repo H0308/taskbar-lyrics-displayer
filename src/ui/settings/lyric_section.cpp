@@ -178,7 +178,7 @@ std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
         lines.push_back(std::move(line));
     }
 
-    // 7. 其他通用识别播放器
+    // 8. 其他通用识别播放器
     {
         const bool genericOn = s.genericSmtcEnabled;
         InfoLine line{genericOn ? L"其他通用播放器" : L"其他通用播放器（未开启）",
@@ -302,9 +302,10 @@ std::vector<Row> createLyricRows(const SettingsState& state) {
     Row& sourceOrder = builder.addRow(
         kIdLyricSourceOrderPreview, ControlKind::Info, L"当前歌词读取顺序",
         L"在线通用顺序：酷狗 → QQ 音乐 → LRCLIB → 网易云 → 汽水。",
-        0.0f, kRowTallH + kInfoPanelTopGap + infoPanelHeight(6) + kInfoPanelBottomPad);
-    sourceOrder.options = {L"歌词读取顺序", L"QQ 音乐", L"网易云音乐", L"汽水音乐",
-                           L"Spotify",     L"椒盐音乐", L"通用播放器"};
+        0.0f, kRowTallH + kInfoPanelTopGap + infoPanelHeight(8) + kInfoPanelBottomPad);
+    sourceOrder.options = {L"歌词读取顺序", L"QQ 音乐",    L"网易云音乐", L"汽水音乐",
+                           L"Spotify",     L"椒盐音乐",   L"酷狗音乐",   L"Pure Music",
+                           L"通用播放器"};
     Row& customLocalEnabled = builder.addRow(
         kIdCustomLocalLyricsEnabled, ControlKind::Toggle, L"使用自定义本地歌词",
         L"优先从指定目录匹配 .lrc 与音频内嵌歌词，不含子目录。",

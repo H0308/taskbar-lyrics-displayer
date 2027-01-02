@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Windows 任务栏歌词 — 让音乐，融入 Windows 任务栏</title>
-  <meta name="description" content="把 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐和酷狗音乐的歌词嵌入 Windows 10/11 任务栏：五源歌词匹配、逐字高亮、播放控制、音频频谱、资源监视和每日一言。C++ 原生实现，无 Electron、WebView 和 .NET/WPF 运行时。">
+  <meta name="description" content="把 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐、酷狗音乐与 Pure Music 的歌词嵌入 Windows 10/11 任务栏：五源歌词匹配、本机 WebSocket 扩展协议、逐字高亮、播放控制、音频频谱、资源监视和每日一言。C++ 原生实现，无 Electron、WebView 和 .NET/WPF 运行时。">
   <meta property="og:title" content="Windows 任务栏歌词">
-  <meta property="og:description" content="支持 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐和酷狗音乐，五源歌词匹配、逐字跟唱、音频频谱与资源监视。C++ 原生实现，无 Electron、WebView 和 .NET/WPF 运行时。">
+  <meta property="og:description" content="支持 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐、酷狗音乐与 Pure Music，五源歌词匹配、逐字跟唱、红心收藏与播放队列、音频频谱与资源监视。C++ 原生实现，无 Electron、WebView 和 .NET/WPF 运行时。">
   <meta property="og:type" content="website">
   <meta property="og:image" content="assets/img/social-preview.png">
   <link rel="icon" type="image/png" href="assets/img/logo.png">
@@ -82,7 +82,7 @@
             </div>
             <h1>让音乐，<br>融入 Windows 任务栏</h1>
             <p class="hero-sub">
-              将 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐与酷狗音乐的逐字歌词、音频频谱与媒体控制原生嵌入桌面。C++20 编写，无 Electron、WebView 与 .NET 运行时。
+              将 QQ 音乐、网易云音乐、汽水音乐、Spotify、椒盐音乐、酷狗音乐与 Pure Music 的逐字歌词、音频频谱与媒体控制原生嵌入桌面。C++20 编写，无 Electron、WebView 与 .NET 运行时。
             </p>
             <div class="dl-channels" aria-label="下载 Windows 任务栏歌词">
               <a class="dl-item dl-item-primary" href="https://github.com/H0308/taskbar-lyrics-displayer/releases/latest" target="_blank" rel="noopener">
@@ -219,7 +219,7 @@
           <article class="bento-card bento-span-5">
             <div class="bento-body">
               <h3>磨砂媒体卡片与按应用调音</h3>
-              <p>悬浮或点击展开专辑取色磨砂卡片，支持进度拖动、歌词列表点击跳转与播放模式切换；可单独调节音乐播放器音量，也能同时控制其他正在发声的应用。</p>
+              <p>悬浮或点击展开专辑取色磨砂卡片，支持进度拖动、歌词列表点击跳转与播放模式切换；接入本机 WebSocket 扩展协议时可动态显示红心收藏（含多目标浮窗）与播放队列面板；可单独调节音乐播放器音量，也能同时控制其他正在发声的应用。</p>
               <a class="bento-link" href="docs.html#settings-controls">查看播放控制说明</a>
             </div>
             <div class="bento-media">
@@ -419,10 +419,10 @@
             </div>
             <div class="compat-item">
               <div class="compat-item-top">
-                <strong>酷狗音乐与通用应用</strong>
+                <strong>酷狗、Pure Music 与通用应用</strong>
                 <span class="compat-tag compat-tag-muted">设置内开启</span>
               </div>
-              <p>酷狗在设置中一键安装随软件附带的只读进度插件；浏览器等其他应用开启「通用 SMTC 识别」即可支持。</p>
+              <p>酷狗在设置中一键安装只读进度插件；Pure Music 支持本机 WebSocket 扩展协议（原生逐字直取、红心收藏与播放队列）；浏览器等应用开启「通用 SMTC 识别」即可支持。</p>
             </div>
           </div>
         </div>
