@@ -230,6 +230,8 @@ MediaPageLayout mediaPageLayout(float w, float origin, bool hasDuration, bool ha
         D2D1::RectF(w * 0.5f + 106.0f, buttonTop, w * 0.5f + 142.0f, buttonBottom)};
     result.lyricButton =
         D2D1::RectF(w * 0.5f - 142.0f, buttonTop, w * 0.5f - 106.0f, buttonBottom);
+    result.heartButton = D2D1::RectF(16.0f, buttonTop, 52.0f, buttonBottom);
+    result.queueButton = D2D1::RectF(w - 52.0f, buttonTop, w - 16.0f, buttonBottom);
     result.source = D2D1::RectF(kMediaSourceTextLeftDip, kMediaSourceRowTopDip,
                                 kMediaSourceTextRightDip, kMediaSourceRowBottomDip);
     result.sourceHit = D2D1::RectF(8.0f, origin + 8.0f, 220.0f, origin + 40.0f);

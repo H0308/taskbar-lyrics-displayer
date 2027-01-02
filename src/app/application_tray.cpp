@@ -10,6 +10,39 @@ constexpr GUID kGuidConsoleDisplayState{
     0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 constexpr GUID kGuidPowerSavingStatus{
     0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}};
+
+std::wstring defaultLikeTargetLabel(const std::wstring& target) {
+    if (target == L"app")
+        return L"本应用 · 我喜欢";
+    if (target == L"qq")
+        return L"QQ 音乐 · 我喜欢";
+    if (target == L"kugou")
+        return L"酷狗音乐 · 我喜欢";
+    if (target == L"netease")
+        return L"网易云音乐 · 我喜欢";
+    return target;
+}
+
+std::vector<fluent::FluentMenuItem> buildLikeTargetMenuItems(
+    const std::vector<WsLikeTarget>& targets, std::vector<std::wstring>& outTargetIds) {
+    std::vector<fluent::FluentMenuItem> items;
+    items.reserve(targets.size());
+    outTargetIds.clear();
+    outTargetIds.reserve(targets.size());
+    for (size_t i = 0; i < targets.size(); ++i) {
+        const auto& t = targets[i];
+        fluent::FluentMenuItem entry;
+        entry.id = kCmdLikeTargetBase + static_cast<int>(i);
+        entry.text = t.label.empty() ? defaultLikeTargetLabel(t.target) : t.label;
+        entry.checked = t.isLiked;
+        entry.enabled = t.available;
+        if (!t.available && !t.reason.empty())
+            entry.rightText = t.reason;
+        items.push_back(std::move(entry));
+        outTargetIds.push_back(t.target);
+    }
+    return items;
+}
 } // namespace
 
 // 辅助歌词菜单：翻译、罗马音各自分为「接口提供」与「AI 生成」两组，勾选项为正在生成或当前显示的版本；
@@ -199,7 +232,7 @@ void App::syncDisplaySuspensionState(const wchar_t* reason) {
     uiHangWatchdog_.setPaused(false);
     updateFullscreenCheckTimer();
     syncFullscreenRenderMode();
-    const SmtcSnapshot resumeSnap = monitor.snapshot();
+    const SmtcSnapshot resumeSnap = effectiveSnapshot();
     forEachHost([&](TaskbarHost* host) {
         host->setDisplaySuspended(false);
         if (effectiveRenderModeForHost(host) != RenderMode::Stopped)
@@ -289,6 +322,7 @@ void App::destroyTray() {
         KillTimer(hwnd, kTimerAutoUpdateCheck);
         KillTimer(hwnd, kTimerKugouPluginRemove);
         KillTimer(hwnd, kTimerCacheStartupEvict);
+        KillTimer(hwnd, kTimerWsExtensionDisconnect);
         taskbarAutoRestorePending_ = false;
         idle_.resetTickTickStartupRetry();
         idle_.setTimerWindow(nullptr);
@@ -369,6 +403,7 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
                                                         bool includePlaybackSources,
                                                         std::optional<bool> menuHostVerticalSystemTaskbar) {
     activeTaskbarAnchorMenuSpecs_.clear();
+    likeTargetMenuTargets_.clear();
     std::vector<fluent::FluentMenuItem> items;
     auto addItem = [&items](int id, const wchar_t* text, settings_icon::Kind icon,
                             bool checked = false, bool enabled = true) {
@@ -386,7 +421,7 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         items.push_back(std::move(it));
     };
 
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     const bool taskbarEnabled = taskbarEnabledForUserAction();
     addItem(kCmdToggleTaskbar, taskbarEnabled ? L"关闭任务栏歌词" : L"开启任务栏歌词",
             settings_icon::Kind::Display);
@@ -617,6 +652,25 @@ std::vector<fluent::FluentMenuItem> App::buildMenuItems(bool fullTrayMenu,
         (customLocalAvailable || qqLocalAvailable) &&
         !playback_.state().currentLyricsFromManual_;
     addItem(kCmdManualSearch, L"手动搜索歌词", settings_icon::Kind::Search);
+    if (snap.sessionAlive && snap.canLike) {
+        const bool anyLiked = snap.isLiked || snap.platformLiked;
+        if (snap.wsEnhanced && lastWsSnapshot_ && lastWsSnapshot_->connected &&
+            lastWsSnapshot_->likeTargets.size() > 1) {
+            fluent::FluentMenuItem likeMenu;
+            likeMenu.text = L"喜欢此歌曲";
+            likeMenu.icon = settings_icon::Kind::MusicNote;
+            likeMenu.checked = anyLiked;
+            likeMenu.submenu =
+                buildLikeTargetMenuItems(lastWsSnapshot_->likeTargets, likeTargetMenuTargets_);
+            items.push_back(std::move(likeMenu));
+        } else {
+            addItem(kCmdToggleLike, anyLiked ? L"取消喜欢" : L"喜欢此歌曲",
+                    settings_icon::Kind::MusicNote, anyLiked);
+        }
+    }
+    if (snap.sessionAlive && snap.canQueue) {
+        addItem(kCmdOpenQueue, L"播放队列", settings_icon::Kind::Checklist);
+    }
     // 歌词来源切换与当前播放内容直接相关，托盘菜单和任务栏歌词右键菜单都应提供。
     if (canSwitchLyricSource) {
         const bool fromLocal = playback_.state().currentLyricsFromLocal_;
@@ -728,6 +782,14 @@ std::vector<fluent::FluentMenuItem> App::buildDockQuickAppItems() {
     return items;
 }
 
+void App::toggleLikeTarget(const std::wstring& target, const wchar_t* sourceTag) {
+    if (!wsExtension_.isConnected())
+        return;
+    runtime_log::writef(L"[action][%s] toggle-like target=%s",
+                        sourceTag ? sourceTag : L"like", target.c_str());
+    wsExtension_.sendToggleLike(target);
+}
+
 void App::showDockQuickApps(POINT screenPt) {
     if (!settings_.quickStartEnabled_)
         return;
@@ -756,11 +818,17 @@ void App::launchIdleApp(const std::wstring& path) {
             }
         }
         refreshSettingsDialog();
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     }
 }
 
 void App::onMenuCommand(int cmd, const wchar_t* source) {
+    if (cmd >= kCmdLikeTargetBase &&
+        cmd < kCmdLikeTargetBase + static_cast<int>(likeTargetMenuTargets_.size())) {
+        const size_t index = static_cast<size_t>(cmd - kCmdLikeTargetBase);
+        toggleLikeTarget(likeTargetMenuTargets_[index], source);
+        return;
+    }
     if (cmd == kCmdManagePlaybackPriority) {
         showSettings();
         if (settingsDialog && settingsDialog->isOpen())
@@ -884,6 +952,22 @@ void App::onMenuCommand(int cmd, const wchar_t* source) {
     case kCmdManualSearch:
         showManualSearch(GetModuleHandleW(nullptr));
         break;
+    case kCmdToggleLike:
+        onControl(MediaControl::ToggleLike, effectiveSnapshot().sessionGeneration, 0);
+        break;
+    case kCmdOpenQueue: {
+        TaskbarHost* targetHost = findHostForMonitor(activeMenuMonitorId_);
+        if (!targetHost)
+            targetHost = taskbarHost.get();
+        if (targetHost) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor))
+                targetHost->openQueuePopupAt(cursor);
+            else
+                targetHost->openQueuePopup();
+        }
+        break;
+    }
     case kCmdSwitchLyricSource:
         if (playback_.state().currentLyricsFromLocal_)
             playback_.reloadCurrentLyrics(true, false, settings_.qqLocalLyricsPersistOrder_);
@@ -969,7 +1053,7 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED) {
         app->refreshTheme();
         if (msg == WM_SETTINGCHANGE)
-            app->syncTaskbarView(app->monitor.snapshot());
+            app->syncTaskbarView(app->effectiveSnapshot());
         return 0;
     }
     if (msg == WM_QUERYENDSESSION)
@@ -1048,6 +1132,10 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         app->onCacheStartupEvictTimer();
         return 0;
     }
+    if (msg == WM_TIMER && wp == kTimerWsExtensionDisconnect) {
+        app->onWsExtensionDisconnectTimer();
+        return 0;
+    }
     if (msg == WM_POWERBROADCAST) {
         app->handlePowerBroadcast(wp, lp);
         return TRUE;
@@ -1068,6 +1156,13 @@ LRESULT CALLBACK App::trayWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (app->trayNotificationKind_ == TrayNotificationKind::KugouPlugin) {
             runtime_log::writef(L"[action][kugou-timeline] system-notification-click");
             app->revealKugouTimelinePluginSetting();
+        } else if (app->trayNotificationKind_ == TrayNotificationKind::WsLikeError) {
+            runtime_log::writef(L"[action][ws-ext] like-error-notification-click");
+            const std::wstring aumid = app->effectiveSnapshot().sourceAppUserModelId;
+            if (!aumid.empty())
+                app->openSourcePlayer(aumid);
+            else
+                app->showRuntimeLog();
         } else {
             runtime_log::writef(L"[action][update] system-notification-click");
             app->openOrFocusAbout();

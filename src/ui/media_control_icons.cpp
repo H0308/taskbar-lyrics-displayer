@@ -64,6 +64,7 @@ bool createRoundedTriangle(ID2D1Factory* factory, int direction,
 //   Shuffle    U+E8B1  —— 随机播放
 // ---------------------------------------------------------------------------
 constexpr UINT32 kRepeatCodepoints[3] = {0xE8EE, 0xE8ED, 0xE8B1}; // All / One / Shuffle
+constexpr UINT32 kHeartCodepoints[2] = {0xEB51, 0xEB52};          // Heart / HeartFill
 constexpr UINT32 kMusicNoteCodepoint = 0xE8D6;                  // Audio 双音符（Fluent / MDL2）
 
 // 按优先级在系统字体里找图标字体（Win11 是 Segoe Fluent Icons，Win10 是 MDL2 Assets）。
@@ -151,6 +152,10 @@ void createRepeatGlyphs(ID2D1Factory* factory, Geometry& geometry) {
             buildGlyphGeometry(factory, face, kRepeatCodepoints[i], &geometry.repeat[i],
                                &geometry.repeatBounds[i]);
         }
+        for (int i = 0; i < 2; ++i) {
+            buildGlyphGeometry(factory, face, kHeartCodepoints[i], &geometry.heart[i],
+                               &geometry.heartBounds[i]);
+        }
         buildGlyphGeometry(factory, face, kMusicNoteCodepoint, &geometry.musicNote,
                            &geometry.musicNoteBounds);
         face->Release();
@@ -173,6 +178,10 @@ void release(Geometry& geometry) {
     for (int i = 0; i < 3; ++i) {
         releaseGeometry(geometry.repeat[i]);
         geometry.repeatBounds[i] = {};
+    }
+    for (int i = 0; i < 2; ++i) {
+        releaseGeometry(geometry.heart[i]);
+        geometry.heartBounds[i] = {};
     }
     releaseGeometry(geometry.musicNote);
     geometry.musicNoteBounds = {};
@@ -582,6 +591,109 @@ void drawProgress(ID2D1RenderTarget* target, const D2D1_POINT_2F& center, float 
         target->FillEllipse(D2D1::Ellipse(center, capR, capR), brush);
         target->FillEllipse(D2D1::Ellipse(hourTip, capR, capR), brush);
     }
+}
+
+void drawQueue(ID2D1RenderTarget* target, const D2D1_POINT_2F& center, float radius,
+               ID2D1Brush* brush, bool active) {
+    if (!target || !brush || radius <= 0.0f)
+        return;
+    const float halfW = radius * 0.90f;
+    const float dy = radius * 0.56f;
+    const float stroke = active ? std::max(1.85f, radius * 0.23f) : std::max(1.50f, radius * 0.19f);
+    for (int i = -1; i <= 1; ++i) {
+        const float y = center.y + static_cast<float>(i) * dy;
+        const float left = center.x - halfW;
+        const float right = center.x + (i == 1 && active ? halfW * 0.68f : halfW);
+        target->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(left, y - stroke * 0.5f, right, y + stroke * 0.5f),
+                              stroke * 0.5f, stroke * 0.5f),
+            brush);
+    }
+}
+
+void drawHeart(ID2D1RenderTarget* target, const Geometry& geometry,
+               const D2D1_POINT_2F& center, float radius, ID2D1Brush* brush, bool filled) {
+    if (!target || !brush || radius <= 0.0f)
+        return;
+    const int slot = filled ? 1 : 0;
+    ID2D1PathGeometry* glyph = geometry.heart[slot];
+    const D2D1_RECT_F bounds = geometry.heartBounds[slot];
+    if (!glyph) {
+        drawHeart(target, center, radius, brush, filled);
+        return;
+    }
+    const float glyphWidth = bounds.right - bounds.left;
+    const float glyphHeight = bounds.bottom - bounds.top;
+    if (glyphWidth <= 0.0f || glyphHeight <= 0.0f) {
+        drawHeart(target, center, radius, brush, filled);
+        return;
+    }
+    const float extent = glyphWidth > glyphHeight ? glyphWidth : glyphHeight;
+    const float scale = (radius * 1.85f) / extent;
+    const float glyphCenterX = (bounds.left + bounds.right) * 0.5f;
+    const float glyphCenterY = (bounds.top + bounds.bottom) * 0.5f;
+
+    D2D1_MATRIX_3X2_F saved{};
+    target->GetTransform(&saved);
+    target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) *
+                         D2D1::Matrix3x2F::Translation(center.x - glyphCenterX * scale,
+                                                       center.y - glyphCenterY * scale) *
+                         saved);
+    target->FillGeometry(glyph, brush);
+    if (!filled)
+        target->DrawGeometry(glyph, brush, 0.045f);
+    target->SetTransform(saved);
+}
+
+void drawHeart(ID2D1RenderTarget* target, const D2D1_POINT_2F& center, float radius,
+               ID2D1Brush* brush, bool filled) {
+    if (!target || !brush || radius <= 0.0f)
+        return;
+    ID2D1Factory* factory = nullptr;
+    target->GetFactory(&factory);
+    if (!factory)
+        return;
+    ID2D1PathGeometry* path = nullptr;
+    const HRESULT created = factory->CreatePathGeometry(&path);
+    if (FAILED(created) || !path) {
+        factory->Release();
+        return;
+    }
+    ID2D1GeometrySink* sink = nullptr;
+    if (SUCCEEDED(path->Open(&sink)) && sink) {
+        const float cx = center.x;
+        const float cy = center.y + radius * 0.04f;
+        const float r = radius;
+        const D2D1_POINT_2F bottom = D2D1::Point2F(cx, cy + r * 0.78f);
+        const D2D1_POINT_2F topDip = D2D1::Point2F(cx, cy - r * 0.42f);
+        sink->BeginFigure(bottom, filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddBezier(D2D1::BezierSegment(
+            D2D1::Point2F(cx - r * 0.95f, cy + r * 0.22f),
+            D2D1::Point2F(cx - r * 0.95f, cy - r * 0.88f),
+            topDip));
+        sink->AddBezier(D2D1::BezierSegment(
+            D2D1::Point2F(cx + r * 0.95f, cy - r * 0.88f),
+            D2D1::Point2F(cx + r * 0.95f, cy + r * 0.22f),
+            bottom));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (SUCCEEDED(sink->Close())) {
+            if (filled) {
+                target->FillGeometry(path, brush);
+            } else {
+                ID2D1StrokeStyle* style = nullptr;
+                factory->CreateStrokeStyle(
+                    D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                    nullptr, 0, &style);
+                target->DrawGeometry(path, brush, std::max(1.35f, r * 0.16f), style);
+                if (style)
+                    style->Release();
+            }
+        }
+        sink->Release();
+    }
+    path->Release();
+    factory->Release();
 }
 
 } // namespace media_control

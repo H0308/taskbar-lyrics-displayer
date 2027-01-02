@@ -55,6 +55,8 @@ App::~App() {
     shutdownStage_.store(L"dtor-cache-threads", std::memory_order_release);
     joinCacheThreads();
     startupUpdateCheck_.reset();
+    shutdownStage_.store(L"dtor-stop-ws-extension", std::memory_order_release);
+    wsExtension_.stop();
     // 显示线程可能仍读取频谱原子快照；必须在采样器等成员析构前停止宿主。
     shutdownStage_.store(L"dtor-destroy-taskbar", std::memory_order_release);
     destroyTaskbar();
@@ -174,6 +176,8 @@ void App::requestQuit() {
     destroyTray();
 
     // 显式区分停止频谱与销毁任务栏窗口两个阶段，便于退出超时日志准确定位卡点。
+    shutdownStage_.store(L"stop-ws-extension", std::memory_order_release);
+    wsExtension_.stop();
     shutdownStage_.store(L"stop-spectrum", std::memory_order_release);
     spectrum_.stop();
     shutdownStage_.store(L"destroy-taskbar", std::memory_order_release);
@@ -190,6 +194,9 @@ namespace lyrics_app {
 void App::dispatchAppMessage(const MSG& msg) {
     if (msg.message == kMsgSmtcChanged) {
         onSmtcChanged();
+    } else if (msg.message == kMsgWsExtensionStateChanged) {
+        onWsExtensionStateChanged(
+            std::unique_ptr<WsExtensionUpdate>(reinterpret_cast<WsExtensionUpdate*>(msg.lParam)));
     } else if (msg.message == kMsgAppVolumeChanged) {
         appVolumeChangePending_->store(false, std::memory_order_release);
         pushAppVolume();
@@ -574,6 +581,16 @@ bool App::initialize(HINSTANCE inst, bool wantTaskbar, bool startedAfterUiHang) 
     refreshKugouTimelinePluginInstall();
     applyInstallerKugouTimelinePluginRequest();
     syncKugouTimelinePluginToMonitor();
+    {
+        std::wstring wsToken;
+        wsExtensionTokenConfigured_ = loadWsExtensionToken(wsToken);
+    }
+    wsExtension_.setUpdateCallback([window = appMessageHwnd_](WsExtensionUpdate update) {
+        auto* payload = new WsExtensionUpdate(std::move(update));
+        if (!PostMessageW(window, kMsgWsExtensionStateChanged, 0,
+                          reinterpret_cast<LPARAM>(payload)))
+            delete payload;
+    });
     monitor.start(
         [window = appMessageHwnd_] { PostMessageW(window, kMsgSmtcChanged, 0, 0); },
         [window = appMessageHwnd_] { PostMessageW(window, kMsgKugouTimelineStatus, 0, 0); });

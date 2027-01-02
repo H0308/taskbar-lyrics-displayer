@@ -209,7 +209,13 @@ inline settings_icon::Kind iconForRow(int id) {
         return Kind::MusicNote;
     // 识别播放器
     case kIdGenericSmtcEnabled:
+    case kIdWsExtensionEnabled:
         return Kind::MediaSession;
+    case kIdWsExtensionHost:
+    case kIdWsExtensionPort:
+        return Kind::Globe;
+    case kIdWsExtensionToken:
+        return Kind::Key;
     case kIdGenericSmtcFilterMode:
     case kIdCustomLocalLyricsScope:
         return Kind::Filter;

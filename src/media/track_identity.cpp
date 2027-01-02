@@ -5,6 +5,8 @@
 namespace {
 constexpr wchar_t kSpotifyTrackPrefix[] = L"spotify|";
 constexpr wchar_t kSaltPlayerTrackPrefix[] = L"saltplayer|";
+constexpr wchar_t kPureMusicTrackPrefix[] = L"puremusic:";
+constexpr wchar_t kPureMusicFallbackPrefix[] = L"puremusic|";
 constexpr wchar_t kGenericTrackPrefix[] = L"generic|";
 }
 
@@ -16,6 +18,11 @@ std::wstring makeTrackKey(const SmtcSnapshot& snap) {
     const int64_t durationMs = snap.timelineStale ? 0 : snap.durationMs;
     if (snap.player == SmtcPlayerType::Spotify)
         return LyricProvider::makeSpotifyKey(snap.title, snap.artist, snap.album, durationMs);
+    if (snap.player == SmtcPlayerType::PureMusic) {
+        if (!snap.wsTrackId.empty())
+            return L"puremusic:" + snap.wsTrackId;
+        return LyricProvider::makePureMusicKey(snap.title, snap.artist, snap.album, durationMs);
+    }
     if (snap.player == SmtcPlayerType::SaltPlayer)
         return LyricProvider::makeSaltPlayerKey(snap.title, snap.artist, snap.album, durationMs);
     if (player_source::usesGenericLyricIdentity(snap.player))
@@ -32,6 +39,9 @@ bool snapshotMatchesTrackKey(const SmtcSnapshot& snap, const std::wstring& key) 
     if (snap.title.empty() && snap.neteaseSongId.empty()) {
         if (snap.player == SmtcPlayerType::Spotify)
             return key.empty() || key.starts_with(kSpotifyTrackPrefix);
+        if (snap.player == SmtcPlayerType::PureMusic)
+            return key.empty() || key.starts_with(kPureMusicTrackPrefix) ||
+                   key.starts_with(kPureMusicFallbackPrefix);
         if (snap.player == SmtcPlayerType::SaltPlayer)
             return key.empty() || key.starts_with(kSaltPlayerTrackPrefix);
         if (player_source::usesGenericLyricIdentity(snap.player))

@@ -62,6 +62,10 @@ struct MediaPageLayout {
     std::array<D2D1_RECT_F, 4> buttons;
     // 歌词面板按钮：位于上一首左侧，与播放模式键对称；与 buttons 同为窗口客户区坐标。
     D2D1_RECT_F lyricButton;
+    // 红心收藏按钮（左侧对称位，仅扩展协议支持 like 时渲染与命中）
+    D2D1_RECT_F heartButton;
+    // 播放队列按钮（右侧对称位，仅扩展协议支持 queue 时渲染与命中）
+    D2D1_RECT_F queueButton;
     D2D1_RECT_F source, sourceHit, title, artist, cover, track, timeLeft, timeRight;
 };
 MediaPageLayout mediaPageLayout(float width, float origin, bool hasDuration = true,

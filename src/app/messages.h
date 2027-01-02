@@ -42,5 +42,7 @@ constexpr UINT kMsgAiPetRemarksReady = WM_APP + 33;
 constexpr UINT kMsgAiSongAnalysisReady = WM_APP + 34;
 constexpr UINT kMsgCacheEvictNeeded = WM_APP + 35;
 constexpr UINT kMsgCacheEvictReady = WM_APP + 36;
+// 本机 WebSocket 扩展协议客户端状态变更通知（ws_extension_client 从工作线程按值投递）
+constexpr UINT kMsgWsExtensionStateChanged = WM_APP + 37;
 
 constexpr UINT_PTR kTimerTickTickStartupRetry = 6;

@@ -205,6 +205,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/media_popup/idle_page_painter.cpp
     src/ui/media_popup/volume_panel.cpp
     src/ui/media_popup/lyric_panel.cpp
+    src/ui/media_popup/queue_panel.cpp
     src/ui/taskbar/idle_background_renderer.cpp
     src/ui/taskbar/spectrum_renderer.cpp
     src/ui/taskbar/vinyl_renderer.cpp
@@ -234,6 +235,7 @@ add_executable(WindowsTaskbarLyrics
     src/ui/taskbar/text_effects_cache.cpp
     src/ui/taskbar/window_attachment.cpp
     src/media/smtc_monitor.cpp
+    src/media/ws_extension_client.cpp
     src/media/smtc_host.cpp
     src/media/smtc_host_process.cpp
     src/media/kugou_timeline_runner.cpp
@@ -257,6 +259,8 @@ add_executable(WindowsTaskbarLyrics
     src/ui/media_popup.cpp
     src/ui/anchored_popup.cpp
     src/ui/progress_popup.cpp
+    src/ui/queue_popup.cpp
+    src/ui/like_popup.cpp
     src/ui/pet_bubble.cpp
     src/ui/volume_popup.cpp
     src/ui/app_volume_list.cpp

@@ -115,7 +115,7 @@ bool App::updateMonitorSettings(const std::wstring& deviceName,
 }
 
 bool App::anyEmbeddedHostConfigured() const {
-    const auto displays = desiredTaskbarDisplays(monitor.snapshot());
+    const auto displays = desiredTaskbarDisplays(effectiveSnapshot());
     if (displays.empty())
         return display_rules::viewModeUsesInlineLayout(settings_.taskbarViewMode_);
     for (const auto& display : displays) {
@@ -277,7 +277,7 @@ void App::applyMonitorEnabled(bool on) {
     settingsEditingMonitorId_ = targetId;
     if (taskbarHost || taskbarPendingDisplayRebuild_) {
         taskbarMissingMonitorChecks_ = 0;
-        syncTaskbarView(monitor.snapshot());
+        syncTaskbarView(effectiveSnapshot());
     }
     logSettingBool(L"monitor-enabled", on);
     saveSettings();
@@ -319,11 +319,11 @@ void App::applyMonitorSettingsToAll() {
     if (taskbarHost || taskbarPendingDisplayRebuild_) {
         taskbarMissingMonitorChecks_ = 0;
         publishTaskbarAppearance();
-        syncTaskbarView(monitor.snapshot());
+        syncTaskbarView(effectiveSnapshot());
         if (taskbarHost) {
             syncTaskbarOrientation();
             applyEffectiveTaskbarSettings();
-            publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+            publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
         }
         syncSpectrumWithMode();
         if (fullscreenRenderModeActive_)
@@ -558,7 +558,7 @@ void App::syncSpectrumWithMode() {
         anyAudioCaptureWanted = anyAudioCaptureWanted || wanted || interludeAudio;
         requested.emplace_back(host, wanted);
     });
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     const AudioSessionTarget audioTarget = audioTargetForSnapshot(snap);
     // 播放中但确实解析不到音频进程/包族的未知来源临时抑制音频采集与频谱显示，不覆盖用户开关偏好。
     const bool sourceBlocked = snap.sessionAlive && audioTarget.empty();
@@ -639,7 +639,7 @@ void App::syncTaskbarOrientation() {
     });
     applyEffectiveTaskbarSettings();
     syncSpectrumWithMode();
-    publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+    publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     refreshSettingsDialog(true);
 }
 
@@ -842,7 +842,7 @@ TaskbarCreateResult App::createTaskbar(HINSTANCE inst, bool allowOverlap) {
             runtime_log::writef(L"[taskbar] forced-open result=unavailable");
             return TaskbarCreateResult::Failed;
         }
-        const SmtcSnapshot forcedSnap = monitor.snapshot();
+        const SmtcSnapshot forcedSnap = effectiveSnapshot();
         forEachHost([&](TaskbarHost* host) {
             host->show();
             applyPresentationFrameToHost(host, forcedSnap);
@@ -853,7 +853,7 @@ TaskbarCreateResult App::createTaskbar(HINSTANCE inst, bool allowOverlap) {
         return TaskbarCreateResult::Created;
     }
 
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     const auto allDisplays = enumerateTaskbarDisplays();
     const auto displays = desiredTaskbarDisplaysFrom(allDisplays);
     auto formatDisplaysSummary = [&] {

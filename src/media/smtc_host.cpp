@@ -118,6 +118,8 @@ const wchar_t* playerName(SmtcPlayerType player) noexcept {
         return L"Salt Player";
     case SmtcPlayerType::KuGou:
         return L"KuGou";
+    case SmtcPlayerType::PureMusic:
+        return L"PureMusic";
     case SmtcPlayerType::Generic:
         return L"Generic";
     default:
@@ -310,6 +312,7 @@ struct Host {
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::Spotify));
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::SaltPlayer));
         adapters.emplace_back(std::make_unique<smtc::KugouSmtcAdapter>());
+        adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::PureMusic));
         // Generic 兜底必须注册在最后：identifySession 按顺序取第一个识别结果。
         // 子进程只用适配器识别会话，进度与状态适配由主进程完成。
         adapters.emplace_back(std::make_unique<smtc::SampledSmtcAdapter>(SmtcPlayerType::Generic));

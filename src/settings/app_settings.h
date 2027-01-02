@@ -217,6 +217,10 @@ struct AppSettings {
     // 播放酷狗音乐时的插件提示各只发出一次：未安装时提示安装，已安装但关闭时提示开启。
     bool kugouPluginInstallPrompted_ = false;
     bool kugouPluginEnablePrompted_ = false;
+    // 开放本机 WebSocket 扩展协议（空地址默认回环地址 127.0.0.1），Token 保存在 Windows 凭据管理器中。
+    bool wsExtensionEnabled_ = true;
+    std::wstring wsExtensionHost_;
+    int wsExtensionPort_ = 28765;
     std::wstring logDirectory_;
     int logRetentionDays_ = 30;
     // 大类缓存容量上限（单位 MB，0 表示不限制）；内部按各桶权重与文件数护栏自动分配。

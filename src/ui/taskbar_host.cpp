@@ -1,4 +1,5 @@
 #include "taskbar_host.h"
+#include <dwmapi.h>
 #include "diagnostics/self_healing.h"
 #include "util/text_encoding.h"
 #include "ui/font_sizes.h"
@@ -89,6 +90,8 @@ using taskbar_detail::VerticalLayout;
 #include "util/dominant_color.h"
 #include "platform_icon.h"
 #include "progress_popup.h"
+#include "queue_popup.h"
+#include "like_popup.h"
 #include "pet_bubble.h"
 #include "ui/taskbar/pet_remarks.h"
 #include "settings_icons.h"
@@ -186,14 +189,18 @@ constexpr int kImmersiveControlNext = 2;
 constexpr int kImmersiveControlRepeat = 3;
 constexpr int kImmersiveControlVolume = 4;
 using taskbar_detail::kInlineControlCount;
+using taskbar_detail::kInlineLikeControl;
 using taskbar_detail::kInlineProgressControl;
+using taskbar_detail::kInlineQueueControl;
 using taskbar_detail::kInlineSourceControl;
 constexpr int kImmersiveControlExit = 6;
 // Dock 的快捷应用入口使用独立图标和命中项，沉浸模式不显示。
 constexpr int kDockControlQuickApps = 7;
 constexpr int kImmersiveControlMenu = 8;
 constexpr int kImmersiveControlProgress = 9;
-constexpr int kExpandedControlCount = 10;
+constexpr int kImmersiveControlLike = 10;
+constexpr int kImmersiveControlQueue = 11;
+constexpr int kExpandedControlCount = 12;
 constexpr float kAppBarHeightDip = 48.0f;
 // 悬浮模式光标轮询定时器（逻辑与延迟常量归属 FloatingController）。
 constexpr UINT_PTR kFloatingPollTimerId = 8;
@@ -812,6 +819,90 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         progressPopup_.hide();
     }
 
+    // 播放队列浮窗（点击队列按钮在锚点旁弹出，与音量/进度浮窗互斥）
+    QueuePopup queuePopup_;
+    std::shared_ptr<const MediaQueueState> queueState_;
+    bool queueHover_ = false;
+
+    void syncQueuePopup() {
+        queuePopup_.setQueue(media.sessionGeneration, queueState_);
+    }
+
+    void hideQueuePopup() {
+        queueHover_ = false;
+        queuePopup_.onAnchorLeave();
+        queuePopup_.hide();
+    }
+
+    void toggleQueuePopupAt(const RECT& anchorRect) {
+        if (queuePopup_.isVisible()) {
+            hideQueuePopup();
+            return;
+        }
+        if (!media.canShowQueue)
+            return;
+        mediaPopup.hideImmediate();
+        hideLikePopup();
+        hideProgressPopup();
+        volumeHover_ = false;
+        volumePopup_.onAnchorLeave();
+        volumePopup_.hide();
+        syncQueuePopup();
+        trackMouseLeave();
+        queueHover_ = true;
+        queuePopup_.onAnchorEnter();
+        queuePopup_.showNear(anchorRect, isVerticalTaskbar(), verticalPopupOnRight());
+    }
+
+    void openQueuePopupAtPoint(POINT screenPt) {
+        if (!media.canShowQueue)
+            return;
+        mediaPopup.hideImmediate();
+        hideLikePopup();
+        hideProgressPopup();
+        volumeHover_ = false;
+        volumePopup_.onAnchorLeave();
+        volumePopup_.hide();
+        syncQueuePopup();
+        queueHover_ = false;
+        queuePopup_.showAtPoint(screenPt);
+    }
+
+    // 多目标收藏浮窗（点击爱心且存在多个目标时弹出，与音量/进度/队列浮窗互斥）
+    LikePopup likePopup_;
+    std::shared_ptr<const MediaLikeTargets> likeTargets_;
+    bool likeHover_ = false;
+
+    void syncLikePopup() {
+        likePopup_.setTargets(media.sessionGeneration, likeTargets_);
+    }
+
+    void hideLikePopup() {
+        likeHover_ = false;
+        likePopup_.onAnchorLeave();
+        likePopup_.hide();
+    }
+
+    void toggleLikePopupAt(const RECT& anchorRect) {
+        if (likePopup_.isVisible()) {
+            hideLikePopup();
+            return;
+        }
+        if (!media.canLike || !likeTargets_ || likeTargets_->size() <= 1)
+            return;
+        mediaPopup.hideImmediate();
+        hideQueuePopup();
+        hideProgressPopup();
+        volumeHover_ = false;
+        volumePopup_.onAnchorLeave();
+        volumePopup_.hide();
+        syncLikePopup();
+        trackMouseLeave();
+        likeHover_ = true;
+        likePopup_.onAnchorEnter();
+        likePopup_.showNear(anchorRect, isVerticalTaskbar(), verticalPopupOnRight());
+    }
+
     KaraokeTracker karaoke_;
     TextScroll scroll_;
     LyricTextRenderer lyricTextRenderer_;
@@ -943,6 +1034,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         float windowWidth = 0.0f;
     };
     std::optional<InlineControlsSlide> inlineControlsSlide_;
+    std::optional<WindowPlacement> pendingResizePlacement_;
     bool pausedExpandBlocked_ = false;
     bool songInfoVisible_ = true;
     SongInfoContent songInfoContent_ = SongInfoContent::TitleArtistAlbum;
@@ -1362,14 +1454,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
     float hoverControlsIdealWidth(float heightDip) const {
         return taskbar_detail::inlineHoverControlsIdealWidth(
-            heightDip, media.canRepeat, media.canSwitchSource, inlineProgressAvailable());
+            heightDip, media.canRepeat, media.canSwitchSource, inlineProgressAvailable(),
+            media.canLike, media.canShowQueue);
     }
 
     float verticalPausedBaseLength(float widthDip) const {
         return taskbar_detail::verticalPausedLength(
             widthDip, albumCoverVisible_, pausedControlsExpanded_, media.canSwitchSource,
             resourceMonitoringEnabled() ? resourcePanel_.verticalHeight(widthDip) : 0.0f,
-            inlineProgressAvailable());
+            inlineProgressAvailable(), media.canLike, media.canShowQueue);
     }
 
     struct PausedLength {
@@ -1377,6 +1470,27 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         float minimum = 0.0f;
         float maximum = 0.0f;
     };
+
+    // 播放态（歌词可见时）不含频谱、常驻控件与宠物座位的横向基准最大宽度（DIP）。
+    // 暂停悬停展开控件时不超过该上限，避免恢复播放时窗口反而小幅收缩。
+    float playingHorizontalBaseMaxDip(float crossDip) const {
+        const float baseMax = embeddedBaseLengthDip(false);
+        const bool aboveActive =
+            songInfoEnabled_ && songInfoPosition_ == SongInfoPosition::AboveLyrics &&
+            compactTaskbarHeight_ <= 0.0f;
+        float width = baseMax;
+        if (!songInfoEnabled_ || aboveActive) {
+            const float compactLeft =
+                albumCoverEnabled_ ? std::max(0.0f, crossDip - kCoverPadding) : 0.0f;
+            width = baseMax * (1.0f - kLeftRatio) + compactLeft;
+        }
+        // 播放态启用独立频谱时窗口会额外预留频谱簇宽度；暂停悬停展开一并计入该上限，
+        // 既避免按钮区过窄，也保证恢复播放时不会反向收缩。
+        if (scene_ != DisplayScene::Idle && spectrumVisible_ && !backgroundWaveEnabled() &&
+            !integratedSpectrum())
+            width += spectrumClusterW() + kTextPadding;
+        return width;
+    }
 
     // 歌词隐藏时窗口沿任务栏方向的长度，不含横向资源区与宠物座位；
     // 常驻控件的完整宽度由定位入口追加到最小与最大长度，这里只计入压缩时的紧凑宽度。
@@ -1403,6 +1517,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                          (songInfoVisible_ ? taskbar_detail::kMinSongInfoWidth : 0.0f);
         length.maximum = pausedLeadingWidth(crossDip) + extra;
         length.compressed = length.minimum + (pinned ? kPausedPinnedCompactWidthDip : 0.0f);
+        if (pausedControlsExpanded_) {
+            const float playMax = playingHorizontalBaseMaxDip(crossDip);
+            const float playMin = std::min(kMinWidthDip, playMax);
+            length.maximum = std::min(length.maximum, playMax);
+            length.minimum = std::min(length.minimum, playMin);
+            length.compressed = std::min(length.compressed, playMin * kCompressedMinWidthRatio);
+        }
         return length;
     }
 
@@ -1465,9 +1586,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (lyricAreaVisible_ || !songInfoVisible_)
             return 0.0f;
         const float settled = layoutSettledWidthDip();
-        const float available = (settled > 0.0f ? settled : widthDip) -
-                                trailingExtraForScene(scene, widthDip) -
-                                (pausedControlsExpanded_ ? hoverControlsIdealWidth(heightDip) : 0.0f);
+        const float baseW =
+            (settled > 0.0f ? settled : widthDip) - trailingExtraForScene(scene, widthDip);
+        const float available =
+            pausedControlsExpanded_
+                ? std::max(baseW - hoverControlsIdealWidth(heightDip), baseW * kLeftRatio)
+                : baseW;
         return std::clamp(available, 1.0f, pausedLeadingWidth(heightDip));
     }
 
@@ -1503,6 +1627,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumeHover_ = false;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         if (lyricsChanged) {
             pausedControlsExpanded_ = false;
             pausedExpandBlocked_ = false;
@@ -1553,7 +1679,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             {.eligible = viewMode_ == TaskbarViewMode::Embedded && isTaskbarMediaScene(scene_),
              .playing = media.playing,
              .interacting = mouseOver_ || mediaPopup.isVisible() || volumePopup_.isVisible() ||
-                            progressPopup_.isVisible()},
+                            progressPopup_.isVisible() || queuePopup_.isVisible() ||
+                            likePopup_.isVisible()},
             monotonicNowMs());
         const ContentVisibility desired{
             !pausedContent_.hidesLyrics(),
@@ -1608,7 +1735,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             !lyricAreaVisible_ && controlsOnHover_ &&
             hoverControlStyle_ == HoverControlStyle::Inline && !pinnedInlineControlsConfigured() &&
             (mouseOver_ || (pausedControlsExpanded_ &&
-                            (volumePopup_.isVisible() || progressPopup_.isVisible())));
+                            (volumePopup_.isVisible() || progressPopup_.isVisible() ||
+                             queuePopup_.isVisible() || likePopup_.isVisible())));
         if (wanted == pausedControlsExpanded_)
             return false;
         if (!wanted) {
@@ -1652,13 +1780,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         requestFrameAndFlush();
     }
 
-    void syncPausedContent() {
+    bool syncPausedContent() {
         const bool contentChanged = syncContentVisibility(true);
         const bool controlsChanged = updatePausedControls();
         if (controlsChanged && pausedControlsExpanded_)
             commitPendingContentVisibility();
-        if (contentChanged || controlsChanged)
+        if (contentChanged || controlsChanged) {
             relayoutPausedContent();
+            return true;
+        }
+        return false;
     }
 
     bool expandedControlVisible(int index) const {
@@ -1666,6 +1797,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return false;
         if (index == kImmersiveControlRepeat)
             return media.canRepeat;
+        if (index == kImmersiveControlLike)
+            return media.canLike;
+        if (index == kImmersiveControlQueue)
+            return media.canShowQueue;
         if (index == kImmersiveControlProgress)
             return inlineProgressAvailable();
         if (index == kInlineSourceControl)
@@ -1771,14 +1906,26 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     bool isResizeViewportActive() const {
-        return sceneTransition_.resizeViewport() != nullptr &&
-               sceneTransition_.resizeCanvas() != nullptr;
+        if (sceneTransition_.resizeViewport() != nullptr &&
+            sceneTransition_.resizeCanvas() != nullptr)
+            return true;
+        const auto* current = floating_.islandViewport();
+        const auto* canvas = floating_.islandCanvas();
+        return current && canvas && !taskbar_detail::sameWindowGeometry(*current, *canvas);
     }
 
     // 尺寸动画期间宿主固定在起止并集矩形上，返回当前动画矩形相对宿主左上角的物理像素偏移。
     bool resizeViewportOffsetPx(int& offsetX, int& offsetY) const {
         const auto* current = sceneTransition_.resizeViewport();
         const auto* canvas = sceneTransition_.resizeCanvas();
+        if (!current || !canvas) {
+            current = floating_.islandViewport();
+            canvas = floating_.islandCanvas();
+            if (current && canvas && taskbar_detail::sameWindowGeometry(*current, *canvas)) {
+                current = nullptr;
+                canvas = nullptr;
+            }
+        }
         if (!current || !canvas) {
             offsetX = 0;
             offsetY = 0;
@@ -1793,6 +1940,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (const auto* active = sceneTransition_.resizeViewport()) {
             width = active->width;
             height = active->height;
+            return;
+        }
+        if (const auto* active = floating_.islandViewport()) {
+            width = active->width;
+            height = active->height;
+            return;
+        }
+        if (pendingResizePlacement_) {
+            width = pendingResizePlacement_->width;
+            height = pendingResizePlacement_->height;
             return;
         }
         clientPixelSize(width, height);
@@ -1837,12 +1994,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         bool textChanged = info.title != media.title || info.artist != media.artist ||
                            info.album != media.album;
         const bool canRepeatChanged = info.canRepeat != media.canRepeat;
+        const bool canLikeChanged = info.canLike != media.canLike;
+        const bool isLikedChanged = info.isLiked != media.isLiked;
+        const bool canShowQueueChanged = info.canShowQueue != media.canShowQueue;
         const bool canSwitchSourceChanged = info.canSwitchSource != media.canSwitchSource;
         bool controlsChanged = info.canPrev != media.canPrev ||
                                info.canPlayPause != media.canPlayPause ||
                                info.canNext != media.canNext ||
                                info.canSeek != media.canSeek ||
-                               canRepeatChanged || canSwitchSourceChanged ||
+                               canRepeatChanged || canLikeChanged || isLikedChanged ||
+                               canShowQueueChanged || canSwitchSourceChanged ||
                                info.repeatMode != media.repeatMode;
         bool playingChanged = info.playing != media.playing;
         bool platformChanged = info.sourceAppUserModelId != media.sourceAppUserModelId;
@@ -1865,7 +2026,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
              background_ == TaskbarBackground::AlbumGlow || progressBackgroundActive())) {
             syncAdaptedColors(true);
         }
-        if ((canRepeatChanged || canSwitchSourceChanged || canSeekChanged) &&
+        if ((canRepeatChanged || canLikeChanged || canShowQueueChanged ||
+             canSwitchSourceChanged || canSeekChanged) &&
             (isExpandedView() || pinnedInlineControlsConfigured())) {
             requestInvalidation(RenderInvalidation::Layout);
             if (drag_.dragging())
@@ -1876,10 +2038,27 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             volumeHover_ = false;
             volumePopup_.hide();
             hideProgressPopup();
-        } else if ((canRepeatChanged || canSwitchSourceChanged || canSeekChanged) &&
+            hideQueuePopup();
+            hideLikePopup();
+        } else if ((canRepeatChanged || canLikeChanged || canShowQueueChanged ||
+                    canSwitchSourceChanged || canSeekChanged) &&
                    pausedControlsExpanded_) {
             // 展开的窗口宽度取决于按钮数量。
             requestInvalidation(RenderInvalidation::Layout);
+        }
+        if (!info.canShowQueue) {
+            hideQueuePopup();
+            if (inlineControlHover_ == kInlineQueueControl)
+                inlineControlHover_ = -1;
+            if (immersiveControlHover_ == kImmersiveControlQueue)
+                immersiveControlHover_ = -1;
+        }
+        if (!info.canLike) {
+            hideLikePopup();
+            if (inlineControlHover_ == kInlineLikeControl)
+                inlineControlHover_ = -1;
+            if (immersiveControlHover_ == kImmersiveControlLike)
+                immersiveControlHover_ = -1;
         }
         if (!nextSeekAvailable) {
             hideProgressPopup();
@@ -2152,11 +2331,23 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             runtime_log::writef(L"[taskbar] volume popup creation failed");
         if (!progressPopup_.create(inst))
             runtime_log::writef(L"[taskbar] progress popup creation failed");
+        if (!queuePopup_.create(inst))
+            runtime_log::writef(L"[taskbar] queue popup creation failed");
+        if (!likePopup_.create(inst))
+            runtime_log::writef(L"[taskbar] like popup creation failed");
         if (!petBubble_.create(inst))
             runtime_log::writef(L"[taskbar] pet bubble creation failed");
         progressPopup_.setCallback([this](uint64_t generation, int64_t posMs) {
             if (onControl)
                 onControl(MediaControl::Seek, generation, posMs);
+        });
+        queuePopup_.setCallback([this](uint64_t generation, int index) {
+            if (onControl)
+                onControl(MediaControl::PlayAtIndex, generation, index);
+        });
+        likePopup_.setCallback([this](uint64_t generation, int index) {
+            if (onControl)
+                onControl(MediaControl::ToggleLikeTarget, generation, index);
         });
         updateResourceColumnWidths();
         adjustPosition();
@@ -2311,6 +2502,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         inlineControlHover_ = -1;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         mediaPopup.hideImmediate();
         panelRows_.invalidate();
         panelRows_.discardDeviceResources();
@@ -2425,7 +2618,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!vertical && pinnedInlineControlsForScene(scene_)) {
             const float pinnedExtra = taskbar_detail::pinnedInlineControlsIdealWidth(
                 dip(crossPx), media.canRepeat, pinnedInlineLyricFontSize(), media.canSwitchSource,
-                inlineProgressAvailable());
+                inlineProgressAvailable(), media.canLike, media.canShowQueue);
             if (pinnedExtra > 0.0f) {
                 const int extra = (int)std::lround(pinnedExtra * scale());
                 minW += extra;
@@ -2503,7 +2696,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (pinnedInlineControlsForScene(scene_))
             m.pinnedControlsWidthDip = taskbar_detail::pinnedInlineControlsIdealWidth(
                 hDip, media.canRepeat, pinnedInlineLyricFontSize(), media.canSwitchSource,
-                inlineProgressAvailable());
+                inlineProgressAvailable(), media.canLike, media.canShowQueue);
         m.lyricHeightDip = lyricHeight_;
         m.secondaryHeightDip = secondaryHeight_;
         m.hasSecondaryLayout = typesetter_.resources().secondaryLayout_.Get() != nullptr;
@@ -2519,10 +2712,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return true;
     }
 
-    bool calculateFloatingPlacement(WindowPlacement& placement) const {
+    bool calculateFloatingPlacement(WindowPlacement& placement) {
         RECT work{};
         if (!floatingWorkArea(work))
             return false;
+        if (floatingIslandEnabled()) {
+            const auto geom = floating_.calculateIslandGeometry(isFloatingView(), work, scale(),
+                                                                 floatingSizeMetrics());
+            floating_.setIslandCanvas(geom.canvas, geom.viewport);
+            placement = geom.canvas;
+            return true;
+        }
+        floating_.clearIslandCanvas();
         placement =
             floating_.calculatePlacement(isFloatingView(), work, scale(), floatingSizeMetrics());
         return true;
@@ -2589,9 +2790,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             progressHover_ = false;
             volumePopup_.hide();
             hideProgressPopup();
+            hideQueuePopup();
+            hideLikePopup();
             mediaPopup.onAnchorLeave();
         }
         if (start.animating) {
+            syncFloatingPanelRegion();
             refreshFrameTimer();
         } else if (start.finishedImmediately) {
             adjustPosition();
@@ -2611,8 +2815,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             refreshFrameTimer();
             return;
         }
-        // 封面按显示尺寸解码，收起态解码的小图在展开后重新按完整尺寸解码。
-        requestInvalidation(RenderInvalidation::Cover);
+        // 仅在位图缺失时补解码；胶囊收起态已按完整尺寸解码，避免展开尾帧重置封面和模糊链导致闪烁。
+        if (!cover_.bitmap() && media.thumbnail && !media.thumbnail->empty())
+            requestInvalidation(RenderInvalidation::Cover);
         mediaPopup.setAnchor(hwnd);
         if (floating_.islandCursorInside() && mouseOver_ && mediaPopupEnabledForScene())
             mediaPopup.onAnchorEnter();
@@ -2674,9 +2879,18 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         RECT bounds{};
         if (!GetCursorPos(&cursor))
             return;
-        const bool overWindow = GetWindowRect(hwnd, &bounds) && PtInRect(&bounds, cursor);
-        const bool overPopup =
-            volumePopup_.holdsPointer(cursor) || progressPopup_.holdsPointer(cursor);
+        bool overWindow = false;
+        if (const auto* viewport = floating_.islandViewport()) {
+            RECT viewportRect{viewport->x, viewport->y, viewport->x + viewport->width,
+                              viewport->y + viewport->height};
+            overWindow = PtInRect(&viewportRect, cursor) != FALSE;
+        } else {
+            overWindow = GetWindowRect(hwnd, &bounds) && PtInRect(&bounds, cursor);
+        }
+        const bool overPopup = volumePopup_.holdsPointer(cursor) ||
+                               progressPopup_.holdsPointer(cursor) ||
+                               queuePopup_.holdsPointer(cursor) ||
+                               likePopup_.holdsPointer(cursor);
         const auto action = floating_.pollIsland(isFloatingView(), monotonicNowMs(), overWindow,
                                                 overPopup, mouseOver_);
         if (action.needMouseLeave)
@@ -2818,7 +3032,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
         int pxW = 0;
         int pxH = 0;
-        clientPixelSize(pxW, pxH);
+        logicalClientPixelSize(pxW, pxH);
         wDip = dip(pxW);
         hDip = dip(pxH);
         return true;
@@ -2830,14 +3044,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return false;
         if (isFloatingPanel())
             return floatingPanelProjection().toContent(clientX, clientY, x, y);
-        x = clientX;
-        y = clientY;
+        int offsetX = 0;
+        int offsetY = 0;
+        resizeViewportOffsetPx(offsetX, offsetY);
+        x = clientX - static_cast<float>(offsetX);
+        y = clientY - static_cast<float>(offsetY);
         return true;
     }
 
     // 屏幕坐标是否落在悬浮窗口的有效区域内。倾斜的歌词面板只认投影四边形内部，
     // 外接矩形四角的透明区属于下层窗口。
     bool floatingWindowContainsScreenPoint(POINT screen) const {
+        if (const auto* viewport = floating_.islandViewport()) {
+            const RECT bounds{viewport->x, viewport->y, viewport->x + viewport->width,
+                              viewport->y + viewport->height};
+            return PtInRect(&bounds, screen) != FALSE;
+        }
         RECT bounds{};
         if (!hwnd || !GetWindowRect(hwnd, &bounds) || !PtInRect(&bounds, screen))
             return false;
@@ -2877,7 +3099,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     static_cast<LONG>(std::ceil(right)), static_cast<LONG>(std::ceil(bottom))};
     }
 
-    // 倾斜面板只让投影四边形接收鼠标；未倾斜或离开面板时撤除窗口区域。
+    // 倾斜面板只让投影四边形接收鼠标，贴边折叠胶囊静止后把命中区域收束到可见胶囊矩形；其余情况撤除窗口区域。
     void syncFloatingPanelRegion() {
         if (!hwnd)
             return;
@@ -2885,6 +3107,33 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const LyricPanelProjection projection =
             wanted ? floatingPanelProjection() : LyricPanelProjection{};
         if (!wanted || !projection.tilted) {
+            const auto* viewport = floating_.islandViewport();
+            const auto* canvas = floating_.islandCanvas();
+            if (floatingIslandEnabled() && !floatingIslandAnimating() && viewport && canvas &&
+                !taskbar_detail::sameWindowGeometry(*viewport, *canvas)) {
+                const int left = viewport->x - canvas->x;
+                const int top = viewport->y - canvas->y;
+                const int right = left + viewport->width;
+                const int bottom = top + viewport->height;
+                const std::array<POINT, 4> rectQuad = {
+                    POINT{left, top}, POINT{right, top}, POINT{right, bottom}, POINT{left, bottom}};
+                if (panelRegionApplied_ &&
+                    std::equal(rectQuad.begin(), rectQuad.end(), panelRegionQuad_.begin(),
+                               [](const POINT& a, const POINT& b) {
+                                   return a.x == b.x && a.y == b.y;
+                               }))
+                    return;
+                HRGN region = CreateRectRgn(left, top, right, bottom);
+                if (!region)
+                    return;
+                if (!SetWindowRgn(hwnd, region, FALSE)) {
+                    DeleteObject(region);
+                    return;
+                }
+                panelRegionApplied_ = true;
+                panelRegionQuad_ = rectQuad;
+                return;
+            }
             if (panelRegionApplied_) {
                 SetWindowRgn(hwnd, nullptr, FALSE);
                 panelRegionApplied_ = false;
@@ -2992,7 +3241,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     // 收起态与展开前半段只绘制外形和一句歌词，内容整体随进度淡出。
-    void renderFloatingIsland(float w, float h, const InvalidationSnapshot& invalidation) {
+    void renderFloatingIsland(float w, float h, const InvalidationSnapshot& invalidation,
+                              const D2D1::Matrix3x2F& baseTransform, bool clipViewport) {
         auto* rt = renderer.renderTarget();
         if (!rt)
             return;
@@ -3027,8 +3277,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         ID2D1Brush* glow = !idleScene && lyricGlow_ ? brushLyricGlow_.Get() : nullptr;
 
         rt->BeginDraw();
-        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        rt->SetTransform(baseTransform);
         rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        if (clipViewport)
+            rt->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, w, h),
+                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         if (geometry && brushBg_.Get())
             rt->FillGeometry(geometry, brushBg_.Get());
         floatingRenderer_.fillPanel(rt, brushBackground_.Get(), geometry, nullptr, scale(),
@@ -3058,6 +3311,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             rt->PopLayer();
         }
         drawFloatingTools(rt);
+        if (clipViewport)
+            rt->PopAxisAlignedClip();
         if (finishTaskbarFrame(rt->EndDraw()))
             renderState_.commitInvalidation(invalidation);
     }
@@ -3464,6 +3719,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             inlineControlHover_ = -1;
             volumePopup_.hide();
             hideProgressPopup();
+            hideQueuePopup();
+            hideLikePopup();
             mediaPopup.onAnchorLeave();
             mediaPopup.hideImmediate();
         }
@@ -3535,6 +3792,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             volumeHover_ = false;
             volumePopup_.hide();
             hideProgressPopup();
+            hideQueuePopup();
+            hideLikePopup();
         }
         if (change.lockedChanged && layout.locked && isFloatingPanel())
             resetPanelBrowseState(true);
@@ -3593,6 +3852,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void beginFloatingDrag() {
+        const auto* islandViewport = floating_.islandViewport();
+        const auto* islandCanvas = floating_.islandCanvas();
+        if (islandViewport && islandCanvas &&
+            !taskbar_detail::sameWindowGeometry(*islandViewport, *islandCanvas)) {
+            applyWindowPlacement(*islandViewport, false, true, false);
+        }
+        floating_.clearIslandCanvas();
+        syncFloatingPanelRegion();
         WindowPlacement current;
         if (!currentWindowPlacement(current)) {
             drag_.end();
@@ -3616,6 +3883,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         panelLyricPressedRevision_ = 0;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         mediaPopup.onAnchorLeave();
         mediaPopup.hideImmediate();
         requestFrameAndFlush();
@@ -3816,10 +4085,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         return spectrumPlacementStatus_;
     }
 
-    bool applyWindowPlacement(const WindowPlacement& placement, bool bringToFront = true,
-                              bool noRedraw = false, bool updatePopupAnchor = true) {
+    struct PlacementMoveResult {
+        bool changed = false;
+        bool moved = false;
+    };
+
+    PlacementMoveResult moveWindowPlacementOnly(const WindowPlacement& placement,
+                                                bool bringToFront, bool noRedraw,
+                                                bool flushBeforeMove) {
         if (!hwnd || placement.width <= 0 || placement.height <= 0)
-            return false;
+            return {};
 
         WindowPlacement current;
         const bool hasCurrent = currentWindowPlacement(current);
@@ -3829,13 +4104,13 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const bool embedded = attachment_.embedded();
         if (!moved && !resized) {
             if (!bringToFront)
-                return false;
+                return {};
             if (embedded) {
                 if (GetTopWindow(GetParent(hwnd)) == hwnd)
-                    return false;
+                    return {};
             } else {
                 ensureFloatingFallbackZOrder(true);
-                return false;
+                return {};
             }
         }
 
@@ -3845,7 +4120,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         // 嵌入模式把窗口提到任务栏子窗口最前面，避免被其他任务栏子窗口盖住；
         // 未嵌入悬浮回退模式不在几何更新里抢全屏 HWND_TOP，改由相对任务栏 Z 序统一维护。
-        // 尺寸转场期间保持 Z 序且禁止系统自动重绘，画面由后续 render() 统一提交。
+        // 尺寸转场期间保持 Z 序且禁止系统自动重绘与像素搬运，画面由紧邻的 Commit 原子提交。
         UINT flags = SWP_NOACTIVATE;
         if (!moved)
             flags |= SWP_NOMOVE;
@@ -3854,20 +4129,36 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (!bringToFront || !embedded)
             flags |= SWP_NOZORDER;
         if (noRedraw)
-            flags |= SWP_NOREDRAW;
+            flags |= SWP_NOREDRAW | SWP_NOCOPYBITS;
+        // 仅在窗口左上角真正位移时对齐到新 VSync 周期，降低 SetWindowPos 与 DComp 跨帧竞态。
+        if (flushBeforeMove && moved)
+            DwmFlush();
         SetWindowPos(hwnd, (bringToFront && embedded) ? HWND_TOP : nullptr, pt.x, pt.y,
                      placement.width, placement.height, flags);
-        if (bringToFront && !embedded)
+        return {true, moved};
+    }
+
+    void finalizeWindowPlacement(const WindowPlacement& placement, bool bringToFront,
+                                 bool updatePopupAnchor, bool sampleBackdrop) {
+        if (bringToFront && !attachment_.embedded())
             ensureFloatingFallbackZOrder(true);
         if (updatePopupAnchor)
             mediaPopup.setAnchor(hwnd);
         diagLastPlacement_ = placement;
         publishDiagnosticsSnapshot();
-        if (usesUnderlyingBackdropSampling() && isWindowVisible() &&
+        if (sampleBackdrop && usesUnderlyingBackdropSampling() && isWindowVisible() &&
             (!hasSampledBackdrop_ || std::abs(placement.x - lastBackdropSampleRect_.left) >= 32 ||
              std::abs(placement.y - lastBackdropSampleRect_.top) >= 32)) {
             sampleUnderlyingBackdrop(false);
         }
+    }
+
+    bool applyWindowPlacement(const WindowPlacement& placement, bool bringToFront = true,
+                              bool noRedraw = false, bool updatePopupAnchor = true) {
+        const auto result = moveWindowPlacementOnly(placement, bringToFront, noRedraw, false);
+        if (!result.changed)
+            return false;
+        finalizeWindowPlacement(placement, bringToFront, updatePopupAnchor, true);
         return true;
     }
 
@@ -4154,6 +4445,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         inlineControlHover_ = -1;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         mediaPopup.onAnchorLeave();
         mediaPopup.hideImmediate();
         updateDragPreviewPlacement();
@@ -5081,6 +5374,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumeHover_ = false;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         syncMediaPopupEnabled();
         requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Paint));
         adjustPosition();
@@ -5095,6 +5390,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumeHover_ = false;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         syncMediaPopupEnabled();
         requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Paint));
         adjustPosition();
@@ -5109,6 +5406,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumeHover_ = false;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         syncMediaPopupEnabled();
         requestInvalidation(toMask(RenderInvalidation::Layout) | toMask(RenderInvalidation::Paint));
         adjustPosition();
@@ -5380,6 +5679,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         inlineControlHover_ = -1;
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         mediaPopup.onAnchorLeave();
         mediaPopup.hideImmediate();
         syncMediaPopupEnabled();
@@ -5599,8 +5900,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             spectrum_.clearBands();
         // 先改窗口宽度再渲染：若在 render 内经 Layout 失效改大小，
         // render 结尾的 present 会用旧尺寸位图把窗口尺寸拽回去（与 setAnchor 同序）
-        adjustPosition();
-        requestFrameAndFlush();
+        if (isSceneResizeActive() && viewMode_ == TaskbarViewMode::Embedded && !drag_.dragging()) {
+            relayoutPausedContent();
+        } else {
+            adjustPosition();
+            requestFrameAndFlush();
+        }
     }
 
     void setSongInfoVisible(bool on) {
@@ -5856,8 +6161,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             // 悬浮控制按钮的播放/暂停图标随状态变化，直接提交一帧；弹窗自身
             // 的完整展示帧已在上面的批量更新中提交。
             // 这里仅保留宿主歌词的刷新，不再重复触发弹窗绘制。
-            syncPausedContent();
-            requestFrameAndFlush();
+            if (!syncPausedContent())
+                requestFrameAndFlush();
         }
 
         if (patch.currentLine == currentLine)
@@ -6021,26 +6326,28 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         idleMusicNote_ = frame.idleMusicNote;
         const bool pauseContentChanged = syncContentVisibility(!sceneChanged);
         const bool idleMusicNoteOnlyChanged = idleMusicNoteOnly() != wasIdleMusicNoteOnly;
-        // 音符图标没有可参与翻页的文字布局，进入或离开时直接定位，不做宽度动画。
-        if (idleMusicNoteOnlyChanged)
-            cancelSceneWindowResize();
         if (pauseContentChanged && !sceneChanged) {
             relayoutPausedContent();
-        } else if (sceneWidthChanged || pauseContentChanged) {
-            if (shouldAnimateScene && !embeddedResourceOnly() && !verticalResourceOnly() &&
-                !idleMusicNoteOnlyChanged) {
-                // 与内容转场使用同一段平滑时间曲线，窗口宽度/锚点连续变化，避免
-                // 在转场开始或结束时一次性收窄/撑开并触发位图重绑闪烁。
-                if (beginSceneWindowResize()) {
-                    // 窗口尺寸动画接管本次场景宽度变化，不再标记 Layout；render() 在动画
-                    // 期间不执行一次性的 adjustPosition，期间其他来源追加的 Layout 失效
-                    // 不进入提交快照，留到动画结束后的首帧重新定位。
+        } else {
+            // 音符图标没有可参与翻页的文字布局，进入或离开时直接定位，不做宽度动画。
+            if (idleMusicNoteOnlyChanged)
+                cancelSceneWindowResize();
+            if (sceneWidthChanged || pauseContentChanged) {
+                if (shouldAnimateScene && !embeddedResourceOnly() && !verticalResourceOnly() &&
+                    !idleMusicNoteOnlyChanged) {
+                    // 与内容转场使用同一段平滑时间曲线，窗口宽度/锚点连续变化，避免
+                    // 在转场开始或结束时一次性收窄/撑开并触发位图重绑闪烁。
+                    if (beginSceneWindowResize()) {
+                        // 窗口尺寸动画接管本次场景宽度变化，不再标记 Layout；render() 在动画
+                        // 期间不执行一次性的 adjustPosition，期间其他来源追加的 Layout 失效
+                        // 不进入提交快照，留到动画结束后的首帧重新定位。
+                    } else {
+                        requestInvalidation(RenderInvalidation::Layout);
+                    }
                 } else {
+                    cancelSceneWindowResize();
                     requestInvalidation(RenderInvalidation::Layout);
                 }
-            } else {
-                cancelSceneWindowResize();
-                requestInvalidation(RenderInvalidation::Layout);
             }
         }
         idle = frame.idle;
@@ -6050,7 +6357,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             scroll_.resetLyric();
             scroll_.resetClock();
         }
-        if (resourceOnlyChanged || idleMusicNoteOnlyChanged)
+        if (resourceOnlyChanged || (idleMusicNoteOnlyChanged && !isSceneResizeActive()))
             requestInvalidation(RenderInvalidation::Layout);
         if (drag_.dragging() &&
             (sceneWidthChanged || resourceOnlyChanged || idleMusicNoteOnlyChanged))
@@ -6309,6 +6616,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     void cancelSceneWindowResize() {
         const bool hadResize = sceneTransition_.resizing();
         sceneTransition_.cancelResize();
+        inlineControlsSlide_.reset();
+        pendingResizePlacement_.reset();
         commitPendingContentVisibility();
         if (hadResize)
             requestInvalidation(RenderInvalidation::Layout);
@@ -6334,13 +6643,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         const WindowPlacement finalTarget = *sceneTransition_.resizeTarget();
         sceneTransition_.advanceResize(now);
         if (const auto* canvas = sceneTransition_.resizeCanvas()) {
-            // 动画期间只把窗口固定在起止并集矩形上，避免每帧 SetWindowPos + ResizeBuffers
-            // 与 DWM 合成竞态导致的抖动和伴听宠物残影。
-            applyWindowPlacement(*canvas, false, true);
+            // 动画期间只把窗口固定在起止并集矩形上，实际 SetWindowPos 推迟到 EndDraw
+            // 之后紧邻 Present/Commit 执行，消除改大小与新帧提交之间的错位与空白。
+            pendingResizePlacement_ = *canvas;
             sceneTransition_.markResizeCanvasApplied();
         } else {
+            inlineControlsSlide_.reset();
             commitPendingContentVisibility();
-            applyWindowPlacement(finalTarget, false, true);
+            pendingResizePlacement_ = finalTarget;
         }
         return true;
     }
@@ -6933,10 +7243,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         drawCoverImage(rt, coverX, coverY, s, s, radius, 1.0f);
     }
 
-    // 较小的封面和灵动岛折叠/变形期间退回普通封面；时长未知时没有可显示的进度。
+    // 较小的封面和灵动岛折叠前半段退回普通封面；展开后半段随内容图层平滑淡入淡出。
     bool progressRingAvailable(float coverSizeDip) const {
         return media.durationMs > 0 && coverSizeDip >= kProgressRingMinCoverDip &&
-               !floatingIslandShrunk();
+               !floating_.islandCollapsedHalf(isFloatingView());
     }
 
     float coverProgressFraction() const {
@@ -7411,6 +7721,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         discardDeviceResources();
         volumePopup_.resetRenderDevice();
         progressPopup_.resetRenderDevice();
+        queuePopup_.resetRenderDevice();
+        likePopup_.resetRenderDevice();
         petBubble_.resetRenderDevice();
         requestInvalidation(RenderInvalidation::Paint);
         requestFrameAndFlush();
@@ -7520,8 +7832,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     // ---------- 封面解码 ----------
 
     void decodeCover() {
+        float targetDip = coverSize();
+        if (isFloatingView() && floating_.layout().style == FloatingStyle::Capsule) {
+            const float fullCapsuleCoverDip =
+                (floatingVerticalCapsule() ? FloatingController::kCapsuleVerticalWidthDip
+                                           : FloatingController::kCapsuleHeightDip) -
+                kCoverPadding * 2.0f;
+            targetDip = std::max(targetDip, fullCapsuleCoverDip);
+        }
         cover_.decode(renderer.renderTarget(), media.thumbnail.get(), dpi_,
-                      std::max(1u, static_cast<UINT>(std::ceil(coverSize() * scale()))));
+                      std::max(1u, static_cast<UINT>(std::ceil(targetDip * scale()))));
     }
 
     // 封面模糊链：GaussianBlur → Scale 铺满全窗。效果与设备同生命周期，
@@ -8059,7 +8379,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             isFloatingView()    ? taskbar_detail::kVerticalBaseLengthDip
             : lyricAreaVisible_ ? embeddedBaseLengthDip(true)
                                 : verticalPausedBaseLength(widthDip),
-            lyricAreaVisible_);
+            lyricAreaVisible_, media.canLike, media.canShowQueue);
     }
 
     bool pinnedInlineControlsConfigured() const {
@@ -8090,7 +8410,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             {width, height, scene, songInfoColumnShown(), albumCoverVisible_, media.canRepeat,
              trailingExtraForScene(scene, width), coverSlotWidth(height),
              pinnedInlineLyricFontSize(), media.canSwitchSource, embeddedResourceLeftOffset(),
-             inlineProgressAvailable(), pausedLayoutLeadingWidth(scene, width, height),
+             inlineProgressAvailable(), media.canLike, media.canShowQueue,
+             pausedLayoutLeadingWidth(scene, width, height),
              layoutSettledWidthDip(), lyricAreaVisible_});
     }
 
@@ -8237,7 +8558,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             taskbar_detail::layoutInlineHoverControls(panel.infoX, panel.infoWidth,
                                                       panel.headerHeight, media.canRepeat,
                                                       media.canSwitchSource, centers, cy, r,
-                                                      inlineProgressAvailable());
+                                                      inlineProgressAvailable(), media.canLike,
+                                                      media.canShowQueue);
             cy += panel.headerTop;
             return r > 0.0f;
         }
@@ -8254,13 +8576,15 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         LayoutMetrics layout = layoutMetrics(pxW, pxH);
         if (layout.w <= 0.0f || layout.h <= 0.0f)
             return false;
-        // 窗口展开期间按终点宽度排布，按钮随窗口露出而不是逐帧放大。
+        // 窗口尺寸动画期间按终点宽度排布，按钮随窗口变化露出而不是逐帧缩放。
+        const float settledW = settledWidthDip();
         const float controlsW =
-            std::max(1.0f, std::max(layout.w, settledWidthDip()) - layout.leftW -
+            std::max(1.0f, (settledW > 0.0f ? settledW : layout.w) - layout.leftW -
                                embeddedTrailingExtra() - floatingToolsWidthDip());
         taskbar_detail::layoutInlineHoverControls(layout.leftW, controlsW, layout.h, media.canRepeat,
                                                   media.canSwitchSource, centers, cy, r,
-                                                  inlineProgressAvailable());
+                                                  inlineProgressAvailable(), media.canLike,
+                                                  media.canShowQueue);
         // 内容增减前控件已经显示时，从原位置连续移动到终点，不在首帧跳走。
         if (inlineControlsSliding()) {
             const float from = inlineControlsSlide_->windowWidth;
@@ -8346,9 +8670,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         cy = layout.h * 0.5f;
         constexpr int order[kExpandedControlCount] = {
             kImmersiveControlPrevious, kImmersiveControlPlayPause, kImmersiveControlNext,
-            kImmersiveControlRepeat,   kImmersiveControlProgress,  kImmersiveControlVolume,
-            kInlineSourceControl,      kImmersiveControlExit,      kDockControlQuickApps,
-            kImmersiveControlMenu};
+            kImmersiveControlLike,     kImmersiveControlRepeat,    kImmersiveControlProgress,
+            kImmersiveControlQueue,    kImmersiveControlVolume,    kInlineSourceControl,
+            kImmersiveControlExit,     kDockControlQuickApps,      kImmersiveControlMenu};
         int visibleIndex = 0;
         for (int slot : order) {
             if (!expandedControlVisible(slot))
@@ -8385,6 +8709,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 break;
             case kImmersiveControlRepeat:
                 enabled = media.canRepeat;
+                break;
+            case kImmersiveControlLike:
+                enabled = media.canLike;
+                break;
+            case kImmersiveControlQueue:
+                enabled = media.canShowQueue;
                 break;
             case kImmersiveControlProgress:
                 enabled = inlineProgressAvailable();
@@ -8458,7 +8788,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         if (brushHover_.Get()) {
             for (int i = 0; i < kExpandedControlCount; ++i) {
-                if (expandedControlVisible(i) && immersiveControlHover_ == i) {
+                if (expandedControlVisible(i) &&
+                    (immersiveControlHover_ == i ||
+                     (i == kImmersiveControlLike && likePopup_.isVisible()) ||
+                     (i == kImmersiveControlQueue && queuePopup_.isVisible()))) {
                     const auto color = brushHover_->GetColor();
                     auto fill = color;
                     if (immersiveControlPressed_ == i)
@@ -8480,6 +8813,23 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         drawButton(kImmersiveControlNext, centers[kImmersiveControlNext], r);
         if (expandedControlVisible(kImmersiveControlRepeat))
             drawRepeatButton(centers[kImmersiveControlRepeat], r);
+        if (expandedControlVisible(kImmersiveControlLike) && brushBtn_.Get()) {
+            const float heartR = r * 0.80f;
+            if (media.isLiked) {
+                const D2D1_COLOR_F saved = brushBtn_->GetColor();
+                brushBtn_->SetColor(D2D1::ColorF(0.95f, 0.30f, 0.40f, 1.0f));
+                media_control::drawHeart(rt, controlGeometry, centers[kImmersiveControlLike],
+                                         heartR, brushBtn_.Get(), true);
+                brushBtn_->SetColor(saved);
+            } else {
+                media_control::drawHeart(rt, controlGeometry, centers[kImmersiveControlLike],
+                                         heartR, brushBtn_.Get(), false);
+            }
+        }
+        if (expandedControlVisible(kImmersiveControlQueue) && brushBtn_.Get()) {
+            media_control::drawQueue(rt, centers[kImmersiveControlQueue], r * 0.80f,
+                                     brushBtn_.Get(), queuePopup_.isVisible());
+        }
         if (expandedControlVisible(kImmersiveControlProgress))
             drawProgressButton(centers[kImmersiveControlProgress], r);
         drawVolumeButton(centers[kImmersiveControlVolume], r);
@@ -8509,10 +8859,10 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
     }
 
     void drawInlineControlBackground(int index, const D2D1_POINT_2F& center, float radius,
-                                     bool enabled) {
+                                     bool enabled, bool active = false) {
         auto* rt = drawTarget();
-        if (!rt || !brushHover_.Get() || !enabled || isExpandedView() || !mouseOver_ ||
-            inlineControlHover_ != index)
+        if (!rt || !brushHover_.Get() || !enabled || isExpandedView() ||
+            (!active && (!mouseOver_ || inlineControlHover_ != index)))
             return;
         const bool pressed = drag_.pressed() && !drag_.dragging() && GetCapture() == hwnd;
         const auto color = brushHover_->GetColor();
@@ -8661,6 +9011,36 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         media_control::drawProgress(rt, c, r * 0.8f, brush);
     }
 
+    void drawLikeButton(const D2D1_POINT_2F& c, float r) {
+        auto* rt = drawTarget();
+        if (!rt || !brushBtn_.Get())
+            return;
+        drawInlineControlBackground(kInlineLikeControl, c, r, media.canLike,
+                                    likePopup_.isVisible());
+        const float heartR = r * 0.80f;
+        if (media.isLiked && media.canLike) {
+            const D2D1_COLOR_F saved = brushBtn_->GetColor();
+            brushBtn_->SetColor(D2D1::ColorF(0.95f, 0.30f, 0.40f, 1.0f));
+            media_control::drawHeart(rt, controlGeometry, c, heartR, brushBtn_.Get(), true);
+            brushBtn_->SetColor(saved);
+        } else {
+            media_control::drawHeart(rt, controlGeometry, c, heartR,
+                                     media.canLike ? brushBtn_.Get() : brushBtnDisabled_.Get(),
+                                     false);
+        }
+    }
+
+    void drawQueueButton(const D2D1_POINT_2F& c, float r) {
+        auto* rt = drawTarget();
+        if (!rt || !brushBtn_.Get())
+            return;
+        drawInlineControlBackground(kInlineQueueControl, c, r, media.canShowQueue,
+                                    queuePopup_.isVisible());
+        media_control::drawQueue(rt, c, r * 0.80f,
+                                 media.canShowQueue ? brushBtn_.Get() : brushBtnDisabled_.Get(),
+                                 queuePopup_.isVisible());
+    }
+
     void drawPinnedInlineControls(const taskbar_detail::PinnedInlineControlsLayout& pinned) {
         if (!pinned.active())
             return;
@@ -8668,11 +9048,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (pinned.visible[i])
                 drawButton(i, D2D1::Point2F(pinned.centerX[i], pinned.centerY), pinned.radius);
         }
+        if (pinned.visible[kInlineLikeControl] && media.canLike)
+            drawLikeButton(D2D1::Point2F(pinned.centerX[kInlineLikeControl], pinned.centerY),
+                           pinned.radius);
         if (pinned.visible[3] && media.canRepeat)
             drawRepeatButton(D2D1::Point2F(pinned.centerX[3], pinned.centerY), pinned.radius);
         if (pinned.visible[kInlineProgressControl] && inlineProgressAvailable())
             drawProgressButton(D2D1::Point2F(pinned.centerX[kInlineProgressControl], pinned.centerY),
                                pinned.radius);
+        if (pinned.visible[kInlineQueueControl] && media.canShowQueue)
+            drawQueueButton(D2D1::Point2F(pinned.centerX[kInlineQueueControl], pinned.centerY),
+                            pinned.radius);
         if (pinned.visible[4])
             drawVolumeButton(D2D1::Point2F(pinned.centerX[4], pinned.centerY), pinned.radius);
         if (pinned.visible[kInlineSourceControl])
@@ -8696,10 +9082,14 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
         for (int i = 0; i < 3; ++i)
             drawButton(i, D2D1::Point2F(centers[i], cy), radius);
+        if (media.canLike)
+            drawLikeButton(D2D1::Point2F(centers[kInlineLikeControl], cy), radius);
         if (media.canRepeat)
             drawRepeatButton(D2D1::Point2F(centers[3], cy), radius);
         if (inlineProgressAvailable())
             drawProgressButton(D2D1::Point2F(centers[kInlineProgressControl], cy), radius);
+        if (media.canShowQueue)
+            drawQueueButton(D2D1::Point2F(centers[kInlineQueueControl], cy), radius);
         drawVolumeButton(D2D1::Point2F(centers[4], cy), radius);
         if (media.canSwitchSource)
             drawSwitchSourceButton(D2D1::Point2F(centers[kInlineSourceControl], cy), radius);
@@ -8754,6 +9144,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             case kInlineProgressControl:
                 enabled = inlineProgressAvailable();
                 break;
+            case kInlineLikeControl:
+                enabled = media.canLike;
+                break;
+            case kInlineQueueControl:
+                enabled = media.canShowQueue;
+                break;
             default:
                 break;
             }
@@ -8779,6 +9175,104 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (isExpandedView())
             return hitImmersiveControl(x, y) == kImmersiveControlProgress;
         return hitInlineControl(x, y) == kInlineProgressControl;
+    }
+
+    RECT queueButtonScreenRect() const {
+        if (isExpandedView()) {
+            D2D1_POINT_2F centers[kExpandedControlCount]{};
+            float cy = 0.0f;
+            float r = 0.0f;
+            if (immersiveControlsLayout(centers, cy, r) &&
+                expandedControlVisible(kImmersiveControlQueue)) {
+                const float s = scale();
+                POINT pt = logicalDipToClientPoint(centers[kImmersiveControlQueue].x,
+                                                   centers[kImmersiveControlQueue].y);
+                ClientToScreen(hwnd, &pt);
+                const int half = static_cast<int>(std::lround((r + 6.0f) * s));
+                return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+            }
+        }
+        if (isVerticalTaskbar()) {
+            const VerticalLayout layout = verticalLayout();
+            if (layout.showControls && layout.showQueueControl) {
+                const float s = scale();
+                POINT pt = logicalDipToClientPoint(layout.queueCenter.x, layout.queueCenter.y);
+                ClientToScreen(hwnd, &pt);
+                const int half = static_cast<int>(std::lround((layout.controlRadius + 6.0f) * s));
+                return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+            }
+        }
+        if (const auto pinned = pinnedInlineControlsLayout();
+            pinned.active() && pinned.visible[kInlineQueueControl]) {
+            const float s = scale();
+            POINT pt =
+                logicalDipToClientPoint(pinned.centerX[kInlineQueueControl], pinned.centerY);
+            ClientToScreen(hwnd, &pt);
+            const int half = static_cast<int>(std::lround((pinned.radius + 5.0f) * s));
+            return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+        }
+        float centers[kInlineControlCount]{};
+        float cy = 0.0f;
+        float r = 0.0f;
+        if (inlineControlsLayout(centers, cy, r) && media.canShowQueue) {
+            const float s = scale();
+            POINT pt = logicalDipToClientPoint(centers[kInlineQueueControl], cy);
+            ClientToScreen(hwnd, &pt);
+            const int half = static_cast<int>(std::lround((r + 6.0f) * s));
+            return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+        }
+        RECT rc{};
+        GetWindowRect(hwnd, &rc);
+        return rc;
+    }
+
+    RECT likeButtonScreenRect() const {
+        if (isExpandedView()) {
+            D2D1_POINT_2F centers[kExpandedControlCount]{};
+            float cy = 0.0f;
+            float r = 0.0f;
+            if (immersiveControlsLayout(centers, cy, r) &&
+                expandedControlVisible(kImmersiveControlLike)) {
+                const float s = scale();
+                POINT pt = logicalDipToClientPoint(centers[kImmersiveControlLike].x,
+                                                   centers[kImmersiveControlLike].y);
+                ClientToScreen(hwnd, &pt);
+                const int half = static_cast<int>(std::lround((r + 6.0f) * s));
+                return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+            }
+        }
+        if (isVerticalTaskbar()) {
+            const VerticalLayout layout = verticalLayout();
+            if (layout.showControls && layout.showLikeControl) {
+                const float s = scale();
+                POINT pt = logicalDipToClientPoint(layout.likeCenter.x, layout.likeCenter.y);
+                ClientToScreen(hwnd, &pt);
+                const int half = static_cast<int>(std::lround((layout.controlRadius + 6.0f) * s));
+                return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+            }
+        }
+        if (const auto pinned = pinnedInlineControlsLayout();
+            pinned.active() && pinned.visible[kInlineLikeControl]) {
+            const float s = scale();
+            POINT pt =
+                logicalDipToClientPoint(pinned.centerX[kInlineLikeControl], pinned.centerY);
+            ClientToScreen(hwnd, &pt);
+            const int half = static_cast<int>(std::lround((pinned.radius + 5.0f) * s));
+            return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+        }
+        float centers[kInlineControlCount]{};
+        float cy = 0.0f;
+        float r = 0.0f;
+        if (inlineControlsLayout(centers, cy, r) && media.canLike) {
+            const float s = scale();
+            POINT pt = logicalDipToClientPoint(centers[kInlineLikeControl], cy);
+            ClientToScreen(hwnd, &pt);
+            const int half = static_cast<int>(std::lround((r + 6.0f) * s));
+            return RECT{pt.x - half, pt.y - half, pt.x + half, pt.y + half};
+        }
+        RECT rc{};
+        GetWindowRect(hwnd, &rc);
+        return rc;
     }
 
     // 进度按钮的屏幕坐标矩形（进度滑块浮窗的锚点）
@@ -8887,6 +9381,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumePopup_.onAnchorLeave();
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         mediaPopup.onAnchorLeave();
         mediaPopup.hideImmediate();
         requestFrameAndFlush();
@@ -9023,6 +9519,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumePopup_.onAnchorLeave();
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         animateImmersivePresence(from, 0.0f, kImmersiveHideMs);
         startImmersivePresenceTimer();
         requestFrameAndFlush();
@@ -9052,6 +9550,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         volumePopup_.onAnchorLeave();
         volumePopup_.hide();
         hideProgressPopup();
+        hideQueuePopup();
+        hideLikePopup();
         reconcileWindowVisibility();
     }
 
@@ -9146,8 +9646,29 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (onControl)
                 onControl(static_cast<MediaControl>(index), media.sessionGeneration, 0);
             break;
+        case kImmersiveControlLike:
+            if (media.canLike) {
+                if (likeTargets_ && likeTargets_->size() > 1) {
+                    toggleLikePopupAt(likeButtonScreenRect());
+                } else if (onControl) {
+                    hideLikePopup();
+                    hideQueuePopup();
+                    hideProgressPopup();
+                    volumeHover_ = false;
+                    volumePopup_.onAnchorLeave();
+                    volumePopup_.hide();
+                    onControl(MediaControl::ToggleLike, media.sessionGeneration, 0);
+                }
+            }
+            break;
+        case kImmersiveControlQueue:
+            if (media.canShowQueue)
+                toggleQueuePopupAt(queueButtonScreenRect());
+            break;
         case kImmersiveControlProgress:
             if (inlineProgressAvailable()) {
+                hideQueuePopup();
+                hideLikePopup();
                 volumeHover_ = false;
                 volumePopup_.onAnchorLeave();
                 volumePopup_.hide();
@@ -9160,6 +9681,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             break;
         case kImmersiveControlVolume:
             if (volumeControlAvailable()) {
+                hideQueuePopup();
+                hideLikePopup();
                 hideProgressPopup();
                 trackMouseLeave();
                 volumeHover_ = true;
@@ -9222,7 +9745,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         clientPointToLogicalDip(x, y, logicalX, logicalY);
         const bool enabled[kInlineControlCount] = {
             media.canPrev, media.canPlayPause, media.canNext, media.canRepeat, true,
-            media.canSwitchSource, inlineProgressAvailable()};
+            media.canSwitchSource, inlineProgressAvailable(), media.canLike, media.canShowQueue};
         int hit = -1;
         if (isVerticalTaskbar()) {
             const VerticalLayout layout = verticalLayout();
@@ -9239,6 +9762,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 if (enabled[slots[i]] && distance <= nearest) {
                     nearest = distance;
                     hit = slots[i];
+                }
+            }
+            if (layout.showLikeControl && media.canLike) {
+                const float d =
+                    std::hypot(logicalX - layout.likeCenter.x, logicalY - layout.likeCenter.y);
+                if (d <= nearest) {
+                    nearest = d;
+                    hit = kInlineLikeControl;
+                }
+            }
+            if (layout.showQueueControl && media.canShowQueue) {
+                const float d =
+                    std::hypot(logicalX - layout.queueCenter.x, logicalY - layout.queueCenter.y);
+                if (d <= nearest) {
+                    nearest = d;
+                    hit = kInlineQueueControl;
                 }
             }
             return hit;
@@ -10897,14 +11436,30 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                         resetRootVisual();
                 }
             }
-            // Present 失败（设备丢失/重置）时丢弃设备链，下一帧惰性重建
+            // Present 失败（设备丢失/重置）时丢弃设备链，下一帧惰性重建。
+            // 窗口尺寸/位置变化时先完成离屏 Present，再在零阻塞窗口内紧邻执行
+            // SetWindowPos 与 commitPresent()，避免 BitBlt 采样插入导致错位帧闪烁。
+            const auto pendingPlacement = std::exchange(pendingResizePlacement_, std::nullopt);
             const ULONGLONG presentStart = monotonicNowMs();
-            const bool presented = renderer.present();
-            framePresentMs_ += monotonicNowMs() - presentStart;
+            const bool presented = renderer.preparePresent();
             if (!presented) {
+                framePresentMs_ += monotonicNowMs() - presentStart;
+                if (pendingPlacement)
+                    moveWindowPlacementOnly(*pendingPlacement, false, true, false);
                 discardDeviceResources();
                 return false;
             }
+            PlacementMoveResult moveResult{};
+            if (pendingPlacement)
+                moveResult = moveWindowPlacementOnly(*pendingPlacement, false, true, true);
+            renderer.commitPresent();
+            framePresentMs_ += monotonicNowMs() - presentStart;
+            if (pendingPlacement && moveResult.changed) {
+                const bool resizingNow = isSceneResizeActive() || floatingIslandAnimating();
+                finalizeWindowPlacement(*pendingPlacement, false, !resizingNow, !resizingNow);
+            }
+            if (isFloatingView() && floatingIslandEnabled() && !floatingIslandAnimating())
+                syncFloatingPanelRegion();
             runtime_log::recordTaskbarFrame(
                 reinterpret_cast<uintptr_t>(hwnd), frameDisplayName_,
                 static_cast<UINT>(std::lround(displayRefreshHz_)));
@@ -11011,8 +11566,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (layout.showControls) {
             for (int i = 0; i < 3; ++i)
                 drawButton(i, layout.controlCenters[i], layout.controlRadius);
+            if (layout.showLikeControl && media.canLike)
+                drawLikeButton(layout.likeCenter, layout.controlRadius);
             if (layout.showProgressControl && inlineProgressAvailable())
                 drawProgressButton(layout.controlCenters[5], layout.controlRadius);
+            if (layout.showQueueControl && media.canShowQueue)
+                drawQueueButton(layout.queueCenter, layout.controlRadius);
             drawVolumeButton(layout.controlCenters[3], layout.controlRadius);
             if (media.canSwitchSource)
                 drawSwitchSourceButton(layout.controlCenters[4], layout.controlRadius);
@@ -11167,17 +11726,22 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             return;
 
         struct RenderScope {
+            Impl& self;
             bool& active;
             ULONGLONG& elapsed;
             ULONGLONG start = monotonicNowMs();
-            RenderScope(bool& value, ULONGLONG& total) : active(value), elapsed(total) {
+            RenderScope(Impl& owner, bool& value, ULONGLONG& total)
+                : self(owner), active(value), elapsed(total) {
                 active = true;
             }
             ~RenderScope() {
+                if (const auto pending =
+                        std::exchange(self.pendingResizePlacement_, std::nullopt))
+                    self.applyWindowPlacement(*pending, false, true);
                 active = false;
                 elapsed += monotonicNowMs() - start;
             }
-        } renderScope(rendering_, frameRenderMs_);
+        } renderScope(*this, rendering_, frameRenderMs_);
         coverEffectRenderer_.beginFrame();
         // 只有歌词面板使用根视觉 3D 投影；离开面板后随本帧提交撤除。
         if (!isFloatingPanel())
@@ -11189,7 +11753,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         if (currentHeight > 0)
             syncCompactTaskbarLayout(currentHeight);
 
-        // 灵动岛展开/收起：窗口几何随进度插值，统一经 applyWindowPlacement 去重并延后锚点更新。
+        // 灵动岛展开/收起：贴边自动折叠期间始终固定在起止并集画布上，避免尾帧缩窗跨通道抽搐。
         if (floatingIslandAnimating()) {
             cancelSceneWindowResize();
             const auto step = floating_.advanceIsland(isFloatingView(), monotonicNowMs(),
@@ -11199,7 +11763,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (step.changed) {
                 WindowPlacement placement;
                 if (calculateFloatingPlacement(placement)) {
-                    applyWindowPlacement(placement, false, true, step.finished);
+                    pendingResizePlacement_ = placement;
                     placementReady = true;
                 }
             }
@@ -11216,7 +11780,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         // 先调整窗口，再读取客户区并绑定位图，避免用旧尺寸的位图提交后
         // 把刚刚收缩/扩展的窗口尺寸恢复回去。
         // 窗口尺寸动画期间不做一次性定位，Layout 失效保留到动画结束后的首帧处理。
-        const bool layoutDeferredByResize = isSceneResizeActive();
+        const bool layoutDeferredByResize = isSceneResizeActive() || pendingResizePlacement_.has_value();
         if (isInvalidated(RenderInvalidation::Layout) && !layoutDeferredByResize &&
             !drag_.dragging()) {
             adjustPosition();
@@ -11227,7 +11791,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
 
         int pxW = 0;
         int pxH = 0;
-        clientPixelSize(pxW, pxH);
+        if (pendingResizePlacement_) {
+            pxW = pendingResizePlacement_->width;
+            pxH = pendingResizePlacement_->height;
+        } else {
+            clientPixelSize(pxW, pxH);
+        }
         if (pxW <= 0 || pxH <= 0)
             return;
         const bool vertical = isVerticalTaskbar();
@@ -11261,6 +11830,17 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 requestInvalidation(RenderInvalidation::Text);
             // 横向文本布局以超宽无换行创建，度量与窗口尺寸无关；侧边竖排布局
             // 依赖任务栏窄栏宽度，已在上面标记 Text 失效以便重建。
+        }
+        if (logicalPxW != lastLogicalPxW_ || logicalPxH != lastLogicalPxH_) {
+            if (vertical && logicalPxW != lastLogicalPxW_) {
+                requestInvalidation(RenderInvalidation::SongInfo);
+                if (songInfoPosition_ == SongInfoPosition::AboveLyrics)
+                    requestInvalidation(RenderInvalidation::Text);
+                recreateResourceFormat();
+            }
+            requestInvalidation(RenderInvalidation::Geometry);
+            if (vertical)
+                requestInvalidation(RenderInvalidation::Text);
         }
         lastLogicalPxW_ = logicalPxW;
         lastLogicalPxH_ = logicalPxH;
@@ -11317,7 +11897,11 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         }
 
         if (floating_.islandCollapsedHalf(isFloatingView())) {
-            renderFloatingIsland(dip(pxW), dip(pxH), invalidation);
+            renderFloatingIsland(dip(logicalPxW), dip(logicalPxH), invalidation, baseTransform,
+                                 resizeViewport);
+            if (layoutDeferredByResize && !isSceneResizeActive() && !floatingIslandAnimating() &&
+                isInvalidated(RenderInvalidation::Layout))
+                requestFrame();
             return;
         }
 
@@ -11337,8 +11921,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                     ? ensureCoverBlurChain(dip(logicalPxW), dip(logicalPxH))
                     : nullptr;
             if (renderVerticalTaskbar(dip(logicalPxW), dip(logicalPxH), coverBlurChain,
-                                      baseTransform, resizeViewport))
+                                      baseTransform, resizeViewport)) {
                 renderState_.commitInvalidation(invalidation);
+                if (layoutDeferredByResize && !isSceneResizeActive() &&
+                    !floatingIslandAnimating() && isInvalidated(RenderInvalidation::Layout))
+                    requestFrame();
+            }
             return;
         }
 
@@ -11770,8 +12358,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 frameHr = rt->EndDraw();
             }
         }
-        if (finishTaskbarFrame(frameHr))
+        if (finishTaskbarFrame(frameHr)) {
             renderState_.commitInvalidation(invalidation);
+            if (layoutDeferredByResize && !isSceneResizeActive() && !floatingIslandAnimating() &&
+                isInvalidated(RenderInvalidation::Layout))
+                requestFrame();
+        }
     }
 
     // ---------- 滚动字幕 ----------
@@ -12046,6 +12638,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             progressHover_ = false;
             volumePopup_.hide();
             hideProgressPopup();
+            hideQueuePopup();
+            hideLikePopup();
             mediaPopup.onAnchorLeave();
             mediaPopup.hideImmediate();
             publishDiagnosticsSnapshot();
@@ -12126,6 +12720,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             volumeHover_ = false;
             volumePopup_.hide();
             hideProgressPopup();
+            hideQueuePopup();
+            hideLikePopup();
             mediaPopupEnabled_ = false;
             mediaPopup.setEnabled(false);
             releaseCoverBackgroundResources();
@@ -12141,6 +12737,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             volumeHover_ = false;
             volumePopup_.hide();
             hideProgressPopup();
+            hideQueuePopup();
+            hideLikePopup();
             mediaPopupEnabled_ = false;
             mediaPopup.setEnabled(false);
             reconcileWindowVisibility();
@@ -12402,6 +13000,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
         inlineControlHover_ = -1;
         volumePopup_.onAnchorLeave();
         progressPopup_.onAnchorLeave();
+        queuePopup_.onAnchorLeave();
+        likePopup_.onAnchorLeave();
         mediaPopup.onAnchorLeave();
         syncPausedContent();
         requestFrameAndFlush();
@@ -12495,6 +13095,16 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 pinnedInlineControlsConfigured() &&
                 !pinnedInlineControlsLayout().visible[kInlineProgressControl]) {
                 hideProgressPopup();
+            }
+            if (queueHover_ && !isExpandedView() && !isVerticalTaskbar() &&
+                pinnedInlineControlsConfigured() &&
+                !pinnedInlineControlsLayout().visible[kInlineQueueControl]) {
+                hideQueuePopup();
+            }
+            if (likeHover_ && !isExpandedView() && !isVerticalTaskbar() &&
+                pinnedInlineControlsConfigured() &&
+                !pinnedInlineControlsLayout().visible[kInlineLikeControl]) {
+                hideLikePopup();
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         case WM_SHOWWINDOW:
@@ -12651,6 +13261,7 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 resourcePanel_.triggerTransientLabels(monotonicNowMs());
             bool wasOver = mouseOver_;
             mouseOver_ = true;
+            const bool pausedRelayed = syncPausedContent();
             if (mediaPopupEnabledForScene()) {
                 // 灵动岛完全展开后才允许展开媒体卡片。
                 if (mediaPopupBlockedAt(mouseX, mouseY))
@@ -12658,8 +13269,9 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 else
                     mediaPopup.onAnchorEnter();
             }
-            if (!wasOver || wasOverVerticalResource != verticalResourceHovered_ ||
-                triggeredResourceLabels)
+            if (!pausedRelayed &&
+                (!wasOver || wasOverVerticalResource != verticalResourceHovered_ ||
+                 triggeredResourceLabels))
                 requestFrameAndFlush();
             trackMouseLeave();
             const int immersiveHover = isExpandedView() ? hitImmersiveControl(mouseX, mouseY) : -1;
@@ -12688,6 +13300,12 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                                   kImmersiveControlVolume;
             const bool progHover = isExpandedView() ? (immersiveHover == kImmersiveControlProgress)
                                                     : (inlineHover == kInlineProgressControl);
+            const bool queueBtnHover = isExpandedView()
+                                           ? (immersiveHover == kImmersiveControlQueue)
+                                           : (inlineHover == kInlineQueueControl);
+            const bool likeBtnHover = isExpandedView()
+                                          ? (immersiveHover == kImmersiveControlLike)
+                                          : (inlineHover == kInlineLikeControl);
             if (inlineHover != inlineControlHover_) {
                 inlineControlHover_ = inlineHover;
                 requestFrameAndFlush();
@@ -12702,9 +13320,25 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 if (!progHover)
                     progressPopup_.onAnchorLeave();
             }
+            if (queueBtnHover != queueHover_) {
+                queueHover_ = queueBtnHover;
+                if (queueBtnHover)
+                    queuePopup_.onAnchorEnter();
+                else
+                    queuePopup_.onAnchorLeave();
+            }
+            if (likeBtnHover != likeHover_) {
+                likeHover_ = likeBtnHover;
+                if (likeBtnHover)
+                    likePopup_.onAnchorEnter();
+                else
+                    likePopup_.onAnchorLeave();
+            }
             if (volHover && volumeControlAvailable() && immersiveYieldAllowedState()) {
                 if (inPinnedControls)
                     mediaPopup.hideImmediate();
+                hideQueuePopup();
+                hideLikePopup();
                 hideProgressPopup();
                 volumePopup_.onAnchorEnter();
                 volumePopup_.showNear(volumeButtonScreenRect(), isVerticalTaskbar(),
@@ -12713,6 +13347,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             if (progHover && inlineProgressAvailable() && immersiveYieldAllowedState()) {
                 if (inPinnedControls)
                     mediaPopup.hideImmediate();
+                hideQueuePopup();
+                hideLikePopup();
                 volumeHover_ = false;
                 volumePopup_.onAnchorLeave();
                 volumePopup_.hide();
@@ -12721,7 +13357,6 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 progressPopup_.showNear(progressButtonScreenRect(), isVerticalTaskbar(),
                                         verticalPopupOnRight());
             }
-            syncPausedContent();
             return 0;
         }
         case WM_MOUSELEAVE:
@@ -12981,10 +13616,33 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             // 循环按钮点击后先记下期望模式，等回读结果出来再显示提示词。
             if (btn == static_cast<int>(MediaControl::Repeat))
                 armRepeatHint(SmtcSnapshot::nextPlayMode(media.repeatMode));
+            if (btn == kInlineLikeControl) {
+                if (media.canLike) {
+                    if (likeTargets_ && likeTargets_->size() > 1) {
+                        toggleLikePopupAt(likeButtonScreenRect());
+                    } else if (onControl) {
+                        hideLikePopup();
+                        hideQueuePopup();
+                        hideProgressPopup();
+                        volumeHover_ = false;
+                        volumePopup_.onAnchorLeave();
+                        volumePopup_.hide();
+                        onControl(MediaControl::ToggleLike, media.sessionGeneration, 0);
+                    }
+                }
+                return 0;
+            }
+            if (btn == kInlineQueueControl) {
+                if (media.canShowQueue)
+                    toggleQueuePopupAt(queueButtonScreenRect());
+                return 0;
+            }
             if (btn == kInlineProgressControl) {
                 if (inlineProgressAvailable()) {
                     if (pointInPinnedControlsZone(mx, my))
                         mediaPopup.hideImmediate();
+                    hideQueuePopup();
+                    hideLikePopup();
                     volumeHover_ = false;
                     volumePopup_.onAnchorLeave();
                     volumePopup_.hide();
@@ -13001,6 +13659,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
                 if (volumeControlAvailable()) {
                     if (pointInPinnedControlsZone(mx, my))
                         mediaPopup.hideImmediate();
+                    hideQueuePopup();
+                    hideLikePopup();
                     hideProgressPopup();
                     trackMouseLeave();
                     volumeHover_ = true;
@@ -13125,6 +13785,8 @@ struct TaskbarHost::Impl : std::enable_shared_from_this<TaskbarHost::Impl> {
             drag_.end();
             volumePopup_.destroy();
             progressPopup_.destroy();
+            queuePopup_.destroy();
+            likePopup_.destroy();
             petBubble_.destroy();
             mediaPopup.destroy();
             releaseAll();
@@ -13259,6 +13921,37 @@ void TaskbarHost::setControlCallback(std::function<void(MediaControl, uint64_t, 
     thread_->invoke([=, this]() mutable {
         impl_->onControl = cb;
         impl_->mediaPopup.setControlCallback(std::move(cb));
+    });
+}
+
+void TaskbarHost::setQueue(std::shared_ptr<const MediaQueueState> queue) {
+    thread_->invoke([=, this]() mutable {
+        impl_->queueState_ = queue;
+        impl_->syncQueuePopup();
+        impl_->mediaPopup.setQueue(std::move(queue));
+    });
+}
+
+void TaskbarHost::setLikeTargets(std::shared_ptr<const MediaLikeTargets> targets) {
+    thread_->invoke([=, this]() mutable {
+        impl_->likeTargets_ = targets;
+        impl_->syncLikePopup();
+        if (!impl_->likeTargets_ || impl_->likeTargets_->size() <= 1)
+            impl_->hideLikePopup();
+        impl_->mediaPopup.setLikeTargets(std::move(targets));
+    });
+}
+
+void TaskbarHost::openQueuePopup() {
+    thread_->invoke([this]() {
+        if (impl_->media.canShowQueue)
+            impl_->toggleQueuePopupAt(impl_->queueButtonScreenRect());
+    });
+}
+
+void TaskbarHost::openQueuePopupAt(POINT screenPt) {
+    thread_->invoke([this, screenPt]() {
+        impl_->openQueuePopupAtPoint(screenPt);
     });
 }
 

@@ -15,7 +15,7 @@ enum class PlaybackStatus { Stopped, Playing, Paused, Other };
 // Generic：白名单外任意 SMTC 会话的兜底类型，走通用采样与元数据歌词路径。
 // KuGou：酷狗音乐不上报 SMTC 进度，安装进度插件后由插件补齐时间线；歌词与缓存键沿用 Generic。
 // Generic 必须保持为最后一项，IPC 以它作为合法取值上界。
-enum class SmtcPlayerType { Unknown, QQMusic, NetEase, Soda, Spotify, SaltPlayer, KuGou, Generic };
+enum class SmtcPlayerType { Unknown, QQMusic, NetEase, Soda, Spotify, SaltPlayer, KuGou, PureMusic, Generic };
 
 // SMTC 统一快照：锚点进度 + 本机时间，渲染侧据此插值
 struct SmtcSnapshot {
@@ -50,6 +50,19 @@ struct SmtcSnapshot {
     // 原始 SMTC 循环维度：0 关闭、1 单曲循环、2 列表循环（AutoRepeatMode）。
     int repeatMode = 0;
     bool shuffle = false; // 随机播放是独立开关（IsShuffleActive），不在 AutoRepeatMode 里
+    // 开放本机 WebSocket 扩展协议增强字段（仅在对应会话已连接时由应用层合入，不经 SMTC IPC 传输）。
+    bool wsEnhanced = false;
+    std::wstring wsTrackId;
+    std::wstring wsSource; // "qq" / "kugou" / "netease" 等
+    std::wstring wsRawId;
+    int64_t wsSongId = 0;
+    double playbackRate = 1.0;
+    bool canLike = false;
+    bool isLiked = false;
+    bool canPlatformLike = false;
+    bool platformLiked = false;
+    uint64_t wsLikeTargetsVersion = 0;
+    bool canQueue = false;
     // 合并成用户视角的四种播放模式：0 顺序、1 列表循环、2 单曲循环、3 随机播放。
     int playMode() const {
         if (shuffle)
@@ -75,7 +88,15 @@ struct SmtcSnapshot {
                canPrev == other.canPrev && canPlayPause == other.canPlayPause &&
                canNext == other.canNext && canSeek == other.canSeek &&
                canRepeat == other.canRepeat && canSwitchSource == other.canSwitchSource &&
-               repeatMode == other.repeatMode && shuffle == other.shuffle;
+               repeatMode == other.repeatMode && shuffle == other.shuffle &&
+               wsEnhanced == other.wsEnhanced && wsTrackId == other.wsTrackId &&
+               wsSource == other.wsSource && wsRawId == other.wsRawId &&
+               wsSongId == other.wsSongId && playbackRate == other.playbackRate &&
+               canLike == other.canLike && isLiked == other.isLiked &&
+               canPlatformLike == other.canPlatformLike &&
+               platformLiked == other.platformLiked &&
+               wsLikeTargetsVersion == other.wsLikeTargetsVersion &&
+               canQueue == other.canQueue;
     }
 };
 

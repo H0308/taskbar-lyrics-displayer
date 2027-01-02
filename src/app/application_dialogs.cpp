@@ -69,7 +69,7 @@ void App::addIdleApp(const std::wstring& path) {
     runtime_log::writef(L"[action][idle-entry] app-added path=%s", path.c_str());
     saveSettings();
     refreshSettingsDialog();
-    publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+    publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
 }
 
 void App::editIdleApp(int index) {
@@ -99,7 +99,7 @@ void App::editIdleApp(int index) {
                             app.name.c_str());
         saveSettings();
         refreshSettingsDialog();
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     });
     idleAppNameDialog = std::move(dialog);
     idleAppNameDialog->show();
@@ -126,7 +126,7 @@ void App::editIdleWelcome() {
         runtime_log::writef(L"[action][idle-quote] custom-welcome len=%llu",
                             static_cast<unsigned long long>(normalized.size()));
         saveSettings();
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     });
     idleWelcomeDialog = std::move(dialog);
     idleWelcomeDialog->show();
@@ -140,7 +140,7 @@ void App::removeIdleApp(int index) {
     settings_.idleApps_.erase(settings_.idleApps_.begin() + index);
     saveSettings();
     refreshSettingsDialog();
-    publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+    publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
 }
 
 void App::reorderIdleApps(int fromIndex, int toIndex) {
@@ -161,7 +161,7 @@ void App::reorderIdleApps(int fromIndex, int toIndex) {
                         toIndex, path.c_str());
     saveSettings();
     refreshSettingsDialog();
-    publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+    publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
 }
 
 void App::pickIdleApp() {
@@ -577,8 +577,9 @@ void App::showAddPlayerRuleMenu(PlayerRuleList list) {
         return;
 
     constexpr SmtcPlayerType kBuiltinPlayers[] = {
-        SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase, SmtcPlayerType::Soda,
+        SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase,    SmtcPlayerType::Soda,
         SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou,
+        SmtcPlayerType::PureMusic,
     };
     auto builtinAlreadyAdded = [&](SmtcPlayerType player) {
         const auto* def = player_source::find(player);
@@ -717,8 +718,9 @@ void App::showAddPlayerRuleMenu(PlayerRuleList list) {
             return;
         }
         constexpr SmtcPlayerType kBuiltins[] = {
-            SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase, SmtcPlayerType::Soda,
+            SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase,    SmtcPlayerType::Soda,
             SmtcPlayerType::Spotify, SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou,
+            SmtcPlayerType::PureMusic,
         };
         if (cmd >= kCmdBuiltinBase &&
             cmd < kCmdBuiltinBase + static_cast<int>(std::size(kBuiltins))) {
@@ -916,7 +918,7 @@ void App::showManualSearch(HINSTANCE inst) {
         manualSearchDialog->show();
         return;
     }
-    const SmtcSnapshot manualTarget = monitor.snapshot();
+    const SmtcSnapshot manualTarget = effectiveSnapshot();
     const std::wstring targetNeteaseSongId =
         manualTarget.player == SmtcPlayerType::NetEase ? manualTarget.neteaseSongId : L"";
     manualSearchTrackKey = playback_.state().currentKey;
@@ -946,15 +948,18 @@ void App::showManualSearch(HINSTANCE inst) {
         return;
     }
     manualSearchDialog->setApplyCallback([this](LyricResult result) {
-        SmtcSnapshot snap = monitor.snapshot();
+        SmtcSnapshot snap = effectiveSnapshot();
         if (manualSearchTrackKey.empty() || !snap.sessionAlive || snap.title.empty() ||
             playback_.state().currentKey != manualSearchTrackKey ||
             !playback_.matchesCurrentTrack(snap))
             return;
 
+        const std::wstring keyOverride =
+            snap.player == SmtcPlayerType::PureMusic && snap.wsEnhanced ? manualSearchTrackKey
+                                                                        : std::wstring{};
         playback_.lyricProvider().setManualOverride(
             snap.title, snap.artist, snap.timelineStale ? 0 : snap.durationMs,
-            result.lines, result.info, snap.player, snap.album);
+            result.lines, result.info, snap.player, snap.album, keyOverride);
         // 手动搜索的歌词默认使用接口辅助歌词，不受「始终使用 AI 翻译」影响；
         // AI 版本由右键菜单「辅助歌词」选择。
         playback_.applyManualLyrics(std::move(result), snap);
@@ -1005,7 +1010,7 @@ void App::showSettingsError(const wchar_t* operation, const std::wstring& messag
 }
 
 void App::showRuntimeLog() {
-    updateRuntimeLogState(monitor.snapshot());
+    updateRuntimeLogState(effectiveSnapshot());
     runtime_log::writef(L"[action][dialog] open=runtime-log");
     if (runtimeLogDialog && !runtimeLogDialog->isOpen())
         runtimeLogDialog.reset();
@@ -1665,7 +1670,7 @@ void App::openDocsPage() const {
 
 OnboardingState App::onboardingState() const {
     OnboardingState value;
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     if (snap.sessionAlive) {
         if (const auto* source = player_source::find(snap.player)) {
             value.playerName = source->displayName;

@@ -102,6 +102,9 @@ constexpr UINT_PTR kTimerAutoUpdateCheck = 12;
 constexpr UINT_PTR kTimerKugouPluginRemove = 13;
 // 启动完成后延后执行一次全量缓存 LRU 巡检，避开冷启动高峰。
 constexpr UINT_PTR kTimerCacheStartupEvict = 14;
+// 扩展协议会话消失超过该防抖窗口后再停用 WS 客户端并回收工作线程。
+constexpr UINT_PTR kTimerWsExtensionDisconnect = 15;
+constexpr UINT kWsExtensionDisconnectMs = 3000;
 constexpr UINT kCacheStartupEvictDelayMs = 20 * 1000;
 constexpr UINT kTaskbarAutoRestoreMs = 1000;
 constexpr UINT kTaskbarDisplayRebuildRetryMs = 500;
@@ -120,6 +123,8 @@ constexpr UINT kCmdPickFont = 105;
 constexpr UINT kCmdExit = 106;
 constexpr UINT kCmdManualSearch = 107;
 constexpr UINT kCmdFontColorEffect = 108;
+constexpr UINT kCmdToggleLike = 109;
+constexpr UINT kCmdOpenQueue = 110;
 constexpr UINT kCmdSpectrum = 111;
 constexpr UINT kCmdAutoStart = 112;
 constexpr UINT kCmdFollowAlbum = 113;
@@ -172,6 +177,7 @@ constexpr int kCmdPlaybackSourceCustom = kCmdPlaybackSourceLatest + 1;
 constexpr int kCmdPlaybackSourceBase = kCmdPlaybackSourceCustom + 1;
 constexpr int kCmdAiTranslationStyleBase = 24000;
 constexpr int kCmdManagePlaybackPriority = 24999;
+constexpr int kCmdLikeTargetBase = 25000;
 constexpr int kUpdatePromptReleasePage = 1;
 constexpr int kUpdatePromptDownload = 2;
 constexpr int kUpdatePromptAbout = 3;
@@ -277,7 +283,13 @@ private:
     HWND appMessageHwnd_ = nullptr;
     runtime_log::RuntimeLogger runtimeLogger_;
     SmtcMonitor monitor;
-    PlaybackController playback_{[this] { return monitor.snapshot(); },
+    WsExtensionClient wsExtension_;
+    std::shared_ptr<const WsExtensionSnapshot> lastWsSnapshot_;
+    std::shared_ptr<const MediaQueueState> lastPushedQueue_;
+    std::shared_ptr<const MediaLikeTargets> lastPushedLikeTargets_;
+    bool wsExtensionTokenConfigured_ = false;
+    bool wsExtensionDisconnectArmed_ = false;
+    PlaybackController playback_{[this] { return effectiveSnapshot(); },
                                  [this](const SmtcSnapshot& snap, PresentationUpdate update) {
                                      publishPresentationFrame(snap, update);
                                  },
@@ -286,7 +298,7 @@ private:
     IdleController idle_{
         settings_,
         [this] { saveSettings(); },
-        [this] { publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true}); },
+        [this] { publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true}); },
         [this] { refreshSettingsDialog(); },
         [this] { return monitor.snapshot().sessionAlive; }};
     AppVolumeController appVolume_;           // 当前音乐应用的独立音量（音量合成器中该应用的一格）
@@ -326,6 +338,7 @@ private:
     std::unordered_map<const TaskbarHost*, TaskbarOrientationState> taskbarOrientations_;
     std::vector<TaskbarAnchorSpec> activeTaskbarAnchorMenuSpecs_;
     std::vector<std::wstring> playbackSourceMenuIds_; // 菜单打开期间保留 ID，供原地刷新后的命令定位。
+    std::vector<std::wstring> likeTargetMenuTargets_; // 菜单打开期间保留收藏目标 ID。
     bool taskbarAllowOverlap_ = false;
     bool taskbarNoSpaceClosePending_ = false;
     bool taskbarRebuildPending_ = false;
@@ -356,6 +369,7 @@ private:
     std::unique_ptr<IdleAppNameDialog> idleWelcomeDialog;
     std::unique_ptr<IdleAppNameDialog> tickTickApiTokenDialog;
     std::unique_ptr<IdleAppNameDialog> aiServiceFieldDialog_;
+    std::unique_ptr<IdleAppNameDialog> wsExtensionFieldDialog_;
     std::unique_ptr<SettingsDialog> settingsDialog;
     std::unique_ptr<RuntimeLogDialog> runtimeLogDialog;
     bool songToastCoverWaitArmed_ = false; // 切歌弹窗正在等待封面补齐
@@ -1048,6 +1062,16 @@ private:
     void maybePromptKugouTimelinePlugin(const SmtcSnapshot& snap);
     void revealKugouTimelinePluginSetting();
 
+    SmtcSnapshot effectiveSnapshot() const;
+    bool loadWsExtensionToken(std::wstring& out) const;
+    void syncWsExtensionActive(const SmtcSnapshot& rawSnap);
+    void onWsExtensionStateChanged(std::unique_ptr<WsExtensionUpdate> update);
+    void onWsExtensionDisconnectTimer();
+    void pushWsQueue(const SmtcSnapshot& snap);
+    void pushWsLikeTargets(const SmtcSnapshot& snap);
+    void applyWsExtensionEnabled(bool on);
+    void editWsExtensionField(int field);
+
     void refreshIdleWelcome();
 
     void addIdleApp(const std::wstring& path);
@@ -1178,10 +1202,11 @@ private:
     void previewUpdateNotification(bool useSystemNotification);
     void showUpdateSystemNotification(const std::wstring& latestVersion, bool preview = false);
     // 托盘气泡通知只有一个点击入口，记录最后发出的类型用于分流。
-    enum class TrayNotificationKind { Update, KugouPlugin };
+    enum class TrayNotificationKind { Update, KugouPlugin, WsLikeError };
     TrayNotificationKind trayNotificationKind_ = TrayNotificationKind::Update;
     bool showTrayNotification(TrayNotificationKind kind, const std::wstring& title,
                               const std::wstring& body);
+    void toggleLikeTarget(const std::wstring& target, const wchar_t* sourceTag);
     void showUpdatePrompt(const std::wstring& latestVersion, bool preview = false);
     void onTaskbarPlacementStatus(TaskbarPlacementStatus status);
     void handleTaskbarNoSpace();

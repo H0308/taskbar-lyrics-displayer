@@ -133,6 +133,7 @@ std::wstring manualFileName(const std::wstring& title, const std::wstring& artis
                   static_cast<unsigned long long>(fnv1a64(lyric_detail::toUtf8(key))));
     const wchar_t* prefix = player == SmtcPlayerType::Spotify    ? L"spotify-"
                             : player == SmtcPlayerType::SaltPlayer ? L"saltplayer-"
+                            : player == SmtcPlayerType::PureMusic  ? L"puremusic-"
                             : player_source::usesGenericLyricIdentity(player) ? L"generic-"
                             : player == SmtcPlayerType::Soda       ? L"soda-"
                             : player == SmtcPlayerType::NetEase    ? L"netease-"
@@ -786,7 +787,7 @@ struct LyricProvider::Impl {
             // 只有早期 QQ／网易云保存过无平台前缀的文件；汽水、Spotify、椒盐音乐、酷狗音乐与
             // Generic 从一开始就带前缀，不需要回退到旧命名。
             if (player == SmtcPlayerType::Soda || player == SmtcPlayerType::Spotify ||
-                player == SmtcPlayerType::SaltPlayer ||
+                player == SmtcPlayerType::SaltPlayer || player == SmtcPlayerType::PureMusic ||
                 player_source::usesGenericLyricIdentity(player))
                 return false;
             // 兼容改名前已经存在的无前缀文件；新保存的文件只使用带前缀路径。
@@ -1386,7 +1387,8 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
     // QQ 键。酷狗音乐沿用 Generic 曲目键，只在播放器规则匹配时按酷狗音乐识别。
     const bool sampled = source == RequestSource::Spotify ||
                          source == RequestSource::SaltPlayer ||
-                         source == RequestSource::KuGou || source == RequestSource::Generic;
+                         source == RequestSource::KuGou || source == RequestSource::PureMusic ||
+                         source == RequestSource::Generic;
     const OrderPreference effectiveOrder =
         order != OrderPreference::Default       ? order
         : source == RequestSource::PreferOnline ? OrderPreference::PreferOnline
@@ -1396,6 +1398,7 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
         source == RequestSource::SaltPlayer ? SmtcPlayerType::SaltPlayer
         : source == RequestSource::Spotify  ? SmtcPlayerType::Spotify
         : source == RequestSource::KuGou    ? SmtcPlayerType::KuGou
+        : source == RequestSource::PureMusic ? SmtcPlayerType::PureMusic
         : source == RequestSource::Generic  ? SmtcPlayerType::Generic
                                             : SmtcPlayerType::QQMusic;
     const std::wstring key =
@@ -1403,9 +1406,11 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
             ? makeSaltPlayerKey(title, artist, album, durationMs)
             : source == RequestSource::Spotify
                   ? makeSpotifyKey(title, artist, album, durationMs)
-                  : source == RequestSource::KuGou || source == RequestSource::Generic
-                        ? makeGenericKey(title, artist, album, durationMs)
-                        : makeKey(title, artist, durationMs);
+                  : source == RequestSource::PureMusic
+                        ? makePureMusicKey(title, artist, album, durationMs)
+                        : source == RequestSource::KuGou || source == RequestSource::Generic
+                              ? makeGenericKey(title, artist, album, durationMs)
+                              : makeKey(title, artist, durationMs);
     const uint64_t gen = ++impl_->generation;
     Impl* impl = impl_.get();
     impl->threads.start([impl, gen, key, title, artist, album, durationMs, cb = std::move(cb),
@@ -1416,6 +1421,7 @@ void LyricProvider::requestAsync(const std::wstring& title, const std::wstring& 
         const wchar_t* requestSource = requestPlayer == SmtcPlayerType::SaltPlayer ? L"SaltPlayer"
                                       : requestPlayer == SmtcPlayerType::Spotify   ? L"Spotify"
                                       : requestPlayer == SmtcPlayerType::KuGou     ? L"KuGou"
+                                      : requestPlayer == SmtcPlayerType::PureMusic ? L"PureMusic"
                                       : requestPlayer == SmtcPlayerType::Generic   ? L"Generic"
                                                                                    : L"QQ";
         const auto player = requestPlayer;
@@ -1700,16 +1706,196 @@ void LyricProvider::requestNeteaseAsync(const std::wstring& songId,
     });
 }
 
+void LyricProvider::requestByPlatformIdAsync(const PlatformTrackRef& ref, ReadyCallback cb,
+                                             OrderPreference order, bool persistOrder,
+                                             const std::wstring& sourceAppUserModelId,
+                                             const LyricQueryHint& hint) {
+    const std::wstring key =
+        !ref.trackKey.empty()
+            ? ref.trackKey
+            : makePureMusicKey(ref.title, ref.artist, ref.album, ref.durationMs);
+    runtime_log::writef(L"[lyric][request][PlatformId] source=\"%ls\" rawId=\"%ls\" songId=%lld "
+                        L"title=\"%ls\" artist=\"%ls\" duration=%lldms",
+                        ref.source.c_str(), ref.rawId.c_str(),
+                        static_cast<long long>(ref.songId), ref.title.c_str(),
+                        ref.artist.c_str(), static_cast<long long>(ref.durationMs));
+    const uint64_t gen = ++impl_->generation;
+    Impl* impl = impl_.get();
+    impl->threads.start([impl, gen, key, ref, cb = std::move(cb), order, persistOrder,
+                         sourceAppUserModelId, hint](const std::atomic<bool>&) mutable {
+        const lyric_detail::LyricRequest request{impl->generation, gen};
+        lyric_detail::RequestDiagnosticsScope diagnostics(cb);
+        const SmtcPlayerType player = SmtcPlayerType::PureMusic;
+        const bool customLocalConfigured =
+            impl->isCustomLocalAllowed(player, sourceAppUserModelId);
+        const uint64_t clearGen =
+            impl->onlineCacheClearGeneration.load(std::memory_order_acquire);
+        LyricResult ready;
+        {
+            std::lock_guard<std::mutex> lk(impl->mtx);
+            if (impl->generation != gen)
+                return;
+            CacheEntry entry;
+            if (impl->manualOverrideGet(key, ref.title, ref.artist, player, entry)) {
+                ready = {true, std::move(entry.lines), std::move(entry.info), false, true};
+                runtime_log::writef(L"[lyric][source=manual][PlatformId] key=\"%ls\"", key.c_str());
+            }
+        }
+        if (!ready.ok && !customLocalConfigured) {
+            CacheEntry entry;
+            if (impl->lookupOnlineCache(key, clearGen, entry)) {
+                ready = {true, std::move(entry.lines), std::move(entry.info)};
+                ready.fromCache = true;
+                runtime_log::writef(L"[lyric][source=online-cache][PlatformId] key=\"%ls\"",
+                                    key.c_str());
+            }
+        }
+        if (ready.ok) {
+            if (impl->generation == gen && cb)
+                cb(std::move(ready));
+            return;
+        }
+
+        if (persistOrder && customLocalConfigured &&
+            (order == OrderPreference::PreferOnline || order == OrderPreference::PreferLocal)) {
+            impl->setCustomLocalOrderOverride(key, ref.title, ref.artist, player,
+                                              order == OrderPreference::PreferOnline);
+        }
+        bool onlineFirst = order == OrderPreference::PreferOnline;
+        if (order == OrderPreference::Default && customLocalConfigured) {
+            onlineFirst = impl->customLocalOrderOnlineFirst(key, ref.title, ref.artist, player);
+        }
+        const bool useLocalLyrics = customLocalConfigured && !onlineFirst;
+
+        std::vector<LyricLine> result;
+        SongInfo info;
+        bool fromCache = false;
+
+        auto loadLocal = [&]() -> bool {
+            if (customLocalConfigured &&
+                impl->lookupCustomLocalLyrics(ref.title, ref.artist, ref.durationMs, result,
+                                              info)) {
+                runtime_log::writef(L"[lyric][source=custom-local][PlatformId] key=\"%ls\" lines=%zu",
+                                    key.c_str(), result.size());
+                return true;
+            }
+            return false;
+        };
+
+        auto loadByPlatformId = [&]() -> bool {
+            if (impl->generation != gen)
+                return false;
+            CacheEntry cached;
+            if (impl->lookupOnlineCache(key, clearGen, cached)) {
+                result = std::move(cached.lines);
+                info = std::move(cached.info);
+                fromCache = true;
+                return true;
+            }
+            bool ok = false;
+            if (ref.source == L"qq" && (ref.songId > 0 || !ref.rawId.empty())) {
+                const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(
+                    curl_easy_init(), curl_easy_cleanup);
+                CURL* curl = handle.get();
+                if (curl && !request.cancelled()) {
+                    const std::string rawIdUtf8 = lyric_detail::toUtf8(ref.rawId);
+                    if (ref.songId > 0) {
+                        ok = lyric_detail::downloadQqQrc(curl, std::to_string(ref.songId), result,
+                                                         &request);
+                    }
+                    if (!ok && !rawIdUtf8.empty() && !request.cancelled()) {
+                        ok = lyric_detail::downloadQqLrc(curl, rawIdUtf8, result, &request);
+                    }
+                    if (ok && !rawIdUtf8.empty() && !request.cancelled()) {
+                        lyric_detail::attachQqSecondary(curl, rawIdUtf8, result, &request);
+                    }
+                    if (ok) {
+                        info.lyricOrigin = LyricOrigin::QqMusic;
+                        info.songmid = ref.rawId;
+                        info.matchedTitle = ref.title;
+                        info.matchedArtist = ref.artist;
+                        info.matchedDurationMs = ref.durationMs;
+                    }
+                }
+                runtime_log::writef(L"[lyric][source=platform-qq] result=%s songId=%lld rawId=\"%ls\" lines=%zu",
+                                    ok ? L"success" : L"failed", static_cast<long long>(ref.songId),
+                                    ref.rawId.c_str(), result.size());
+            } else if (ref.source == L"kugou" && !ref.rawId.empty()) {
+                const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(
+                    curl_easy_init(), curl_easy_cleanup);
+                CURL* curl = handle.get();
+                if (curl && !request.cancelled()) {
+                    ok = lyric_detail::fetchKrcByHash(curl, lyric_detail::toUtf8(ref.rawId),
+                                                      ref.durationMs, result, &request);
+                    if (ok) {
+                        info.lyricOrigin = LyricOrigin::Kugou;
+                        info.matchedTitle = ref.title;
+                        info.matchedArtist = ref.artist;
+                        info.matchedDurationMs = ref.durationMs;
+                    }
+                }
+                runtime_log::writef(L"[lyric][source=platform-kugou] result=%s hash=\"%ls\" lines=%zu",
+                                    ok ? L"success" : L"failed", ref.rawId.c_str(), result.size());
+            } else if (ref.source == L"netease" && !ref.rawId.empty()) {
+                ok = impl->fetchNetease(ref.rawId, result, info);
+                if (ok) {
+                    info.matchedTitle = ref.title;
+                    info.matchedArtist = ref.artist;
+                    info.matchedDurationMs = ref.durationMs;
+                }
+                runtime_log::writef(L"[lyric][source=platform-netease] result=%s id=\"%ls\" lines=%zu",
+                                    ok ? L"success" : L"failed", ref.rawId.c_str(), result.size());
+            }
+            if (!ok && !request.cancelled()) {
+                result.clear();
+                info = SongInfo{};
+                ok = impl->fetchOnlineWithHint(hint, ref.title, ref.artist, ref.album,
+                                               ref.durationMs, result, info, player, request);
+            }
+            return ok;
+        };
+
+        bool localHit = false;
+        bool ok = false;
+        if (useLocalLyrics) {
+            localHit = loadLocal();
+            ok = localHit;
+            if (!localHit)
+                ok = loadByPlatformId();
+        } else {
+            ok = loadByPlatformId();
+            if (!ok && onlineFirst && customLocalConfigured) {
+                std::lock_guard<std::mutex> lk(impl->mtx);
+                if (impl->generation != gen)
+                    return;
+                result.clear();
+                info = SongInfo{};
+                localHit = loadLocal();
+                ok = localHit;
+            }
+        }
+        if (impl->generation != gen)
+            return;
+        if (ok && !localHit && !fromCache)
+            impl->storeOnlineCache(key, clearGen, CacheEntry{result, info});
+        if (impl->generation == gen && cb)
+            cb(LyricResult{ok, std::move(result), std::move(info), localHit, false, fromCache});
+    });
+}
+
 void LyricProvider::requestOnlineQueryAsync(SmtcPlayerType player, const std::wstring& title,
                                             const std::wstring& artist,
                                             const std::wstring& album, int64_t durationMs,
                                             const std::wstring& neteaseSongId,
                                             const std::wstring& queryTitle,
-                                            const std::wstring& queryArtist, ReadyCallback cb) {
+                                            const std::wstring& queryArtist, ReadyCallback cb,
+                                            const std::wstring& trackKeyOverride) {
     // 与各播放器首次请求使用的缓存键保持一致，重载歌词时可直接命中重试结果。
     const std::wstring key =
-        player == SmtcPlayerType::SaltPlayer ? makeSaltPlayerKey(title, artist, album, durationMs)
-        : player == SmtcPlayerType::Spotify  ? makeSpotifyKey(title, artist, album, durationMs)
+        !trackKeyOverride.empty()              ? trackKeyOverride
+        : player == SmtcPlayerType::SaltPlayer ? makeSaltPlayerKey(title, artist, album, durationMs)
+        : player == SmtcPlayerType::Spotify    ? makeSpotifyKey(title, artist, album, durationMs)
+        : player == SmtcPlayerType::PureMusic  ? makePureMusicKey(title, artist, album, durationMs)
         : player_source::usesGenericLyricIdentity(player)
             ? makeGenericKey(title, artist, album, durationMs)
         : player == SmtcPlayerType::NetEase
@@ -1765,6 +1951,12 @@ std::wstring LyricProvider::makeSaltPlayerKey(const std::wstring& title,
                                               const std::wstring& artist,
                                               const std::wstring& album, int64_t durationMs) {
     return L"saltplayer|" + makeKey(title, artist, durationMs) + L'|' + album;
+}
+
+std::wstring LyricProvider::makePureMusicKey(const std::wstring& title,
+                                             const std::wstring& artist,
+                                             const std::wstring& album, int64_t durationMs) {
+    return L"puremusic|" + makeKey(title, artist, durationMs) + L'|' + album;
 }
 
 std::wstring LyricProvider::makeGenericKey(const std::wstring& title,
@@ -2254,12 +2446,17 @@ void LyricProvider::requestSodaAsync(const std::wstring& title, const std::wstri
 void LyricProvider::setManualOverride(const std::wstring& title, const std::wstring& artist,
                                       int64_t durationMs, std::vector<LyricLine> lines,
                                       SongInfo info, SmtcPlayerType player,
-                                      const std::wstring& album) {
+                                      const std::wstring& album,
+                                      const std::wstring& trackKeyOverride) {
     std::lock_guard<std::mutex> lk(impl_->mtx);
     const std::wstring key =
-        player == SmtcPlayerType::SaltPlayer
-            ? makeSaltPlayerKey(title, artist, album, durationMs)
-            : player == SmtcPlayerType::Spotify ? makeSpotifyKey(title, artist, album, durationMs)
+        !trackKeyOverride.empty()
+            ? trackKeyOverride
+            : player == SmtcPlayerType::SaltPlayer
+                  ? makeSaltPlayerKey(title, artist, album, durationMs)
+                  : player == SmtcPlayerType::Spotify ? makeSpotifyKey(title, artist, album, durationMs)
+                  : player == SmtcPlayerType::PureMusic
+                        ? makePureMusicKey(title, artist, album, durationMs)
             : player_source::usesGenericLyricIdentity(player)
                 ? makeGenericKey(title, artist, album, durationMs)
             : player == SmtcPlayerType::NetEase ? L"netease|" + info.neteaseSongId

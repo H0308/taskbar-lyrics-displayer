@@ -7,18 +7,23 @@ struct PinnedTierSpec {
     PinnedInlineTier tier;
     float radius = 0.0f;
     float spacing = 0.0f;
+    float likeGap = 0.0f;
     float repeatGap = 0.0f;
     float progressGap = 0.0f;
+    float queueGap = 0.0f;
     float volumeGap = 0.0f;
     float span = 0.0f;
     float slotWidth = 0.0f;
+    bool includeLike = false;
     bool includeRepeat = false;
     bool includeProgress = false;
+    bool includeQueue = false;
     bool includeVolume = false;
 };
 
 PinnedTierSpec buildPinnedTierSpec(PinnedInlineTier tier, float heightDip, bool canRepeat,
-                                   float lyricFontSize, bool canSwitchSource, bool canSeek) {
+                                   float lyricFontSize, bool canSwitchSource, bool canSeek,
+                                   bool canLike, bool canShowQueue) {
     PinnedTierSpec spec{};
     spec.tier = tier;
     if (heightDip <= 0.0f || tier == PinnedInlineTier::FallbackHover)
@@ -40,18 +45,29 @@ PinnedTierSpec buildPinnedTierSpec(PinnedInlineTier tier, float heightDip, bool 
         spec.spacing = spec.radius * 2.20f;
         constexpr float sidePad = 6.0f;
         spec.includeVolume = true;
+        spec.includeLike = canLike;
         spec.includeRepeat = canRepeat;
         spec.includeProgress = canSeek;
+        spec.includeQueue = canShowQueue;
         spec.span = 2.0f * spec.spacing;
+        if (canLike) {
+            spec.likeGap = spec.spacing + spec.radius * 0.12f;
+            spec.span += spec.likeGap;
+        }
         if (canRepeat) {
-            spec.repeatGap = spec.spacing + spec.radius * 0.12f;
+            spec.repeatGap = spec.spacing + (canLike ? 0.0f : spec.radius * 0.12f);
             spec.span += spec.repeatGap;
         }
         if (canSeek) {
             spec.progressGap = spec.spacing + spec.radius * 0.14f;
             spec.span += spec.progressGap;
         }
-        spec.volumeGap = spec.spacing + spec.radius * ((canRepeat || canSeek) ? 0.22f : 0.26f);
+        if (canShowQueue) {
+            spec.queueGap = spec.spacing + (canSeek ? 0.0f : spec.radius * 0.14f);
+            spec.span += spec.queueGap;
+        }
+        spec.volumeGap =
+            spec.spacing + spec.radius * ((canLike || canRepeat || canSeek || canShowQueue) ? 0.14f : 0.26f);
         spec.span += spec.volumeGap;
         finish(spec, sidePad);
         return spec;
@@ -64,18 +80,29 @@ PinnedTierSpec buildPinnedTierSpec(PinnedInlineTier tier, float heightDip, bool 
     if (tier == PinnedInlineTier::CompactFull) {
         spec.spacing = spec.radius * 2.05f;
         spec.includeVolume = true;
+        spec.includeLike = canLike;
         spec.includeRepeat = canRepeat;
         spec.includeProgress = canSeek;
+        spec.includeQueue = canShowQueue;
         spec.span = 2.0f * spec.spacing;
+        if (canLike) {
+            spec.likeGap = spec.spacing + spec.radius * 0.10f;
+            spec.span += spec.likeGap;
+        }
         if (canRepeat) {
-            spec.repeatGap = spec.spacing + spec.radius * 0.10f;
+            spec.repeatGap = spec.spacing + (canLike ? 0.0f : spec.radius * 0.10f);
             spec.span += spec.repeatGap;
         }
         if (canSeek) {
             spec.progressGap = spec.spacing + spec.radius * 0.12f;
             spec.span += spec.progressGap;
         }
-        spec.volumeGap = spec.spacing + spec.radius * ((canRepeat || canSeek) ? 0.20f : 0.24f);
+        if (canShowQueue) {
+            spec.queueGap = spec.spacing + (canSeek ? 0.0f : spec.radius * 0.12f);
+            spec.span += spec.queueGap;
+        }
+        spec.volumeGap =
+            spec.spacing + spec.radius * ((canLike || canRepeat || canSeek || canShowQueue) ? 0.12f : 0.24f);
         spec.span += spec.volumeGap;
         finish(spec, sidePad);
         return spec;
@@ -201,7 +228,8 @@ VerticalControlsMetrics verticalControlsMetrics(float width, bool canSwitchSourc
 } // namespace
 
 float verticalPausedLength(float width, bool albumCoverVisible, bool showControls,
-                           bool canSwitchSource, float resourceHeight, bool canSeek) {
+                           bool canSwitchSource, float resourceHeight, bool canSeek,
+                           bool canLike, bool canShowQueue) {
     // 布局按严格大于判断可用空间，额外留出像素取整的余量。
     constexpr float slack = 2.0f;
     if (!showControls && resourceHeight <= 0.0f)
@@ -210,7 +238,9 @@ float verticalPausedLength(float width, bool albumCoverVisible, bool showControl
                    kTextPadding + slack;
     if (showControls) {
         const auto controls = verticalControlsMetrics(width, canSwitchSource);
-        length += controls.baseHeight + (canSeek ? controls.auxPitch : 0.0f) +
+        const int optionalCount = static_cast<int>(canSeek) + static_cast<int>(canLike) +
+                                  static_cast<int>(canShowQueue);
+        length += controls.baseHeight + optionalCount * controls.auxPitch +
                   2.0f * kVerticalLyricGap;
     }
     if (resourceHeight > 0.0f)
@@ -222,7 +252,7 @@ VerticalLayout verticalLayout(float width, float height, DisplayScene scene, boo
                               bool showControls, bool canSwitchSource, float resourceHeight,
                               bool songInfoVisible, ResourcePlacement resourcePlacement,
                               bool resourceOnly, bool canSeek, float baseLength,
-                              bool lyricVisible) {
+                              bool lyricVisible, bool canLike, bool canShowQueue) {
 
     VerticalLayout layout;
     layout.w = width;
@@ -302,25 +332,56 @@ VerticalLayout verticalLayout(float width, float height, DisplayScene scene, boo
         const float auxPitch = controls.auxPitch;
         const float baseBlockH = controls.baseHeight;
         bool includeProgress = canSeek;
-        float blockH = baseBlockH + (includeProgress ? auxPitch : 0.0f);
-        if (resourceHeight > 0.0f &&
-            resourceContentBottom - layout.lyricY > blockH + 2.0f * kVerticalLyricGap)
-            reserveResourceArea();
-        else if (includeProgress && resourceHeight > 0.0f &&
-                 resourceContentBottom - layout.lyricY > baseBlockH + 2.0f * kVerticalLyricGap) {
-            includeProgress = false;
-            blockH = baseBlockH;
-            reserveResourceArea();
+        bool includeLike = canLike;
+        bool includeQueue = canShowQueue;
+        auto computeBlockH = [&]() {
+            const int optCount = static_cast<int>(includeProgress) +
+                                 static_cast<int>(includeLike) +
+                                 static_cast<int>(includeQueue);
+            return baseBlockH + optCount * auxPitch;
+        };
+        float blockH = computeBlockH();
+        if (resourceHeight > 0.0f) {
+            if (resourceContentBottom - layout.lyricY > blockH + 2.0f * kVerticalLyricGap) {
+                reserveResourceArea();
+            } else {
+                // 空间不足时依次省略队列、红心、进度浮窗按钮，优先保证基础播放控件与歌词区。
+                if (includeQueue && resourceContentBottom - layout.lyricY <= blockH + 2.0f * kVerticalLyricGap) {
+                    includeQueue = false;
+                    blockH = computeBlockH();
+                }
+                if (includeLike && resourceContentBottom - layout.lyricY <= blockH + 2.0f * kVerticalLyricGap) {
+                    includeLike = false;
+                    blockH = computeBlockH();
+                }
+                if (includeProgress && resourceContentBottom - layout.lyricY <= blockH + 2.0f * kVerticalLyricGap) {
+                    includeProgress = false;
+                    blockH = computeBlockH();
+                }
+                if (resourceContentBottom - layout.lyricY > blockH + 2.0f * kVerticalLyricGap)
+                    reserveResourceArea();
+            }
         }
         const float controlsTop = layout.lyricY;
         const float controlsBottom = layout.lyricBottom;
-        float freeSpace = controlsBottom - controlsTop - blockH;
-        if (includeProgress &&
-            (freeSpace < 0.0f || controlsTop + std::max(0.0f, freeSpace) * 0.5f - kVerticalLyricGap <= layout.lyricY)) {
-            includeProgress = false;
-            blockH = baseBlockH;
-            freeSpace = controlsBottom - controlsTop - blockH;
+        auto fitsWithoutResource = [&](float h) {
+            const float freeS = controlsBottom - controlsTop - h;
+            return freeS >= 0.0f &&
+                   controlsTop + freeS * 0.5f - kVerticalLyricGap > layout.lyricY;
+        };
+        if (includeQueue && !fitsWithoutResource(blockH)) {
+            includeQueue = false;
+            blockH = computeBlockH();
         }
+        if (includeLike && !fitsWithoutResource(blockH)) {
+            includeLike = false;
+            blockH = computeBlockH();
+        }
+        if (includeProgress && !fitsWithoutResource(blockH)) {
+            includeProgress = false;
+            blockH = computeBlockH();
+        }
+        const float freeSpace = controlsBottom - controlsTop - blockH;
         const float groupTop = controlsTop + std::max(0.0f, freeSpace) * 0.5f;
         const float firstY = groupTop + layout.controlRadius;
         if (freeSpace >= 0.0f && groupTop - kVerticalLyricGap > layout.lyricY) {
@@ -328,9 +389,19 @@ VerticalLayout verticalLayout(float width, float height, DisplayScene scene, boo
                 layout.controlCenters[i] =
                     D2D1::Point2F(layout.w * 0.5f, firstY + i * transportPitch);
             float auxY = firstY + transportPitch * 2.0f + diameter + volumeGap;
+            if (includeLike) {
+                layout.showLikeControl = true;
+                layout.likeCenter = D2D1::Point2F(layout.w * 0.5f, auxY);
+                auxY += auxPitch;
+            }
             if (includeProgress) {
                 layout.showProgressControl = true;
                 layout.controlCenters[5] = D2D1::Point2F(layout.w * 0.5f, auxY);
+                auxY += auxPitch;
+            }
+            if (includeQueue) {
+                layout.showQueueControl = true;
+                layout.queueCenter = D2D1::Point2F(layout.w * 0.5f, auxY);
                 auxY += auxPitch;
             }
             layout.controlCenters[3] = D2D1::Point2F(layout.w * 0.5f, auxY);
@@ -395,11 +466,12 @@ ExpandedSideLayout expandedSideLayout(float w, bool dock, float resourceWidth) {
 }
 
 float pinnedInlineControlsIdealWidth(float heightDip, bool canRepeat, float lyricFontSize,
-                                     bool canSwitchSource, bool canSeek) {
+                                     bool canSwitchSource, bool canSeek, bool canLike,
+                                     bool canShowQueue) {
     if (heightDip <= 0.0f)
         return 0.0f;
     return buildPinnedTierSpec(PinnedInlineTier::Full, heightDip, canRepeat, lyricFontSize,
-                               canSwitchSource, canSeek)
+                               canSwitchSource, canSeek, canLike, canShowQueue)
         .slotWidth;
 }
 
@@ -436,7 +508,7 @@ PinnedInlineControlsLayout planPinnedInlineControls(const PinnedInlineControlsIn
     for (const auto& candidate : candidates) {
         const PinnedTierSpec spec = buildPinnedTierSpec(
             candidate.tier, input.height, input.canRepeat, input.lyricFontSize,
-            input.canSwitchSource, input.canSeek);
+            input.canSwitchSource, input.canSeek, input.canLike, input.canShowQueue);
         // 预留 1 DIP 浮点与像素取整容差，避免最小安全宽度下误降级。
         if (effW - start - spec.slotWidth + 1.0f >= candidate.minKeep) {
             chosen = spec;
@@ -464,6 +536,11 @@ PinnedInlineControlsLayout planPinnedInlineControls(const PinnedInlineControlsIn
     }
     int previous = 2;
     if (chosen.includeVolume) {
+        if (chosen.includeLike) {
+            result.visible[kInlineLikeControl] = true;
+            result.centerX[kInlineLikeControl] = result.centerX[previous] + chosen.likeGap;
+            previous = kInlineLikeControl;
+        }
         if (chosen.includeRepeat) {
             result.visible[3] = true;
             result.centerX[3] = result.centerX[previous] + chosen.repeatGap;
@@ -474,6 +551,11 @@ PinnedInlineControlsLayout planPinnedInlineControls(const PinnedInlineControlsIn
             result.centerX[kInlineProgressControl] =
                 result.centerX[previous] + chosen.progressGap;
             previous = kInlineProgressControl;
+        }
+        if (chosen.includeQueue) {
+            result.visible[kInlineQueueControl] = true;
+            result.centerX[kInlineQueueControl] = result.centerX[previous] + chosen.queueGap;
+            previous = kInlineQueueControl;
         }
         result.visible[4] = true;
         result.centerX[4] = result.centerX[previous] + chosen.volumeGap;
@@ -488,44 +570,79 @@ PinnedInlineControlsLayout planPinnedInlineControls(const PinnedInlineControlsIn
 }
 
 float inlineHoverControlsIdealWidth(float height, bool canRepeat, bool canSwitchSource,
-                                    bool canSeek) {
+                                    bool canSeek, bool canLike, bool canShowQueue) {
     // 探测宽度足够大时半径只受高度限制，按钮组跨度加两侧半径与边距即所需宽度。
     float centers[kInlineControlCount]{};
     float cy = 0.0f;
     float radius = 0.0f;
     constexpr float probeWidth = 1000.0f;
     layoutInlineHoverControls(0.0f, probeWidth, height, canRepeat, canSwitchSource, centers, cy,
-                              radius, canSeek);
+                              radius, canSeek, canLike, canShowQueue);
     const float last = canSwitchSource ? centers[kInlineSourceControl] : centers[4];
     return last - centers[0] + 2.0f * radius + 2.0f * kInlineHoverMargin;
 }
 
 void layoutInlineHoverControls(float left, float width, float height, bool canRepeat,
                                bool canSwitchSource, float (&centers)[kInlineControlCount],
-                               float& cy, float& radius, bool canSeek) {
-    constexpr float pitch = 2.8f;
+                               float& cy, float& radius, bool canSeek, bool canLike,
+                               bool canShowQueue) {
+    constexpr float maxPitch = 2.8f;
+    constexpr float minPitch = 2.15f;
+    constexpr float minExtraScale = 0.5f;
     constexpr float margin = kInlineHoverMargin;
-    const float repeatExtra = canRepeat ? 0.3f : 0.0f;
-    const float progressExtra = canSeek ? 0.3f : 0.0f;
-    const float volumeExtra = (canRepeat || canSeek) ? 0.4f : 0.9f;
-    const float sourceExtra = canSwitchSource ? 0.3f : 0.0f;
-    const int gaps = 3 + static_cast<int>(canRepeat) + static_cast<int>(canSeek) +
+    const float rawStateExtra = (canLike || canRepeat) ? 0.25f : 0.0f;
+    const float rawPopupExtra = (canSeek || canShowQueue) ? 0.25f : 0.0f;
+    const float rawVolumeExtra =
+        (canLike || canRepeat || canSeek || canShowQueue) ? 0.25f : 0.9f;
+    const float rawSourceExtra = canSwitchSource ? 0.3f : 0.0f;
+    const int gaps = 3 + static_cast<int>(canLike) + static_cast<int>(canRepeat) +
+                     static_cast<int>(canSeek) + static_cast<int>(canShowQueue) +
                      static_cast<int>(canSwitchSource);
-    const float span = pitch * gaps + repeatExtra + progressExtra + volumeExtra + sourceExtra;
+    const float baseGroupExtra = rawStateExtra + rawPopupExtra + rawVolumeExtra + rawSourceExtra;
+    const float maxSpan = maxPitch * gaps + baseGroupExtra;
+    const float minSpan = minPitch * gaps + baseGroupExtra * minExtraScale;
+    const float fullRadius = height * 0.26f;
+    const float usableWidth = std::max(0.0f, width - margin * 2.0f);
+    // 空间偏紧时先平滑收紧按钮间距与分组留白，再在达到最小间距后缩小半径，避免图标过小。
+    float tight = 0.0f;
+    if (fullRadius > 0.0f && maxSpan > minSpan && usableWidth < (maxSpan + 2.0f) * fullRadius)
+        tight = std::clamp((maxSpan - (usableWidth / fullRadius - 2.0f)) / (maxSpan - minSpan),
+                           0.0f, 1.0f);
+    const float pitch = maxPitch + (minPitch - maxPitch) * tight;
+    const float extraScale = 1.0f + (minExtraScale - 1.0f) * tight;
+    const float stateExtra = rawStateExtra * extraScale;
+    const float popupExtra = rawPopupExtra * extraScale;
+    const float volumeExtra = rawVolumeExtra * extraScale;
+    const float sourceExtra = rawSourceExtra * extraScale;
+    const float span = pitch * gaps + baseGroupExtra * extraScale;
     cy = height * 0.5f;
-    radius = std::min(height * 0.26f, std::max(0.0f, width - margin * 2.0f) / (span + 2.0f));
+    radius = std::min(fullRadius, usableWidth / (span + 2.0f));
 
     const float start = left + (width - span * radius) * 0.5f;
     for (int i = 0; i < 3; ++i)
         centers[i] = start + i * pitch * radius;
     int previous = 2;
+    bool stateGapApplied = false;
+    if (canLike) {
+        centers[kInlineLikeControl] = centers[previous] + (pitch + stateExtra) * radius;
+        previous = kInlineLikeControl;
+        stateGapApplied = true;
+    }
     if (canRepeat) {
-        centers[3] = centers[previous] + (pitch + repeatExtra) * radius;
+        centers[3] =
+            centers[previous] + (pitch + (stateGapApplied ? 0.0f : stateExtra)) * radius;
         previous = 3;
     }
+    bool popupGapApplied = false;
     if (canSeek) {
-        centers[kInlineProgressControl] = centers[previous] + (pitch + progressExtra) * radius;
+        centers[kInlineProgressControl] = centers[previous] + (pitch + popupExtra) * radius;
         previous = kInlineProgressControl;
+        popupGapApplied = true;
+    }
+    if (canShowQueue) {
+        centers[kInlineQueueControl] =
+            centers[previous] + (pitch + (popupGapApplied ? 0.0f : popupExtra)) * radius;
+        previous = kInlineQueueControl;
     }
     centers[4] = centers[previous] + (pitch + volumeExtra) * radius;
     if (canSwitchSource)

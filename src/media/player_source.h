@@ -34,7 +34,12 @@ constexpr bool showsTrackInfoBeforeLyrics(SmtcPlayerType player) noexcept {
     return player == SmtcPlayerType::QQMusic || player == SmtcPlayerType::NetEase ||
            player == SmtcPlayerType::Soda || player == SmtcPlayerType::Spotify ||
            player == SmtcPlayerType::SaltPlayer || player == SmtcPlayerType::KuGou ||
-           player == SmtcPlayerType::Generic;
+           player == SmtcPlayerType::PureMusic || player == SmtcPlayerType::Generic;
+}
+
+// 开放本机 WebSocket 扩展协议的内置播放器判断；首期仅 PureMusic。
+constexpr bool supportsWsExtension(SmtcPlayerType player) noexcept {
+    return player == SmtcPlayerType::PureMusic;
 }
 
 // Spotify、椒盐音乐、酷狗音乐与 Generic 会话均无原生平台歌词接口：使用带专辑的曲目键、

@@ -219,6 +219,12 @@ struct SettingsState {
     std::vector<SettingsPlaybackPriorityItem> playbackPriorities;
     std::vector<PlayerOpenRule> playerOpenRules;
     std::vector<SettingsPluginInfo> plugins;
+    bool wsExtensionEnabled = true;
+    std::wstring wsExtensionHost;
+    int wsExtensionPort = 28765;
+    bool wsExtensionTokenConfigured = false;
+    bool wsExtensionConnected = false;
+    bool wsExtensionAuthFailed = false;
     std::wstring fontDesc;         // 字体设置提示文字（如 "Microsoft YaHei UI, 16px, 常规"）
     UiFontSource uiFontSource = UiFontSource::Independent;
     std::wstring uiFontDesc;
@@ -400,6 +406,10 @@ struct SettingsActions {
     std::function<void(const std::wstring&, bool)> onPluginEnabled;
     std::function<void(const std::wstring&)> onInstallPlugin;
     std::function<void(const std::wstring&)> onUninstallPlugin;
+    std::function<void(bool)> onWsExtensionEnabled;
+    std::function<void()> onEditWsExtensionHost;
+    std::function<void()> onEditWsExtensionPort;
+    std::function<void()> onEditWsExtensionToken;
 };
 
 // 设置窗口：左侧大类目录 + 右侧该类别的设置项（Windows 设置式布局）。

@@ -103,6 +103,10 @@ public:
     void setAppVolumeCallback(std::function<void(AppVolumeRequest)> cb) override;
     void setAudioMixer(const AudioMixerState& state) override;
     void setOtherAppVolumeCallback(std::function<void(OtherAppVolumeRequest)> cb) override;
+    void setQueue(std::shared_ptr<const MediaQueueState> queue);
+    void setLikeTargets(std::shared_ptr<const MediaLikeTargets> targets);
+    void openQueuePopup();
+    void openQueuePopupAt(POINT screenPt);
     void setSourceOpenCallback(std::function<void(const std::wstring&)> cb);
     void setIdleAppOpenCallback(std::function<void(const std::wstring&)> cb);
     void setIdleTaskOpenCallback(std::function<void(const IdleTaskInfo&)> cb);

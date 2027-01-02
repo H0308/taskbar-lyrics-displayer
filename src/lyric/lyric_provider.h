@@ -83,6 +83,18 @@ struct LyricQueryHint {
     std::wstring artist;
 };
 
+// 开放本机扩展协议提供的平台级曲目引用，供按平台歌曲 ID 直取原生逐字歌词。
+struct PlatformTrackRef {
+    std::wstring trackKey; // 非空时用作缓存/覆盖键（如 "puremusic:qq:001234"）
+    std::wstring source;   // "qq" / "kugou" / "netease" 等（小写）
+    std::wstring rawId;    // QQ songmid / 酷狗 hash / 网易云数字 ID
+    int64_t songId = 0;    // QQ 数字歌曲 ID（可选，优先用于 QRC）
+    std::wstring title;
+    std::wstring artist;
+    std::wstring album;
+    int64_t durationMs = 0;
+};
+
 // 自动匹配优先取原生歌词，随后按酷狗、QQ 音乐、LRCLIB 和剩余来源查找。
 class LyricProvider {
 public:
@@ -111,6 +123,7 @@ public:
         Spotify,
         SaltPlayer,
         KuGou,
+        PureMusic,
         Generic
     };
 
@@ -145,13 +158,21 @@ public:
                             const std::wstring& sourceAppUserModelId = {},
                             const LyricQueryHint& hint = {});
 
+    // 按平台歌曲 ID 直取原生逐字歌词（QQ QRC / 酷狗 KRC / 网易云 YRC）；
+    // 仍优先尊重手动覆盖、自定义本地目录与在线缓存，失败时回退通用多源搜索。
+    void requestByPlatformIdAsync(const PlatformTrackRef& ref, ReadyCallback cb,
+                                  OrderPreference order = OrderPreference::Default,
+                                  bool persistOrder = false,
+                                  const std::wstring& sourceAppUserModelId = {},
+                                  const LyricQueryHint& hint = {});
+
     // AI 识别歌名后的在线重试：缓存键沿用播放器原始元数据，只用 queryTitle/queryArtist
     // 检索在线来源，不读取手动覆盖和本地歌词。新请求使旧请求取消。
     void requestOnlineQueryAsync(SmtcPlayerType player, const std::wstring& title,
                                  const std::wstring& artist, const std::wstring& album,
                                  int64_t durationMs, const std::wstring& neteaseSongId,
                                  const std::wstring& queryTitle, const std::wstring& queryArtist,
-                                 ReadyCallback cb);
+                                 ReadyCallback cb, const std::wstring& trackKeyOverride = {});
 
     // 仅按当前元数据查询 QQ songmid/albummid，不读取或替换当前歌词。
     void requestQqSongInfoAsync(const std::wstring& title, const std::wstring& artist,
@@ -177,7 +198,8 @@ public:
     // 手动选择按播放源和曲目标识保存。
     void setManualOverride(const std::wstring& title, const std::wstring& artist,
                            int64_t durationMs, std::vector<LyricLine> lines, SongInfo info,
-                           SmtcPlayerType player, const std::wstring& album);
+                           SmtcPlayerType player, const std::wstring& album,
+                           const std::wstring& trackKeyOverride = {});
 
     // 设置手动歌词的持久化目录；每首歌保存为独立文件，请求歌词时按 key 查找对应文件
     void setManualOverrideDir(const std::wstring& dir);
@@ -226,6 +248,8 @@ public:
     // 椒盐音乐的曲目身份：同样带上专辑，避免同专辑不同版本的封面互相覆盖
     static std::wstring makeSaltPlayerKey(const std::wstring& title, const std::wstring& artist,
                                           const std::wstring& album, int64_t durationMs);
+    static std::wstring makePureMusicKey(const std::wstring& title, const std::wstring& artist,
+                                         const std::wstring& album, int64_t durationMs);
     // 通用 SMTC 曲目身份：与 QQ 键隔离，携带专辑区分不同版本
     static std::wstring makeGenericKey(const std::wstring& title, const std::wstring& artist,
                                        const std::wstring& album, int64_t durationMs);

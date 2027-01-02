@@ -192,6 +192,8 @@ std::string smtcPlayerName(SmtcPlayerType player) {
         return "SaltPlayer";
     case SmtcPlayerType::KuGou:
         return "KuGou";
+    case SmtcPlayerType::PureMusic:
+        return "PureMusic";
     case SmtcPlayerType::Generic:
         return "Generic";
     default:
@@ -565,7 +567,7 @@ void App::onDiagnosticExportPathReady(std::unique_ptr<DiagnosticExportPathPayloa
 
     // 1. 主线程快速采集无阻塞快照（绝不通过 UiThread::invoke 等待任务栏显示线程，
     //    也绝不调用 RuntimeLogger::flushSync）。
-    updateRuntimeLogState(monitor.snapshot());
+    updateRuntimeLogState(effectiveSnapshot());
     const auto logSnap = runtimeLogger_.snapshot();
     const auto smtcSnap = monitor.snapshot();
     const auto smtcSelection = monitor.sourceSelection();

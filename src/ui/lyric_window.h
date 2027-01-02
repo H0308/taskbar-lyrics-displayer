@@ -19,7 +19,8 @@
 
 // 底部控制条操作
 enum class MediaControl { Prev = 0, PlayPause = 1, Next = 2, Repeat = 3,
-                          NextSource = 5, PreviousSource = 6, Seek };
+                          NextSource = 5, PreviousSource = 6, Seek, ToggleLike,
+                          ToggleLikeTarget, PlayAtIndex };
 
 // 悬浮媒体卡片的背景材质
 
@@ -41,6 +42,9 @@ struct OverlayMediaInfo {
     bool canSeek = false;
     bool canRepeat = false;
     bool canSwitchSource = false;
+    bool canLike = false;
+    bool isLiked = false;
+    bool canShowQueue = false;
     int repeatMode = 0;   // 播放模式：0 顺序播放、1 列表循环、2 单曲循环、3 随机播放
     bool playing = false;
 };
@@ -58,6 +62,34 @@ struct MediaPopupLyricLine {
     std::wstring text;
     bool operator==(const MediaPopupLyricLine&) const = default;
 };
+
+// 媒体卡片播放队列面板的精简按值项（不持有播放器或网络对象）。
+struct MediaQueueItem {
+    std::wstring id;
+    std::wstring title;
+    std::wstring artist;
+    std::wstring source;
+    int64_t durationMs = 0;
+    bool isLiked = false;
+    bool platformLiked = false;
+    bool operator==(const MediaQueueItem&) const = default;
+};
+
+struct MediaQueueState {
+    std::vector<MediaQueueItem> items;
+    int currentIndex = -1;
+    bool operator==(const MediaQueueState&) const = default;
+};
+
+struct MediaLikeTarget {
+    std::wstring target;
+    std::wstring label;
+    bool available = true;
+    bool isLiked = false;
+    std::wstring reason;
+    bool operator==(const MediaLikeTarget&) const = default;
+};
+using MediaLikeTargets = std::vector<MediaLikeTarget>;
 
 // 频谱属于高频展示数据，不进入完整展示帧；TaskbarHost 与 AudioSpectrum 共用 12 段。
 constexpr int kPresentationSpectrumBands = 12;

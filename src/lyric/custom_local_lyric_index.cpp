@@ -822,6 +822,7 @@ std::filesystem::path customLocalOrderPath(const std::wstring& orderDir, const s
                   static_cast<unsigned long long>(fnv1a64(toUtf8(key))));
     const wchar_t* prefix = player == SmtcPlayerType::Spotify      ? L"spotify-"
                             : player == SmtcPlayerType::SaltPlayer ? L"saltplayer-"
+                            : player == SmtcPlayerType::PureMusic  ? L"puremusic-"
                             : player_source::usesGenericLyricIdentity(player) ? L"generic-"
                             : player == SmtcPlayerType::Soda       ? L"soda-"
                             : player == SmtcPlayerType::NetEase    ? L"netease-"
@@ -892,6 +893,8 @@ std::wstring builtinPlayerRuleSourceId(SmtcPlayerType player) {
         return L"builtin:saltplayer";
     case SmtcPlayerType::KuGou:
         return L"builtin:kugou";
+    case SmtcPlayerType::PureMusic:
+        return L"builtin:puremusic";
     default:
         return {};
     }
@@ -910,6 +913,8 @@ SmtcPlayerType parseBuiltinPlayerRuleSourceId(const std::wstring& sourceId) {
         return SmtcPlayerType::SaltPlayer;
     if (_wcsicmp(sourceId.c_str(), L"builtin:kugou") == 0)
         return SmtcPlayerType::KuGou;
+    if (_wcsicmp(sourceId.c_str(), L"builtin:puremusic") == 0)
+        return SmtcPlayerType::PureMusic;
     return SmtcPlayerType::Unknown;
 }
 

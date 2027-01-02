@@ -408,6 +408,25 @@ void SettingsSections::handleCommand(int id, int option) {
         if (actions.onGenericSmtcFilterMode)
             actions.onGenericSmtcFilterMode(state.genericSmtcFilterMode);
         break;
+    case kIdWsExtensionEnabled:
+        row->checked = !row->checked;
+        state.wsExtensionEnabled = row->checked;
+        syncPlayerRows(state);
+        if (actions.onWsExtensionEnabled)
+            actions.onWsExtensionEnabled(row->checked);
+        break;
+    case kIdWsExtensionHost:
+        if (actions.onEditWsExtensionHost)
+            actions.onEditWsExtensionHost();
+        break;
+    case kIdWsExtensionPort:
+        if (actions.onEditWsExtensionPort)
+            actions.onEditWsExtensionPort();
+        break;
+    case kIdWsExtensionToken:
+        if (actions.onEditWsExtensionToken)
+            actions.onEditWsExtensionToken();
+        break;
     case kIdGenericSmtcApps:
         if (option >= 0) {
             if (static_cast<size_t>(option) < state.genericSmtcRules.size() &&

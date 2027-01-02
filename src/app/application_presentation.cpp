@@ -1,10 +1,18 @@
 #include "app/application_internal.h"
+#include "logging/ui_timing.h"
 #include "media/player_source.h"
 #include "settings/display_rules.h"
 #include <algorithm>
 #include <cstdlib>
 namespace lyrics_app {
 namespace {
+AlbumPalette toAlbumPalette(const std::vector<COLORREF>& colors, COLORREF fallback) noexcept {
+    AlbumPalette palette{};
+    for (size_t i = 0; i < palette.size(); ++i)
+        palette[i] = i < colors.size() ? colors[i] : fallback;
+    return palette;
+}
+
 const wchar_t* onlineLyricSourceName(LyricOrigin origin) {
     switch (origin) {
     case LyricOrigin::QqMusic:
@@ -178,8 +186,205 @@ void App::updateRuntimeLogState(const SmtcSnapshot& snap) {
     runtimeLogger_.setCoverImage(cover, coverSourceDisplayName(coverSource));
 }
 
+SmtcSnapshot App::effectiveSnapshot() const {
+    SmtcSnapshot snap = monitor.snapshot();
+    if (!snap.sessionAlive || !player_source::supportsWsExtension(snap.player) ||
+        !settings_.wsExtensionEnabled_ || !lastWsSnapshot_ || !lastWsSnapshot_->connected)
+        return snap;
+
+    const auto& ws = *lastWsSnapshot_;
+    snap.wsEnhanced = true;
+    snap.playbackRate = ws.playbackRate > 0.0 ? ws.playbackRate : 1.0;
+    snap.canLike = ws.canLike;
+    snap.isLiked = ws.isLiked;
+    snap.canPlatformLike = ws.canPlatformLike;
+    snap.platformLiked = ws.platformLiked;
+    snap.wsLikeTargetsVersion = ws.likeTargetsVersion;
+    snap.canQueue = ws.canQueue;
+    if (ws.hasTrack) {
+        snap.wsTrackId = ws.track.id;
+        snap.wsSource = ws.track.source;
+        snap.wsRawId = ws.track.rawId;
+        snap.wsSongId = ws.track.songId;
+        if (!ws.track.title.empty())
+            snap.title = ws.track.title;
+        if (!ws.track.artist.empty())
+            snap.artist = ws.track.artist;
+        if (!ws.track.album.empty())
+            snap.album = ws.track.album;
+    }
+    snap.status = ws.isPlaying ? PlaybackStatus::Playing : PlaybackStatus::Paused;
+    snap.durationMs = ws.durationMs > 0 ? ws.durationMs : snap.durationMs;
+    const uint64_t nowMono = runtime_log::uiTimeMs();
+    snap.positionMs = ws.interpolatedPositionMs(nowMono);
+    snap.sampledAtMs = nowMono;
+    snap.timelineStale = false;
+    snap.canPrev = true;
+    snap.canPlayPause = true;
+    snap.canNext = true;
+    snap.canSeek = snap.durationMs > 0;
+    snap.canRepeat = true;
+    // 将 WS 播放模式映射到 SmtcSnapshot 原始字段（repeatMode: 0 关 / 1 单曲 / 2 列表）。
+    snap.shuffle = ws.shuffle;
+    snap.repeatMode = ws.repeat == WsRepeatMode::One   ? 1
+                      : ws.repeat == WsRepeatMode::List ? 2
+                                                        : 0;
+    return snap;
+}
+
+void App::syncWsExtensionActive(const SmtcSnapshot& rawSnap) {
+    if (!settings_.wsExtensionEnabled_) {
+        if (wsExtensionDisconnectArmed_ && trayHwnd)
+            KillTimer(trayHwnd, kTimerWsExtensionDisconnect);
+        wsExtensionDisconnectArmed_ = false;
+        wsExtension_.setConfig(false, settings_.wsExtensionHost_,
+                               static_cast<uint16_t>(settings_.wsExtensionPort_), {});
+        return;
+    }
+    bool hasEligibleSession =
+        rawSnap.sessionAlive && player_source::supportsWsExtension(rawSnap.player);
+    if (!hasEligibleSession) {
+        const auto selection = monitor.sourceSelection();
+        for (const auto& src : selection.available) {
+            if (player_source::supportsWsExtension(src.player)) {
+                hasEligibleSession = true;
+                break;
+            }
+        }
+    }
+    if (hasEligibleSession) {
+        if (wsExtensionDisconnectArmed_ && trayHwnd)
+            KillTimer(trayHwnd, kTimerWsExtensionDisconnect);
+        wsExtensionDisconnectArmed_ = false;
+        std::wstring token;
+        wsExtensionTokenConfigured_ = loadWsExtensionToken(token);
+        wsExtension_.setConfig(true, settings_.wsExtensionHost_,
+                               static_cast<uint16_t>(std::clamp(settings_.wsExtensionPort_, 1, 65535)),
+                               std::move(token));
+    } else if (trayHwnd && !wsExtensionDisconnectArmed_ && wsExtension_.isConnected()) {
+        // 会话消失超过 3 秒防抖窗口后再主动断开并回收工作线程。
+        wsExtensionDisconnectArmed_ =
+            SetTimer(trayHwnd, kTimerWsExtensionDisconnect, kWsExtensionDisconnectMs, nullptr) != 0;
+        if (!wsExtensionDisconnectArmed_)
+            wsExtension_.setConfig(false, settings_.wsExtensionHost_,
+                                   static_cast<uint16_t>(settings_.wsExtensionPort_), {});
+    } else if (!wsExtensionDisconnectArmed_) {
+        wsExtension_.setConfig(false, settings_.wsExtensionHost_,
+                               static_cast<uint16_t>(settings_.wsExtensionPort_), {});
+    }
+}
+
+void App::onWsExtensionDisconnectTimer() {
+    if (trayHwnd)
+        KillTimer(trayHwnd, kTimerWsExtensionDisconnect);
+    wsExtensionDisconnectArmed_ = false;
+    const SmtcSnapshot rawSnap = monitor.snapshot();
+    bool hasEligibleSession =
+        rawSnap.sessionAlive && player_source::supportsWsExtension(rawSnap.player);
+    if (!hasEligibleSession) {
+        const auto selection = monitor.sourceSelection();
+        for (const auto& src : selection.available) {
+            if (player_source::supportsWsExtension(src.player)) {
+                hasEligibleSession = true;
+                break;
+            }
+        }
+    }
+    if (!hasEligibleSession)
+        wsExtension_.setConfig(false, settings_.wsExtensionHost_,
+                               static_cast<uint16_t>(settings_.wsExtensionPort_), {});
+}
+
+void App::pushWsQueue(const SmtcSnapshot& snap) {
+    std::shared_ptr<const MediaQueueState> next;
+    if (snap.wsEnhanced && snap.canQueue && lastWsSnapshot_ && lastWsSnapshot_->queue) {
+        auto built = std::make_shared<MediaQueueState>();
+        built->currentIndex = lastWsSnapshot_->currentIndex;
+        built->items.reserve(lastWsSnapshot_->queue->size());
+        for (const auto& item : *lastWsSnapshot_->queue) {
+            MediaQueueItem q;
+            q.id = item.id;
+            q.title = item.title;
+            q.artist = item.artist;
+            q.source = item.source;
+            q.durationMs = item.durationMs;
+            q.isLiked = item.isLiked;
+            q.platformLiked = item.platformLiked;
+            built->items.push_back(std::move(q));
+        }
+        next = std::move(built);
+    }
+    const bool same = next && lastPushedQueue_ ? *next == *lastPushedQueue_
+                                               : next == lastPushedQueue_;
+    if (same)
+        return;
+    lastPushedQueue_ = next;
+    forEachHost([&](TaskbarHost* host) { host->setQueue(next); });
+}
+
+void App::pushWsLikeTargets(const SmtcSnapshot& snap) {
+    auto defaultLabel = [](const std::wstring& target) -> std::wstring {
+        if (target == L"app")
+            return L"本应用 · 我喜欢";
+        if (target == L"qq")
+            return L"QQ 音乐 · 我喜欢";
+        if (target == L"kugou")
+            return L"酷狗音乐 · 我喜欢";
+        if (target == L"netease")
+            return L"网易云音乐 · 我喜欢";
+        return target;
+    };
+    std::shared_ptr<const MediaLikeTargets> next;
+    if (snap.wsEnhanced && snap.canLike && lastWsSnapshot_ && lastWsSnapshot_->connected &&
+        !lastWsSnapshot_->likeTargets.empty()) {
+        auto built = std::make_shared<MediaLikeTargets>();
+        built->reserve(lastWsSnapshot_->likeTargets.size());
+        for (const auto& item : lastWsSnapshot_->likeTargets) {
+            MediaLikeTarget target;
+            target.target = item.target;
+            target.label = item.label.empty() ? defaultLabel(item.target) : item.label;
+            target.available = item.available;
+            target.isLiked = item.isLiked;
+            target.reason = item.reason;
+            built->push_back(std::move(target));
+        }
+        next = std::move(built);
+    }
+    const bool same = next && lastPushedLikeTargets_ ? *next == *lastPushedLikeTargets_
+                                                     : next == lastPushedLikeTargets_;
+    if (same)
+        return;
+    lastPushedLikeTargets_ = next;
+    forEachHost([&](TaskbarHost* host) { host->setLikeTargets(next); });
+}
+
+void App::onWsExtensionStateChanged(std::unique_ptr<WsExtensionUpdate> update) {
+    if (!update || !update->snapshot)
+        return;
+    const bool wasConnected = lastWsSnapshot_ && lastWsSnapshot_->connected;
+    lastWsSnapshot_ = std::move(update->snapshot);
+    const bool isConnected = lastWsSnapshot_->connected;
+    if (update->likeError) {
+        const auto& err = *update->likeError;
+        runtime_log::writef(L"[ws-ext][like-error] target=%s platform=%s track=%s kind=%s msg=%s",
+                            err.target.c_str(), err.platform.c_str(), err.trackId.c_str(),
+                            err.errorKind.c_str(), err.message.c_str());
+        const std::wstring body =
+            err.message.empty() ? std::wstring(L"无法更新收藏状态") : err.message;
+        showTrayNotification(TrayNotificationKind::WsLikeError, L"收藏操作失败", body);
+    }
+    if (wasConnected != isConnected || lastWsSnapshot_->authFailed)
+        refreshSettingsDialog(true);
+    if (!update->stateChanged) {
+        onFrame();
+        return;
+    }
+    onSmtcChanged();
+    refreshMainMenu();
+}
+
 void App::refreshIdleWelcome() {
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     if (settings_.idleTextMode_ != IdleTextMode::Welcome || !idle_.idleTextVisible() ||
         snap.sessionAlive || !settings_.idleCustomWelcome_.empty())
         return;
@@ -270,35 +475,100 @@ void App::publishPresentationFrame(const SmtcSnapshot& snap, PresentationUpdate 
 void App::syncHost(TaskbarHost* host) {
     if (!host)
         return;
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     if (presentation_.frame().frameRevision == 0) {
         preparePresentationFrame(snap, {.lyricsChanged = true});
     }
     applyPresentationFrameToHost(host, snap);
+    if (lastPushedQueue_)
+        host->setQueue(lastPushedQueue_);
+    if (lastPushedLikeTargets_)
+        host->setLikeTargets(lastPushedLikeTargets_);
 }
 
 void App::onControl(MediaControl c, uint64_t sessionGeneration, int64_t positionMs) {
+    const SmtcSnapshot snap = effectiveSnapshot();
+    const bool routeToWs = snap.sessionAlive && player_source::supportsWsExtension(snap.player) &&
+                           snap.wsEnhanced && wsExtension_.isConnected();
     const wchar_t* name = L"unknown";
     switch (c) {
     case MediaControl::Seek:
         name = L"seek";
-        monitor.seek(sessionGeneration, positionMs);
+        if (routeToWs)
+            wsExtension_.sendSeek(positionMs);
+        else
+            monitor.seek(sessionGeneration, positionMs);
         break;
     case MediaControl::Prev:
         name = L"previous";
-        monitor.skipPrevious(sessionGeneration);
+        if (routeToWs)
+            wsExtension_.sendPrev();
+        else
+            monitor.skipPrevious(sessionGeneration);
         break;
     case MediaControl::PlayPause:
         name = L"play-pause";
-        monitor.playPause(sessionGeneration);
+        if (routeToWs)
+            wsExtension_.sendToggle();
+        else
+            monitor.playPause(sessionGeneration);
         break;
     case MediaControl::Next:
         name = L"next";
-        monitor.skipNext(sessionGeneration);
+        if (routeToWs)
+            wsExtension_.sendNext();
+        else
+            monitor.skipNext(sessionGeneration);
         break;
     case MediaControl::Repeat:
         name = L"repeat";
-        monitor.cycleRepeatMode(sessionGeneration);
+        if (routeToWs)
+            wsExtension_.sendSetMode(SmtcSnapshot::nextPlayMode(snap.playMode()));
+        else
+            monitor.cycleRepeatMode(sessionGeneration);
+        break;
+    case MediaControl::ToggleLike:
+        name = L"toggle-like";
+        if (routeToWs) {
+            if (lastWsSnapshot_ && lastWsSnapshot_->connected &&
+                lastWsSnapshot_->likeTargets.size() == 1) {
+                const auto& single = lastWsSnapshot_->likeTargets.front();
+                if (single.available) {
+                    toggleLikeTarget(single.target, L"like-button");
+                } else {
+                    const std::wstring body =
+                        single.reason.empty() ? std::wstring(L"当前无法操作收藏") : single.reason;
+                    runtime_log::writef(L"[ws-ext][like-unavailable] target=%s reason=%s",
+                                        single.target.c_str(), body.c_str());
+                    showTrayNotification(TrayNotificationKind::WsLikeError, L"无法收藏", body);
+                }
+            } else {
+                wsExtension_.sendToggleLike();
+            }
+        }
+        break;
+    case MediaControl::ToggleLikeTarget:
+        name = L"toggle-like-target";
+        if (routeToWs && lastWsSnapshot_ && lastWsSnapshot_->connected) {
+            const int idx = static_cast<int>(positionMs);
+            if (idx >= 0 && static_cast<std::size_t>(idx) < lastWsSnapshot_->likeTargets.size()) {
+                const auto& target = lastWsSnapshot_->likeTargets[static_cast<std::size_t>(idx)];
+                if (target.available) {
+                    toggleLikeTarget(target.target, L"like-popup");
+                } else {
+                    const std::wstring body =
+                        target.reason.empty() ? std::wstring(L"当前无法操作收藏") : target.reason;
+                    runtime_log::writef(L"[ws-ext][like-unavailable] target=%s reason=%s",
+                                        target.target.c_str(), body.c_str());
+                    showTrayNotification(TrayNotificationKind::WsLikeError, L"无法收藏", body);
+                }
+            }
+        }
+        break;
+    case MediaControl::PlayAtIndex:
+        name = L"play-at-index";
+        if (routeToWs)
+            wsExtension_.sendPlayAtIndex(static_cast<int>(positionMs));
         break;
     case MediaControl::NextSource:
         name = L"next-source";
@@ -415,7 +685,9 @@ void App::syncAppVolumeTarget(const SmtcSnapshot& snap) {
 }
 
 void App::onSmtcChanged() {
-    SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot rawSnap = monitor.snapshot();
+    syncWsExtensionActive(rawSnap);
+    SmtcSnapshot snap = effectiveSnapshot();
     // 播放器周期性上报进度时只有时间线变化：与逐帧推进一样只投递播放补丁，
     // 不再重复同步视图、音量目标、频谱与完整展示帧，这些同步需要多次等待任务栏线程。
     if (lastSmtcSnapshot_ && snap.sameExceptTimeline(*lastSmtcSnapshot_)) {
@@ -447,6 +719,8 @@ void App::onSmtcChanged() {
         spectrumSessionPlaying_ = false;
         spectrumSessionKey_.clear();
         playback_.closeSession();
+        pushWsQueue(snap);
+        pushWsLikeTargets(snap);
         idle_.refreshIdleQuote(false);
         publishPresentationFrame(snap,
                                  {.lyricsChanged = true, .refreshSettings = mediaSessionChanged});
@@ -499,11 +773,31 @@ void App::onSmtcChanged() {
                               .refreshSettings = mediaSessionChanged || trackChanged},
                              notifyNewSong);
     tryExtractAlbumColor();
+    if (snap.wsEnhanced && lastWsSnapshot_) {
+        if (playback_.syncWsLyrics(snap, lastWsSnapshot_->lyrics, trackChanged)) {
+            syncAiSecondary();
+            syncAiSyllables();
+            syncAiSongAnalysis();
+        }
+        if (lastWsSnapshot_->hasDominantColor) {
+            const AlbumPalette palette =
+                toAlbumPalette(lastWsSnapshot_->palette, lastWsSnapshot_->dominantColor);
+            if (playback_.applyExternalAlbumColor(lastWsSnapshot_->dominantColor, palette)) {
+                presentation_.updateAlbumColor(lastWsSnapshot_->dominantColor, palette);
+                forEachHost([&](TaskbarHost* host) { applyPresentationFrameToHost(host, snap); });
+                if (songToast_)
+                    songToast_->setMedia(presentation_.frame().media);
+                applyFontColors();
+            }
+        }
+    }
+    pushWsQueue(snap);
+    pushWsLikeTargets(snap);
     updateRuntimeLogState(snap);
 }
 
 void App::onFrame() {
-    SmtcSnapshot snap = monitor.snapshot();
+    SmtcSnapshot snap = effectiveSnapshot();
     if (runtimeLogDialog && runtimeLogDialog->isOpen()) {
         static ULONGLONG lastDiagnosticUpdate = 0;
         const auto now = GetTickCount64();
@@ -538,7 +832,7 @@ void App::tryExtractAlbumColor() {
         return;
     presentation_.updateAlbumColor(playback_.state().albumColor_,
                                    playback_.state().albumPalette_);
-    const SmtcSnapshot snap = monitor.snapshot();
+    const SmtcSnapshot snap = effectiveSnapshot();
     forEachHost([&](TaskbarHost* host) { applyPresentationFrameToHost(host, snap); });
     if (songToast_)
         songToast_->setMedia(presentation_.frame().media);

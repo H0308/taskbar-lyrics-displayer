@@ -534,6 +534,10 @@ NoticeParts SettingsSections::disabledReason(int id, int option) const {
 
     case kIdGenericSmtcFilterMode:
         return requireOn(kIdGenericSmtcEnabled);
+    case kIdWsExtensionHost:
+    case kIdWsExtensionPort:
+    case kIdWsExtensionToken:
+        return requireOn(kIdWsExtensionEnabled);
     case kIdGenericSmtcApps:
         if (!state.genericSmtcEnabled)
             return requireOn(kIdGenericSmtcEnabled);

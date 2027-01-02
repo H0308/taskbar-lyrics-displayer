@@ -904,6 +904,16 @@ void AppSettings::readJson(const nlohmann::json& j, bool hasTickTickToken,
     kugouTimelinePluginEnabled_ = j.value("kugouTimelinePluginEnabled", false);
     kugouPluginInstallPrompted_ = j.value("kugouPluginInstallPrompted", false);
     kugouPluginEnablePrompted_ = j.value("kugouPluginEnablePrompted", false);
+    wsExtensionEnabled_ = j.value("wsExtensionEnabled", true);
+    {
+        const std::wstring rawHost = toWide(j.value("wsExtensionHost", std::string()));
+        const size_t begin = rawHost.find_first_not_of(L" \t\r\n");
+        wsExtensionHost_ =
+            begin == std::wstring::npos
+                ? std::wstring()
+                : rawHost.substr(begin, rawHost.find_last_not_of(L" \t\r\n") - begin + 1);
+    }
+    wsExtensionPort_ = std::clamp(j.value("wsExtensionPort", 28765), 1, 65535);
     {
         const std::string mode = j.value("genericSmtcFilterMode", std::string("all"));
         if (mode == "allowlist")
@@ -1282,6 +1292,9 @@ nlohmann::json AppSettings::toJson() const {
     j["kugouTimelinePluginEnabled"] = kugouTimelinePluginEnabled_;
     j["kugouPluginInstallPrompted"] = kugouPluginInstallPrompted_;
     j["kugouPluginEnablePrompted"] = kugouPluginEnablePrompted_;
+    j["wsExtensionEnabled"] = wsExtensionEnabled_;
+    j["wsExtensionHost"] = toUtf8(wsExtensionHost_);
+    j["wsExtensionPort"] = std::clamp(wsExtensionPort_, 1, 65535);
     j["genericSmtcFilterMode"] =
         genericSmtcFilterMode_ == GenericSmtcFilterMode::AllowList ? "allowlist"
         : genericSmtcFilterMode_ == GenericSmtcFilterMode::BlockList ? "blocklist"

@@ -22,6 +22,9 @@ constexpr const wchar_t* kSaltProcesses[] = {L"Salt Player for Windows.exe"};
 // 酷狗音乐为 CEF 多进程结构，所有进程同名；会话标识固定为 kugou。
 constexpr const wchar_t* kKugouSessionIds[] = {L"kugou"};
 constexpr const wchar_t* kKugouProcesses[] = {L"KuGou.exe"};
+// Pure Music 支持开放本机 WebSocket 扩展协议（正式版与开发版 AUMID）。
+constexpr const wchar_t* kPureMusicSessionIds[] = {L"com.local.puremusic", L"com.local.puremusic.dev"};
+constexpr const wchar_t* kPureMusicProcesses[] = {L"pure-music.exe"};
 
 constexpr Definition kDefinitions[] = {
     {SmtcPlayerType::QQMusic, L"QQ音乐", kQqSessionIds, false, kQqProcesses},
@@ -30,6 +33,7 @@ constexpr Definition kDefinitions[] = {
     {SmtcPlayerType::Spotify, L"Spotify", kSpotifySessionIds, true, kSpotifyProcesses},
     {SmtcPlayerType::SaltPlayer, L"椒盐音乐", kSaltSessionIds, true, kSaltProcesses},
     {SmtcPlayerType::KuGou, L"酷狗音乐", kKugouSessionIds, true, kKugouProcesses},
+    {SmtcPlayerType::PureMusic, L"Pure Music", kPureMusicSessionIds, true, kPureMusicProcesses},
 };
 
 bool isSpotifyPackageSession(std::wstring_view sessionId) noexcept {

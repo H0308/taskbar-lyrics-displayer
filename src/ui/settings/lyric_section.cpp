@@ -20,7 +20,8 @@ bool hasGenericCustomLocalRule(const std::vector<GenericSmtcAppRule>& rules) {
             const std::vector<GenericSmtcAppRule> single{rule};
             for (SmtcPlayerType builtin : {SmtcPlayerType::QQMusic, SmtcPlayerType::NetEase,
                                            SmtcPlayerType::Soda, SmtcPlayerType::Spotify,
-                                           SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou}) {
+                                           SmtcPlayerType::SaltPlayer, SmtcPlayerType::KuGou,
+                                           SmtcPlayerType::PureMusic}) {
                 if (lyric_detail::matchesCustomLocalPlayerRules(builtin, {}, {}, single)) {
                     matchesBuiltinProc = true;
                     break;
@@ -107,7 +108,7 @@ std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
     };
 
     std::vector<InfoLine> lines;
-    lines.reserve(7);
+    lines.reserve(8);
 
     // 1. QQ 音乐
     {
@@ -163,6 +164,16 @@ std::vector<InfoLine> buildLyricSourceOrderLines(const SettingsState& s) {
         InfoLine line{L"酷狗音乐", false, {{L"手动搜索", InfoBadgeTone::Neutral}}};
         appendCustomStep(line.steps, builtinCustomApplies(SmtcPlayerType::KuGou),
                          L"自定义本地");
+        line.steps.push_back({L"在线歌词", InfoBadgeTone::Neutral});
+        lines.push_back(std::move(line));
+    }
+
+    // 7. Pure Music
+    {
+        InfoLine line{L"Pure Music", false, {{L"手动搜索", InfoBadgeTone::Neutral}}};
+        appendCustomStep(line.steps, builtinCustomApplies(SmtcPlayerType::PureMusic),
+                         L"自定义本地");
+        line.steps.push_back({L"平台 ID 直取（扩展协议）", InfoBadgeTone::AccentSoft});
         line.steps.push_back({L"在线歌词", InfoBadgeTone::Neutral});
         lines.push_back(std::move(line));
     }

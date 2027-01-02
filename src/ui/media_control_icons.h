@@ -11,6 +11,8 @@ struct Geometry {
     ID2D1PathGeometry* next = nullptr;
     ID2D1PathGeometry* repeat[3] = {nullptr, nullptr, nullptr}; // 顺序/列表、单曲、随机
     D2D1_RECT_F repeatBounds[3] = {};
+    ID2D1PathGeometry* heart[2] = {nullptr, nullptr}; // 0 空心 Heart (U+EB51)，1 实心 HeartFill (U+EB52)
+    D2D1_RECT_F heartBounds[2] = {};
     ID2D1PathGeometry* musicNote = nullptr; // Segoe Fluent Icons / MDL2 Audio 音符字形
     D2D1_RECT_F musicNoteBounds = {};
 };
@@ -45,5 +47,15 @@ void drawMusicNote(ID2D1RenderTarget* target, const Geometry& geometry,
                    const D2D1_POINT_2F& center, float size, ID2D1Brush* brush);
 void drawMusicNote(ID2D1RenderTarget* target, const D2D1_POINT_2F& center, float size,
                    ID2D1Brush* brush);
+
+// 心形收藏图标：优先使用系统 Fluent/MDL2 字形（U+EB51 / U+EB52），与播放模式图标一致。
+void drawHeart(ID2D1RenderTarget* target, const Geometry& geometry,
+               const D2D1_POINT_2F& center, float radius, ID2D1Brush* brush, bool filled);
+void drawHeart(ID2D1RenderTarget* target, const D2D1_POINT_2F& center, float radius,
+               ID2D1Brush* brush, bool filled);
+
+// 播放队列图标：三条圆角横线，filled 为 true 时加粗并高亮（表示队列面板已打开）。
+void drawQueue(ID2D1RenderTarget* target, const D2D1_POINT_2F& center, float radius,
+               ID2D1Brush* brush, bool active);
 
 } // namespace media_control

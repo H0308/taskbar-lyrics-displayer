@@ -22,7 +22,9 @@ inline constexpr float kVerticalControlsGap = 4.0f;
 inline constexpr float kVerticalLyricGap = 6.0f;
 inline constexpr int kInlineSourceControl = static_cast<int>(MediaControl::NextSource);
 inline constexpr int kInlineProgressControl = kInlineSourceControl + 1;
-inline constexpr int kInlineControlCount = kInlineProgressControl + 1;
+inline constexpr int kInlineLikeControl = kInlineProgressControl + 1;
+inline constexpr int kInlineQueueControl = kInlineLikeControl + 1;
+inline constexpr int kInlineControlCount = kInlineQueueControl + 1;
 struct LayoutMetrics {
     float w = 0.0f;
     float h = 0.0f;
@@ -50,6 +52,8 @@ struct PinnedInlineControlsInput {
     bool canSwitchSource = false;
     float leadingOffset = 0.0f;
     bool canSeek = false;
+    bool canLike = false;
+    bool canShowQueue = false;
     // 以下含义与 HorizontalLayoutInput 相同；歌词隐藏时不再为歌词保留最小宽度。
     float leadingWidth = 0.0f;
     float settledWidth = 0.0f;
@@ -81,8 +85,12 @@ struct VerticalLayout {
     D2D1_RECT_F resources{};
     bool showControls = false;
     bool showProgressControl = false;
+    bool showLikeControl = false;
+    bool showQueueControl = false;
     float controlRadius = 0.0f;
     D2D1_POINT_2F controlCenters[6]{};
+    D2D1_POINT_2F likeCenter{};
+    D2D1_POINT_2F queueCenter{};
 };
 
 // 竖向任务栏「歌词上方」：歌曲信息占用翻译列的位置（左侧），主歌词在右侧。
@@ -139,14 +147,17 @@ float expandedSpectrumWidth(float hostWidth);
 float expandedClockWidth(float hostWidth);
 ExpandedSideLayout expandedSideLayout(float hostWidth, bool dock, float resourceWidth);
 float pinnedInlineControlsIdealWidth(float heightDip, bool canRepeat, float lyricFontSize = 0.0f,
-                                     bool canSwitchSource = false, bool canSeek = false);
+                                     bool canSwitchSource = false, bool canSeek = false,
+                                     bool canLike = false, bool canShowQueue = false);
 PinnedInlineControlsLayout planPinnedInlineControls(const PinnedInlineControlsInput& input);
 void layoutInlineHoverControls(float left, float width, float height, bool canRepeat,
                                bool canSwitchSource, float (&centers)[kInlineControlCount],
-                               float& cy, float& radius, bool canSeek = false);
+                               float& cy, float& radius, bool canSeek = false,
+                               bool canLike = false, bool canShowQueue = false);
 // 悬停控件按窗口高度取最大按钮时所需的宽度，含两侧边距。
 float inlineHoverControlsIdealWidth(float height, bool canRepeat, bool canSwitchSource,
-                                    bool canSeek);
+                                    bool canSeek, bool canLike = false,
+                                    bool canShowQueue = false);
 
 // 纯几何计算。渲染与命中检测读取同一份布局，窗口句柄和设备资源不进入计算。
 // baseLength 为封面与歌词的基准长度：超出部分优先留给歌曲信息，不足时先压缩歌曲信息。
@@ -157,8 +168,10 @@ VerticalLayout verticalLayout(float width, float height, DisplayScene scene, boo
                               ResourcePlacement resourcePlacement = ResourcePlacement::End,
                               bool resourceOnly = false, bool canSeek = false,
                               float baseLength = kVerticalBaseLengthDip,
-                              bool lyricVisible = true);
+                              bool lyricVisible = true, bool canLike = false,
+                              bool canShowQueue = false);
 // 竖向歌词隐藏时除歌曲信息分段外所需的窗口长度；歌曲信息分段占用超出部分。
 float verticalPausedLength(float width, bool albumCoverVisible, bool showControls,
-                           bool canSwitchSource, float resourceHeight, bool canSeek);
+                           bool canSwitchSource, float resourceHeight, bool canSeek,
+                           bool canLike = false, bool canShowQueue = false);
 } // namespace taskbar_detail

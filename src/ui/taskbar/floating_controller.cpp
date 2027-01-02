@@ -8,6 +8,19 @@ namespace taskbar_detail {
 namespace {
 // 宿主尚未测量字高时的行高估计，避免首帧按零高度定位。
 constexpr float kPanelRowFallbackDip = 36.0f;
+
+WindowPlacement unionIslandPlacement(const WindowPlacement& a, const WindowPlacement& b) {
+    const int left = std::min(a.x, b.x);
+    const int top = std::min(a.y, b.y);
+    const int right = std::max(a.x + a.width, b.x + b.width);
+    const int bottom = std::max(a.y + a.height, b.y + b.height);
+    WindowPlacement result = b;
+    result.x = left;
+    result.y = top;
+    result.width = std::max(1, right - left);
+    result.height = std::max(1, bottom - top);
+    return result;
+}
 } // namespace
 
 bool FloatingController::isBar(bool floatingActive) const {
@@ -253,15 +266,23 @@ WindowPlacement FloatingController::calculateFullPlacement(bool floatingActive, 
 WindowPlacement FloatingController::calculatePlacement(bool floatingActive, const RECT& work,
                                                        float scale,
                                                        const FloatingSizeMetrics& m) const {
-    WindowPlacement placement = calculateFullPlacement(floatingActive, work, scale, m);
+    const WindowPlacement placement = calculateFullPlacement(floatingActive, work, scale, m);
     if (!islandEnabled(floatingActive) || islandProgress_ >= 1.0f)
         return placement;
+    return calculateIslandGeometry(floatingActive, work, scale, m).viewport;
+}
+
+FloatingIslandGeometry FloatingController::calculateIslandGeometry(
+    bool floatingActive, const RECT& work, float scale, const FloatingSizeMetrics& m) const {
+    const WindowPlacement full = calculateFullPlacement(floatingActive, work, scale, m);
+    if (!islandEnabled(floatingActive))
+        return {full, full};
 
     FloatingPlacementInput input;
     input.work = work;
     input.layout = layout_;
     if (isVerticalCapsule(floatingActive)) {
-        input.width = placement.width;
+        input.width = full.width;
         input.height = static_cast<int>(std::lround(kIslandWidthDip * scale));
     } else {
         input.width = static_cast<int>(std::lround(kIslandWidthDip * scale));
@@ -271,7 +292,27 @@ WindowPlacement FloatingController::calculatePlacement(bool floatingActive, cons
     }
     input.dockEdge = islandDockEdge_;
     const WindowPlacement collapsed = floatingPlacement(input);
-    return interpolateWindowPlacement(collapsed, placement, islandProgress_);
+    return {unionIslandPlacement(collapsed, full),
+            interpolateWindowPlacement(collapsed, full, islandProgress_)};
+}
+
+void FloatingController::setIslandCanvas(const WindowPlacement& canvas,
+                                         const WindowPlacement& viewport) {
+    islandCanvas_ = canvas;
+    islandViewport_ = viewport;
+}
+
+void FloatingController::clearIslandCanvas() {
+    islandCanvas_.reset();
+    islandViewport_.reset();
+}
+
+const WindowPlacement* FloatingController::islandCanvas() const {
+    return islandCanvas_ ? &*islandCanvas_ : nullptr;
+}
+
+const WindowPlacement* FloatingController::islandViewport() const {
+    return islandViewport_ ? &*islandViewport_ : nullptr;
 }
 
 int FloatingController::toolRects(bool floatingActive, float wDip, float hDip,
@@ -564,6 +605,8 @@ void FloatingController::resetIsland() {
     islandAnimStartMs_ = 0;
     islandCursorInside_ = false;
     islandCursorChangeMs_ = 0;
+    islandCanvas_.reset();
+    islandViewport_.reset();
 }
 
 void FloatingController::resetToolInteraction() {

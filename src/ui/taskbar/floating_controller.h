@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <array>
+#include <optional>
 #include <utility>
 
 namespace taskbar_detail {
@@ -73,6 +74,11 @@ struct FloatingIslandStep {
     bool changed = false;
     bool finished = false;
     bool expanded = false;
+};
+
+struct FloatingIslandGeometry {
+    WindowPlacement canvas;
+    WindowPlacement viewport;
 };
 
 struct FloatingIslandPollAction {
@@ -177,6 +183,13 @@ public:
                                            const FloatingSizeMetrics& m) const;
     WindowPlacement calculatePlacement(bool floatingActive, const RECT& work, float scale,
                                        const FloatingSizeMetrics& m) const;
+    FloatingIslandGeometry calculateIslandGeometry(bool floatingActive, const RECT& work,
+                                                     float scale,
+                                                     const FloatingSizeMetrics& m) const;
+    void setIslandCanvas(const WindowPlacement& canvas, const WindowPlacement& viewport);
+    void clearIslandCanvas();
+    const WindowPlacement* islandCanvas() const;
+    const WindowPlacement* islandViewport() const;
 
     int toolRects(bool floatingActive, float wDip, float hDip,
                   std::array<D2D1_RECT_F, kToolCount>& rects) const;
@@ -240,6 +253,8 @@ private:
     bool pollTimerRunning_ = false;
     FloatingDockEdge islandDockEdge_ = FloatingDockEdge::None;
     ULONGLONG peekSinceMs_ = 0;
+    std::optional<WindowPlacement> islandCanvas_;
+    std::optional<WindowPlacement> islandViewport_;
 };
 
 } // namespace taskbar_detail

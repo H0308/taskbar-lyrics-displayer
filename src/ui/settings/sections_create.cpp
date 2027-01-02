@@ -508,6 +508,28 @@ void SettingsSections::createPlayerRows() {
            L"为缺少播放信息的播放器补充数据；插件随本软件附带，安装后才会运行。", 0.0f,
            kRowTallH);
     updatePluginRows();
+
+    addHeader(kPlayerPage, L"本机扩展协议（WebSocket）");
+    Row& wsEnabled = addRow(
+        kPlayerPage, kIdWsExtensionEnabled, ControlKind::Toggle, L"启用本机扩展协议",
+        L"检测到支持该协议的播放器会话时按需连接 127.0.0.1，用于精准逐字歌词、收藏与播放队列。",
+        40.0f, kRowTallH);
+    wsEnabled.checked = state.wsExtensionEnabled;
+    Row& wsHost = addButton(
+        kPlayerPage, kIdWsExtensionHost, L"服务地址",
+        L"留空默认连接本机回环地址 127.0.0.1；支持 IP 或主机名，修改后立即重连。",
+        state.wsExtensionHost.empty() ? L"127.0.0.1" : state.wsExtensionHost.c_str(), kRowTallH);
+    wsHost.enabled = state.wsExtensionEnabled;
+    Row& wsPort = addButton(
+        kPlayerPage, kIdWsExtensionPort, L"监听端口",
+        L"默认 28765，范围 1–65535；修改后立即重连。",
+        std::to_wstring(std::clamp(state.wsExtensionPort, 1, 65535)).c_str(), kRowTallH);
+    wsPort.enabled = state.wsExtensionEnabled;
+    Row& wsToken = addButton(
+        kPlayerPage, kIdWsExtensionToken, L"访问令牌（Token）",
+        L"可选，保存在 Windows 凭据管理器中；留空表示免鉴权连接。",
+        state.wsExtensionTokenConfigured ? L"已设置" : L"未设置", kRowTallH);
+    wsToken.enabled = state.wsExtensionEnabled;
 }
 
 void SettingsSections::createFloatingCardRows() {
@@ -675,7 +697,9 @@ void SettingsSections::create() {
                          kIdIdleQuoteSource, kIdIdleQuoteRefreshInterval, kIdIdleQuoteAlignment,
                          kIdHoverControlStyle, kIdInlineControlDisplayMode,
                          kIdFloatingCardLyricPanel,
-                         kIdGenericSmtcFilterMode, kIdFloatingCardBackgroundColor,
+                         kIdGenericSmtcFilterMode, kIdWsExtensionHost, kIdWsExtensionPort,
+                         kIdWsExtensionToken,
+                         kIdFloatingCardBackgroundColor,
                          kIdFloatingCardFollowAlbum, kIdSongToastDuration,
                          kIdSongToastSkipFullscreen, kIdSongToastInteractive,
                          kIdFullscreenRenderModeMonitor,

@@ -834,6 +834,31 @@ void SettingsSections::syncPlayerRows(const SettingsState& s) {
                              kIdleAppItemH;
         row->height = row->minHeight;
     }
+    const std::wstring wsHostDisplay =
+        s.wsExtensionHost.empty() ? std::wstring(L"127.0.0.1") : s.wsExtensionHost;
+    if (auto* row = findRow(kIdWsExtensionEnabled)) {
+        row->checked = s.wsExtensionEnabled;
+        if (s.wsExtensionAuthFailed)
+            row->hint = L"鉴权失败（HTTP 401），请检查访问令牌后重试。";
+        else if (s.wsExtensionConnected)
+            row->hint = L"已连接本机扩展服务，当前会话可启用精准歌词、收藏与队列能力。";
+        else
+            row->hint = L"检测到支持该协议的播放器会话时按需连接 " + wsHostDisplay +
+                        L"，用于精准逐字歌词、收藏与播放队列。";
+        row->showHint = true;
+    }
+    if (auto* row = findRow(kIdWsExtensionHost)) {
+        row->enabled = s.wsExtensionEnabled;
+        row->valueText = wsHostDisplay;
+    }
+    if (auto* row = findRow(kIdWsExtensionPort)) {
+        row->enabled = s.wsExtensionEnabled;
+        row->valueText = std::to_wstring(std::clamp(s.wsExtensionPort, 1, 65535));
+    }
+    if (auto* row = findRow(kIdWsExtensionToken)) {
+        row->enabled = s.wsExtensionEnabled;
+        row->valueText = s.wsExtensionTokenConfigured ? L"已设置" : L"未设置";
+    }
     updatePluginRows();
 }
 

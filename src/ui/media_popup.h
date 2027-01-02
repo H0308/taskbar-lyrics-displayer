@@ -70,6 +70,10 @@ public:
     // 歌词面板的歌词与无歌词时的提示；宿主在完整展示帧中歌词或状态文字变化时提交。
     void setLyrics(std::shared_ptr<const std::vector<MediaPopupLyricLine>> lines,
                    const std::wstring& placeholder);
+    // 播放队列面板快照（仅在支持 queue 能力的扩展会话下展示）。
+    void setQueue(std::shared_ptr<const MediaQueueState> queue);
+    // 多目标收藏列表快照（仅在存在多个收藏目标时用于点击红心弹出 LikePopup）。
+    void setLikeTargets(std::shared_ptr<const MediaLikeTargets> targets);
     void setAnchor(HWND anchor);
 
     void onAnchorEnter();

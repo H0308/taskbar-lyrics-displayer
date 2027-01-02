@@ -476,19 +476,48 @@ bool CompositionRenderer::ensureSwapchain(HWND hwnd, int width, int height) {
         discard();
         return false;
     };
-    if (swapchain_ && (width != width_ || height != height_)) {
-        releaseBackBuffer();
-        HRESULT hr = swapchain_->ResizeBuffers(0, static_cast<UINT>(width),
-                                               static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0);
-        if (FAILED(hr))
-            return fail(L"ResizeBuffers", hr);
-        width_ = width;
-        height_ = height;
-        framePresented_ = false;
-    }
     if (swapchain_ && hwnd != hwnd_) {
         // 窗口重建（Explorer 重启后 createWindow）：DComp 目标绑在原 HWND 上，必须重建
         releaseWindowResources();
+    }
+    if (swapchain_ && (width != width_ || height != height_)) {
+        releaseBackBuffer();
+        IDXGIFactory2* factory = nullptr;
+        HRESULT hr = CreateDXGIFactory1(__uuidof(IDXGIFactory2),
+                                        reinterpret_cast<void**>(&factory));
+        if (FAILED(hr))
+            return fail(L"CreateDXGIFactory1", hr);
+
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = static_cast<UINT>(width);
+        desc.Height = static_cast<UINT>(height);
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc = {1, 0};
+        // 切歌覆盖层需要把最近上屏的缓冲作为位图读取，因此缓冲同时允许着色器输入。
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        desc.Scaling = DXGI_SCALING_STRETCH;
+        IDXGISwapChain1* replacement = nullptr;
+        hr = factory->CreateSwapChainForComposition(dxgiDevice_, &desc, nullptr, &replacement);
+        factory->Release();
+        if (FAILED(hr) || !replacement)
+            return fail(L"CreateSwapChainForComposition", hr);
+
+        // 新交换链完成首帧 Present 前不替换 visual_ 内容，屏幕保持显示旧交换链以避免闪空。
+        if (!swapchainBindPending_) {
+            if (retiredSwapchain_)
+                retiredSwapchain_->Release();
+            retiredSwapchain_ = swapchain_;
+        } else {
+            swapchain_->Release();
+        }
+        swapchain_ = replacement;
+        width_ = width;
+        height_ = height;
+        framePresented_ = false;
+        swapchainBindPending_ = true;
     }
     if (!swapchain_) {
         IDXGIFactory2* factory = nullptr;
@@ -826,7 +855,7 @@ bool CompositionRenderer::setWindowContent(HWND source) {
     return SUCCEEDED(hr);
 }
 
-bool CompositionRenderer::present() {
+bool CompositionRenderer::preparePresent() {
     if (!swapchain_)
         return false;
     releaseBackBuffer(); // Present 前解绑后备缓冲
@@ -843,8 +872,27 @@ bool CompositionRenderer::present() {
         return false;
     }
     framePresented_ = true;
+    return true;
+}
+
+void CompositionRenderer::commitPresent() {
+    if (swapchainBindPending_) {
+        swapchainBindPending_ = false;
+        if (visual_)
+            visual_->SetContent(swapchain_);
+    }
     if (dcomp_)
         dcomp_->Commit();
+    if (retiredSwapchain_) {
+        retiredSwapchain_->Release();
+        retiredSwapchain_ = nullptr;
+    }
+}
+
+bool CompositionRenderer::present() {
+    if (!preparePresent())
+        return false;
+    commitPresent();
     return true;
 }
 
@@ -2104,6 +2152,8 @@ void CompositionRenderer::releaseWindowResources() {
     release(rootClip_);
     release(visual_);
     release(target_);
+    release(retiredSwapchain_);
+    swapchainBindPending_ = false;
     release(swapchain_);
     release(surface_);
     release(surfaceStagingBmp_);

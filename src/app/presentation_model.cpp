@@ -24,6 +24,8 @@ const wchar_t* notRunningStatus(const PlaybackState& playback) {
         return L"椒盐音乐未运行";
     if (playback.lastPlayer_ == SmtcPlayerType::KuGou)
         return L"酷狗音乐未运行";
+    if (playback.lastPlayer_ == SmtcPlayerType::PureMusic)
+        return L"Pure Music 未运行";
     if (playback.lastPlayer_ == SmtcPlayerType::Generic)
         return L"播放器未运行";
     return playback.lastPlayer_ == SmtcPlayerType::NetEase ? L"网易云音乐未运行" : L"QQ 音乐未运行";
@@ -80,6 +82,9 @@ OverlayMediaInfo makeMediaInfo(const SmtcSnapshot& snap, const PlaybackState& pl
     mi.canNext = snap.canNext;
     mi.canRepeat = snap.canRepeat;
     mi.canSwitchSource = snap.canSwitchSource;
+    mi.canLike = snap.canLike;
+    mi.isLiked = snap.isLiked || snap.platformLiked;
+    mi.canShowQueue = snap.canQueue;
     mi.repeatMode = snap.playMode();
     mi.playing = snap.status == PlaybackStatus::Playing;
     return mi;

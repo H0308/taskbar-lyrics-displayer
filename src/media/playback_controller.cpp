@@ -44,6 +44,8 @@ const wchar_t* playerName(SmtcPlayerType player) {
         return L"Salt Player";
     case SmtcPlayerType::KuGou:
         return L"KuGou";
+    case SmtcPlayerType::PureMusic:
+        return L"PureMusic";
     case SmtcPlayerType::Generic:
         return L"Generic SMTC";
     default:
@@ -91,6 +93,9 @@ void PlaybackController::closeSession() {
     state_.currentKey.clear();
     currentSourceAppId_.clear();
     currentSessionGeneration_ = 0;
+    wsPlatformFetchKey_.clear();
+    lastAppliedWsLyrics_.reset();
+    state_.wsPreviewLyricsActive_ = false;
     state_.currentTitle.clear();
     state_.currentArtist.clear();
     state_.currentDurationMs = 0;
@@ -102,6 +107,7 @@ void PlaybackController::closeSession() {
     releaseCurrentResources();
     state_.hasAlbumColor_ = false;
     state_.hasRetainedAlbumColor_ = false;
+    state_.albumColorFromExternal_ = false;
 }
 
 bool PlaybackController::matchesCurrentTrack(const SmtcSnapshot& snap) const {
@@ -164,6 +170,9 @@ TrackChange PlaybackController::updateTrack(const SmtcSnapshot& snap) {
         state_.lastStatus = snap.status;
     }
     if (trackChanged) {
+        wsPlatformFetchKey_.clear();
+        lastAppliedWsLyrics_.reset();
+        state_.wsPreviewLyricsActive_ = false;
         // 时长补齐或修正仍需重建歌词请求，但媒体卡片保留当前封面和专辑色。
         releaseCurrentLyrics();
         if (!durationOnlyTrackUpdate)
@@ -185,8 +194,10 @@ TrackChange PlaybackController::updateTrack(const SmtcSnapshot& snap) {
             state_.lastCoverSource_ = CoverSource::Smtc;
             logCoverCreated(CoverSource::Smtc, state_.lastCover_);
         }
-        if (!durationOnlyTrackUpdate)
+        if (!durationOnlyTrackUpdate) {
             state_.hasAlbumColor_ = false;
+            state_.albumColorFromExternal_ = false;
+        }
         // 跟随专辑开启时不回退配置色：沿用上一首的专辑色直到新封面取色完成，
         // 避免歌词加载窗口期配置色闪一下再切回专辑色
         state_.lyricLoading_ = !player_source::usesMetadataLyricPath(snap.player);
@@ -209,6 +220,20 @@ TrackChange PlaybackController::updateTrack(const SmtcSnapshot& snap) {
                 if (!state_.lyricDebounceArmed_)
                     startLyricRequest(snap);
             } else {
+                state_.lyricRequestStale_ = false;
+                ++state_.requestGeneration_;
+            }
+        } else if (snap.player == SmtcPlayerType::PureMusic) {
+            cancelLyricDebounce();
+            if (snap.wsEnhanced && !snap.wsTrackId.empty()) {
+                // 由 App 随后调用 syncWsLyrics 统一决定：直接采纳 WS 逐字或先预览再按平台 ID 升级。
+                state_.lyricRequestStale_ = false;
+                ++state_.requestGeneration_;
+                state_.lyricLoading_ = true;
+            } else if (!snap.title.empty()) {
+                startLyricRequest(snap);
+            } else {
+                state_.lyricLoading_ = false;
                 state_.lyricRequestStale_ = false;
                 ++state_.requestGeneration_;
             }
@@ -267,8 +292,10 @@ TrackChange PlaybackController::updateTrack(const SmtcSnapshot& snap) {
         }
     }
     state_.lastSmtcThumbnail = snap.thumbnail;
-    if (nativeCoverChanged)
+    if (nativeCoverChanged) {
         state_.hasAlbumColor_ = false;
+        state_.albumColorFromExternal_ = false;
+    }
     // 时间线从残留恢复可信（stale 1→0）：若当前歌词请求是在不可信期间发出的
     // （等待超时被迫发出），用可信时长立即重发，覆盖可能已被时长过滤淘汰的结果。
     if (!trackChanged && snap.player == SmtcPlayerType::QQMusic && state_.lyricRequestStale_ &&
@@ -290,6 +317,7 @@ void PlaybackController::applyManualLyrics(LyricResult result, const SmtcSnapsho
     beginSecondaryForNewLyrics();
     state_.currentLyricsFromLocal_ = false;
     state_.currentLyricsFromManual_ = true;
+    state_.wsPreviewLyricsActive_ = false;
     state_.currentLyricOrigin_ = result.info.lyricOrigin;
     state_.currentLyricInfo_ = result.info;
     state_.lyricLoading_ = false;
@@ -312,8 +340,25 @@ void PlaybackController::applyManualLyrics(LyricResult result, const SmtcSnapsho
     }
 }
 
+bool PlaybackController::applyExternalAlbumColor(COLORREF color, const AlbumPalette& palette) {
+    // 已有真实封面或已完成本地取色时，不采纳外部兜底色（部分播放器下发的是哈希伪色）。
+    if ((state_.hasAlbumColor_ && !state_.albumColorFromExternal_) ||
+        (state_.lastCover_ && !state_.lastCover_->empty()))
+        return false;
+    if (state_.hasAlbumColor_ && state_.albumColorFromExternal_ &&
+        state_.albumColor_ == color && state_.albumPalette_ == palette)
+        return false;
+    state_.albumColor_ = color;
+    state_.albumPalette_ = palette;
+    state_.hasAlbumColor_ = true;
+    state_.hasRetainedAlbumColor_ = true;
+    state_.albumColorFromExternal_ = true;
+    return true;
+}
+
 bool PlaybackController::extractAlbumColor() {
-    if (state_.hasAlbumColor_ || !state_.lastCover_ || state_.lastCover_->empty())
+    if ((state_.hasAlbumColor_ && !state_.albumColorFromExternal_) ||
+        !state_.lastCover_ || state_.lastCover_->empty())
         return false;
     const auto colors = extractAlbumColors(*state_.lastCover_);
     if (!colors)
@@ -323,6 +368,7 @@ bool PlaybackController::extractAlbumColor() {
     state_.albumPalette_ = colors->palette;
     state_.hasAlbumColor_ = true;
     state_.hasRetainedAlbumColor_ = true;
+    state_.albumColorFromExternal_ = false;
     runtime_log::writef(L"[color] album dominant: #%02X%02X%02X : %s", GetRValue(color),
                         GetGValue(color), GetBValue(color), state_.currentKey.c_str());
     return true;
@@ -347,6 +393,7 @@ void PlaybackController::releaseCurrentLyrics() {
     state_.sourceRomanizations_.clear();
     state_.currentLyricsFromLocal_ = false;
     state_.currentLyricsFromManual_ = false;
+    state_.wsPreviewLyricsActive_ = false;
     state_.currentLyricOrigin_ = LyricOrigin::Unknown;
     state_.currentLyricInfo_ = {};
     state_.currentLyricsFromCache_ = false;
@@ -487,16 +534,156 @@ void PlaybackController::dispatchLyricRequest(const SmtcSnapshot& snap, bool for
     } else if (snap.player == SmtcPlayerType::Soda) {
         provider.requestSodaAsync(snap.title, snap.artist, snap.album, durationMs, postLyricResult,
                                   order, persistOrder, snap.sourceAppUserModelId, hint);
+    } else if (snap.player == SmtcPlayerType::PureMusic && snap.wsEnhanced &&
+               !snap.wsTrackId.empty()) {
+        PlatformTrackRef ref;
+        ref.trackKey = state_.currentKey;
+        ref.source = snap.wsSource;
+        ref.rawId = snap.wsRawId;
+        ref.songId = snap.wsSongId;
+        ref.title = snap.title;
+        ref.artist = snap.artist;
+        ref.album = snap.album;
+        ref.durationMs = durationMs;
+        provider.requestByPlatformIdAsync(ref, postLyricResult, order, persistOrder,
+                                          snap.sourceAppUserModelId, hint);
     } else {
         using Source = LyricProvider::RequestSource;
         const Source source = snap.player == SmtcPlayerType::SaltPlayer ? Source::SaltPlayer
                               : snap.player == SmtcPlayerType::Spotify  ? Source::Spotify
                               : snap.player == SmtcPlayerType::KuGou    ? Source::KuGou
+                              : snap.player == SmtcPlayerType::PureMusic ? Source::PureMusic
                               : snap.player == SmtcPlayerType::Generic  ? Source::Generic
                                                                         : Source::Default;
         provider.requestAsync(snap.title, snap.artist, durationMs, postLyricResult, source,
                               persistOrder, snap.album, order, snap.sourceAppUserModelId, hint);
     }
+}
+
+namespace {
+LyricOrigin lyricOriginFromWsSource(const std::wstring& source) noexcept {
+    if (source == L"qq")
+        return LyricOrigin::QqMusic;
+    if (source == L"kugou")
+        return LyricOrigin::Kugou;
+    if (source == L"netease")
+        return LyricOrigin::Netease;
+    return LyricOrigin::Unknown;
+}
+
+std::vector<LyricLine> convertWsLyrics(const std::vector<WsExtensionLyricLine>& source,
+                                       bool& outHasWordTiming) {
+    outHasWordTiming = false;
+    std::vector<LyricLine> lines;
+    lines.reserve(source.size());
+    for (const auto& item : source) {
+        LyricLine line;
+        line.ms = item.startMs;
+        line.text = item.text;
+        line.translation = item.translation;
+        if (!item.words.empty()) {
+            line.chars.reserve(item.words.size());
+            std::wstring combined;
+            for (const auto& w : item.words) {
+                LyricChar ch;
+                ch.startMs = w.startMs;
+                ch.endMs = w.endMs;
+                ch.text = w.text;
+                combined += w.text;
+                line.chars.push_back(std::move(ch));
+            }
+            if (line.text.empty())
+                line.text = std::move(combined);
+            outHasWordTiming = true;
+        }
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+} // namespace
+
+bool PlaybackController::syncWsLyrics(
+    const SmtcSnapshot& snap,
+    const std::shared_ptr<const std::vector<WsExtensionLyricLine>>& wsLyrics,
+    bool trackChanged) {
+    if (snap.player != SmtcPlayerType::PureMusic || !snap.wsEnhanced || snap.wsTrackId.empty())
+        return false;
+    if (state_.currentLyricsFromManual_ || state_.currentLyricsFromLocal_)
+        return false;
+
+    const bool newWsLyricsPayload = wsLyrics && wsLyrics != lastAppliedWsLyrics_;
+    bool hasWordTiming = false;
+    std::vector<LyricLine> converted;
+    if (newWsLyricsPayload && !wsLyrics->empty()) {
+        converted = convertWsLyrics(*wsLyrics, hasWordTiming);
+    }
+
+    const bool currentHasWordTiming = std::any_of(
+        state_.currentLyrics_.begin(), state_.currentLyrics_.end(),
+        [](const LyricLine& line) { return !line.chars.empty(); });
+
+    if (newWsLyricsPayload && !converted.empty() && hasWordTiming) {
+        // WS 已下发逐字时间轴：直接采纳，无需发起额外网络请求。
+        lastAppliedWsLyrics_ = wsLyrics;
+        wsPlatformFetchKey_ = state_.currentKey;
+        ++state_.requestGeneration_;
+        state_.currentLyrics_ = std::move(converted);
+        lyric_timing::repairWordTimings(state_.currentLyrics_);
+        beginSecondaryForNewLyrics();
+        state_.currentLyricsFromLocal_ = false;
+        state_.currentLyricsFromManual_ = false;
+        state_.wsPreviewLyricsActive_ = false;
+        state_.currentLyricOrigin_ = lyricOriginFromWsSource(snap.wsSource);
+        state_.currentLyricInfo_ = SongInfo{};
+        state_.currentLyricInfo_.lyricOrigin = state_.currentLyricOrigin_;
+        state_.currentLyricInfo_.songmid = snap.wsSource == L"qq" ? snap.wsRawId : L"";
+        state_.currentLyricInfo_.neteaseSongId = snap.wsSource == L"netease" ? snap.wsRawId : L"";
+        state_.currentLyricInfo_.matchedTitle = snap.title;
+        state_.currentLyricInfo_.matchedArtist = snap.artist;
+        state_.currentLyricInfo_.matchedDurationMs = snap.durationMs;
+        state_.currentLyricsFromCache_ = false;
+        state_.lyricLoading_ = false;
+        updateLyricCapabilities(state_.currentLyrics_);
+        logLyricsCreated(L"ws-word");
+        publish_(snap,
+                 {.animateTransition = false, .lyricsChanged = true, .refreshSettings = true});
+        logState_(snap);
+        return true;
+    }
+
+    bool appliedPreview = false;
+    if (newWsLyricsPayload && !converted.empty() && !hasWordTiming &&
+        (state_.currentLyrics_.empty() || (state_.wsPreviewLyricsActive_ && !currentHasWordTiming))) {
+        lastAppliedWsLyrics_ = wsLyrics;
+        state_.currentLyrics_ = std::move(converted);
+        lyric_timing::repairWordTimings(state_.currentLyrics_);
+        beginSecondaryForNewLyrics();
+        state_.currentLyricsFromLocal_ = false;
+        state_.currentLyricsFromManual_ = false;
+        state_.wsPreviewLyricsActive_ = true;
+        state_.currentLyricOrigin_ = lyricOriginFromWsSource(snap.wsSource);
+        state_.currentLyricInfo_ = SongInfo{};
+        state_.currentLyricInfo_.lyricOrigin = state_.currentLyricOrigin_;
+        state_.currentLyricInfo_.matchedTitle = snap.title;
+        state_.currentLyricInfo_.matchedArtist = snap.artist;
+        state_.currentLyricInfo_.matchedDurationMs = snap.durationMs;
+        state_.currentLyricsFromCache_ = false;
+        state_.lyricLoading_ = false;
+        updateLyricCapabilities(state_.currentLyrics_);
+        logLyricsCreated(L"ws-preview");
+        publish_(snap,
+                 {.animateTransition = false, .lyricsChanged = true, .refreshSettings = true});
+        logState_(snap);
+        appliedPreview = true;
+    }
+
+    // 同一首歌尚未发起过按平台 ID 直取逐字歌词时发起升级请求。
+    if ((trackChanged || wsPlatformFetchKey_ != state_.currentKey) &&
+        !currentHasWordTiming) {
+        wsPlatformFetchKey_ = state_.currentKey;
+        startLyricRequest(snap);
+    }
+    return appliedPreview;
 }
 
 LyricProvider::ReadyCallback PlaybackController::lyricResultPoster() const {
@@ -563,13 +750,16 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
     std::wstring coverAlbummid;
     state_.currentLyricLoadMs_ = payload->result.elapsedMs;
     state_.lyricDiagnostics_ = payload->result.diagnostics;
+    bool upgradingWsPreview = false;
     if (payload->result.ok) {
+        upgradingWsPreview = state_.wsPreviewLyricsActive_;
         state_.currentLyrics_ = std::move(payload->result.lines);
         // 各来源的逐字时间轴在进入展示前统一修复缺失或过短的词，缓存与手动歌词文件保持原始数据。
         lyric_timing::repairWordTimings(state_.currentLyrics_);
         beginSecondaryForNewLyrics();
         state_.currentLyricsFromLocal_ = payload->result.fromLocal;
         state_.currentLyricsFromManual_ = payload->result.fromManual;
+        state_.wsPreviewLyricsActive_ = false;
         state_.currentLyricOrigin_ = payload->result.info.lyricOrigin;
         state_.currentLyricInfo_ = payload->result.info;
         state_.currentLyricsFromCache_ = payload->result.fromCache;
@@ -581,6 +771,16 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
                             state_.currentKey.c_str());
         coverAlbummid = std::move(payload->result.info.albummid);
     } else {
+        if (state_.wsPreviewLyricsActive_ && !state_.currentLyrics_.empty()) {
+            // 按平台 ID 直取失败时保留 WS 整行预览歌词作为兜底。
+            state_.currentLyricLoadMs_ = payload->result.elapsedMs;
+            state_.lyricDiagnostics_ = payload->result.diagnostics;
+            runtime_log::writef(L"[lyric] platform-id fetch failed, keeping ws preview: %s",
+                                state_.currentKey.c_str());
+            publish_(snap, {.refreshSettings = true});
+            logState_(snap);
+            return;
+        }
         if (state_.lyricRequestStale_) {
             // 时间线不可信期间发出的请求：失败大概率是旧时长触发候选的 15 秒
             // 时长过滤，不能据此判定「暂无歌词」。保持「加载中」，等新时间线
@@ -615,7 +815,9 @@ void PlaybackController::onLyricReady(std::unique_ptr<LyricPayload> payload) {
         else
             requestQqCoverInfoFallback(snap);
     }
-    publish_(snap, {.animateTransition = true, .lyricsChanged = true, .refreshSettings = true});
+    publish_(snap, {.animateTransition = !upgradingWsPreview,
+                    .lyricsChanged = true,
+                    .refreshSettings = true});
     logState_(snap);
 }
 
@@ -703,9 +905,12 @@ void PlaybackController::onAiTrackMatchReady(std::unique_ptr<AiTrackMatchPayload
     }
     // 重试沿用本次请求代次和曲目键，结果经 onLyricReady 统一接收；再次失败即显示无歌词。
     const int64_t durationMs = snap.timelineStale ? 0 : snap.durationMs;
+    const std::wstring trackKeyOverride =
+        snap.player == SmtcPlayerType::PureMusic && snap.wsEnhanced ? state_.currentKey
+                                                                    : std::wstring{};
     provider.requestOnlineQueryAsync(snap.player, snap.title, snap.artist, snap.album, durationMs,
                                      snap.neteaseSongId, payload->result.title,
-                                     payload->result.artist, lyricResultPoster());
+                                     payload->result.artist, lyricResultPoster(), trackKeyOverride);
 }
 
 void PlaybackController::discardAiTrackMatch() {

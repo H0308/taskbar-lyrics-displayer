@@ -3,6 +3,7 @@
 #include "model/display_types.h"
 #include "app/messages.h"
 #include "media/smtc_monitor.h"
+#include "media/ws_extension_client.h"
 #include "lyric/cover_provider.h"
 #include "lyric/ai_secondary_lyric.h"
 #include "lyric/ai_syllable_timing.h"
@@ -182,6 +183,7 @@ struct PlaybackState {
     std::vector<std::wstring> sourceRomanizations_; // 歌词来源自带的罗马音，按行对应，撤销 AI 罗马音时恢复
     bool currentLyricsFromLocal_ = false;
     bool currentLyricsFromManual_ = false;
+    bool wsPreviewLyricsActive_ = false; // 当前展示的是 WS 整行预览歌词，等待按平台 ID 升级逐字
     LyricOrigin currentLyricOrigin_ = LyricOrigin::Unknown;
     SongInfo currentLyricInfo_;
     bool currentLyricsFromCache_ = false;
@@ -210,6 +212,7 @@ struct PlaybackState {
     AiTrackMatchState aiTrackMatch_;
     bool hasAlbumColor_ = false;         // 当前曲目是否已提取到主色调（切歌后失效）
     bool hasRetainedAlbumColor_ = false; // 本次播放会话内是否已提取过专辑色（切歌等待新封面期间沿用）
+    bool albumColorFromExternal_ = false; // 当前主色调是否来自外部扩展协议兜底（封面就绪后会被本地取色覆盖）
     COLORREF albumColor_ = RGB(49, 194, 124);
     AlbumPalette albumPalette_{}; // 与 albumColor_ 同一次提取，仅 hasAlbumColor_ 为真时有效
     std::shared_ptr<const std::vector<uint8_t>>
@@ -259,6 +262,13 @@ public:
     TrackChange updateTrack(const SmtcSnapshot& snap);
     bool matchesCurrentTrack(const SmtcSnapshot& snap) const;
     void closeSession();
+    // 外部扩展协议提供的颜色仅在暂无真实封面时兜底，不覆盖本地封面取色结果。
+    bool applyExternalAlbumColor(COLORREF color, const AlbumPalette& palette);
+    // 开放本机 WS 扩展协议双轨歌词协调：优先保留手动/本地，WS 逐字直采，整行预览并发起按 ID 升级。
+    // 返回是否已直接更新当前展示歌词（调用方据此刷新 AI 辅助服务）。
+    bool syncWsLyrics(const SmtcSnapshot& snap,
+                      const std::shared_ptr<const std::vector<WsExtensionLyricLine>>& wsLyrics,
+                      bool trackChanged);
     void applyManualLyrics(LyricResult result, const SmtcSnapshot& snap);
     bool extractAlbumColor();
     void logLyricsCreated(const wchar_t* source);
@@ -375,6 +385,8 @@ private:
     PlaybackState state_;
     std::wstring currentSourceAppId_;
     uint64_t currentSessionGeneration_ = 0;
+    std::wstring wsPlatformFetchKey_;
+    std::shared_ptr<const std::vector<WsExtensionLyricLine>> lastAppliedWsLyrics_;
     HWND messageWindow_ = nullptr;
     HWND timerWindow_ = nullptr;
     std::function<SmtcSnapshot()> snapshot_;

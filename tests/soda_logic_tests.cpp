@@ -198,6 +198,8 @@ TEST_CASE("player_source.session_aliases_process_mapping_and_unknown_source") {
         {L"salt player for windows.exe", SmtcPlayerType::SaltPlayer, L"Salt Player for Windows.exe"},
         {L"Sakawish.SaltPlayerforWindows_q65q631pyh094!SaltPlayerforWindows",
          SmtcPlayerType::SaltPlayer, L"Salt Player for Windows.exe"},
+        {L"com.local.puremusic", SmtcPlayerType::PureMusic, L"pure-music.exe"},
+        {L"COM.LOCAL.PUREMUSIC.DEV", SmtcPlayerType::PureMusic, L"pure-music.exe"},
     };
     for (const auto& item : cases) {
         const auto* source = player_source::find(std::wstring(item.session));

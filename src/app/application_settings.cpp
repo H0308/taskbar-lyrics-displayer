@@ -5,6 +5,8 @@
 #include "idle/holiday_festival.h"
 #include "media/player_source.h"
 #include "settings/display_rules.h"
+#include "util/credential_store.h"
+#include "util/text_encoding.h"
 #include <cwchar>
 #include <ctime>
 
@@ -359,7 +361,7 @@ void App::applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mod
     if (taskbarHost || taskbarPendingDisplayRebuild_) {
         cancelMissingMonitorCheck();
         publishTaskbarAppearance();
-        syncTaskbarView(monitor.snapshot());
+        syncTaskbarView(effectiveSnapshot());
         if (taskbarHost) {
             syncTaskbarOrientation();
             applyEffectiveTaskbarSettings();
@@ -367,7 +369,7 @@ void App::applyTaskbarViewModeForMonitor(const std::wstring& deviceName, int mod
             syncSpectrumWithMode();
             if (fullscreenRenderModeActive_)
                 syncFullscreenRenderMode(true);
-            publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+            publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
         }
     }
     logSettingInt(L"taskbar-view-mode", mode);
@@ -820,7 +822,7 @@ void App::applyEmbeddedResourceMonitor(bool on) {
         profile.embeddedResourceMonitor = on;
     });
     applyDockResourceVisibility();
-    publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+    publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     refreshSettingsDialog(true);
     logSettingBool(L"embedded-resource-monitor", on);
     saveSettings();
@@ -836,7 +838,7 @@ void App::applyDockResourceCpuUsage(bool on) {
     const bool hasAny = monitorSettingsForDevice(targetId).hasAnyResourceMetric();
     applyDockResourceVisibility();
     if (hadAny != hasAny)
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     logSettingBool(L"dock-resource-cpu", on);
     saveSettings();
 }
@@ -851,7 +853,7 @@ void App::applyDockResourceMemoryUsage(bool on) {
     const bool hasAny = monitorSettingsForDevice(targetId).hasAnyResourceMetric();
     applyDockResourceVisibility();
     if (hadAny != hasAny)
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     logSettingBool(L"dock-resource-memory", on);
     saveSettings();
 }
@@ -866,7 +868,7 @@ void App::applyDockResourceGpuUsage(bool on) {
     const bool hasAny = monitorSettingsForDevice(targetId).hasAnyResourceMetric();
     applyDockResourceVisibility();
     if (hadAny != hasAny)
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     logSettingBool(L"dock-resource-gpu", on);
     saveSettings();
 }
@@ -881,7 +883,7 @@ void App::applyDockResourceNetwork(bool download, bool on) {
     const bool hasAny = monitorSettingsForDevice(targetId).hasAnyResourceMetric();
     applyDockResourceVisibility();
     if (hadAny != hasAny)
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     logSettingBool(download ? L"dock-resource-download" : L"dock-resource-upload", on);
     saveSettings();
 }
@@ -896,7 +898,7 @@ void App::applyDockResourceCpuFrequency(bool on) {
     const bool hasAny = monitorSettingsForDevice(targetId).hasAnyResourceMetric();
     applyDockResourceVisibility();
     if (hadAny != hasAny)
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
     logSettingBool(L"dock-resource-cpu-frequency", on);
     saveSettings();
 }
@@ -997,7 +999,7 @@ void App::syncLyricEggFestival() {
 
 void App::applyEffectiveTaskbarSettings() {
     publishTaskbarAppearance();
-    syncTaskbarView(monitor.snapshot());
+    syncTaskbarView(effectiveSnapshot());
     syncAiSongAnalysis();
 }
 
@@ -1077,7 +1079,7 @@ bool App::applyEffectiveRenderMode(int mode) {
         if (taskbarHost) {
             // 切换期间可能没有新的 SMTC 帧，补交当前帧以保留进入停止模式
             // 前的会话可见性；实际显示仍等待宿主完成最新空间探测。
-            const SmtcSnapshot resumeSnap = monitor.snapshot();
+            const SmtcSnapshot resumeSnap = effectiveSnapshot();
             forEachHost([&](TaskbarHost* host) { applyPresentationFrameToHost(host, resumeSnap); });
         } else {
             // 宿主可能在完全停止期间因任务栏重建或菜单操作被销毁，退出时
@@ -1099,13 +1101,13 @@ bool App::applyEffectiveRenderMode(int mode) {
     else if (taskbarAutoClosedForNoSpace_ && !taskbarHost)
         armTaskbarAutoRestore();
     refreshSettingsDialog(true);
-    updateRuntimeLogState(monitor.snapshot());
+    updateRuntimeLogState(effectiveSnapshot());
     return true;
 }
 
 void App::syncHostRenderModes() {
     if (taskbarHost) {
-        const SmtcSnapshot currentSnap = monitor.snapshot();
+        const SmtcSnapshot currentSnap = effectiveSnapshot();
         forEachHost([&](TaskbarHost* host) {
             const RenderMode hostMode = effectiveRenderModeForHost(host);
             host->setRenderMode(hostMode);
@@ -1116,7 +1118,7 @@ void App::syncHostRenderModes() {
     }
     syncSpectrumWithMode();
     refreshSettingsDialog(true);
-    updateRuntimeLogState(monitor.snapshot());
+    updateRuntimeLogState(effectiveSnapshot());
 }
 
 void App::applyRenderMode(int mode) {
@@ -2669,7 +2671,7 @@ void App::setIdleAppNamesVisible(bool show) {
     runtime_log::writef(L"[action][idle-entry] app-names-visibility show=%d", show ? 1 : 0);
     saveSettings();
     refreshSettingsDialog();
-    publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+    publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
 }
 
 void App::applyTickTickEnabled(bool enabled) {
@@ -2793,7 +2795,7 @@ void App::initializeRuntimeLogger() {
     runtimeLogger_.start(settings_.logDirectory_, settings_.logRetentionDays_);
     settings_.logDirectory_ = runtimeLogger_.directory();
     settings_.logRetentionDays_ = runtimeLogger_.retentionDays();
-    updateRuntimeLogState(monitor.snapshot());
+    updateRuntimeLogState(effectiveSnapshot());
 }
 
 void App::setLogDirectory(const std::wstring& path) {
@@ -3315,6 +3317,12 @@ SettingsState App::currentSettingsState() const {
     for (auto& rule : st.playerOpenRules)
         prepareGenericSmtcRuleIcon(rule.player);
     st.plugins.push_back(kugouTimelinePluginInfo());
+    st.wsExtensionEnabled = settings_.wsExtensionEnabled_;
+    st.wsExtensionHost = settings_.wsExtensionHost_;
+    st.wsExtensionPort = settings_.wsExtensionPort_;
+    st.wsExtensionTokenConfigured = wsExtensionTokenConfigured_;
+    st.wsExtensionConnected = wsExtension_.isConnected();
+    st.wsExtensionAuthFailed = wsExtension_.authFailed();
     st.fontDesc = settings_.fontFamily_ + L", " +
                   std::to_wstring(static_cast<int>(std::lround(settings_.fontSize_))) + L"px, " +
                   fontStyleLabel(settings_.fontStyle_);
@@ -3472,7 +3480,7 @@ SettingsActions App::buildSettingsActions() {
     act.onConvertTraditionalChinese = [this](bool on) {
         settings_.convertTraditionalChinese_ = on;
         logSettingBool(L"convert-traditional-chinese", on);
-        publishPresentationFrame(monitor.snapshot(), {.lyricsChanged = true});
+        publishPresentationFrame(effectiveSnapshot(), {.lyricsChanged = true});
         saveSettings();
     };
     act.onSpectrumEffect = [this](int effect, bool on) { applySpectrumEffect(effect, on); };
@@ -3617,6 +3625,112 @@ SettingsActions App::buildSettingsActions() {
         if (id == kugou_timeline::kPluginId)
             PostMessageW(window, kMsgKugouPluginUninstallRequested, 0, 0);
     };
+    act.onWsExtensionEnabled = [this](bool on) { applyWsExtensionEnabled(on); };
+    act.onEditWsExtensionHost = [this] { editWsExtensionField(2); };
+    act.onEditWsExtensionPort = [this] { editWsExtensionField(0); };
+    act.onEditWsExtensionToken = [this] { editWsExtensionField(1); };
     return act;
+}
+
+bool App::loadWsExtensionToken(std::wstring& out) const {
+    std::string blob;
+    if (!credential_store::read(WsExtensionClient::kCredentialTarget, blob) || blob.empty()) {
+        out.clear();
+        return false;
+    }
+    out = text_encoding::toWide(blob);
+    return !out.empty();
+}
+
+void App::applyWsExtensionEnabled(bool on) {
+    if (settings_.wsExtensionEnabled_ == on)
+        return;
+    settings_.wsExtensionEnabled_ = on;
+    logSettingBool(L"ws-extension", on);
+    saveSettings();
+    syncWsExtensionActive(monitor.snapshot());
+    onSmtcChanged();
+    refreshSettingsDialog(true);
+}
+
+void App::editWsExtensionField(int field) {
+    wsExtensionFieldDialog_.reset();
+    auto dialog = std::make_unique<IdleAppNameDialog>();
+    HWND parent = settingsDialog ? settingsDialog->hwnd() : trayHwnd;
+    bool created = false;
+    if (field == 0) {
+        created = dialog->create(
+            GetModuleHandleW(nullptr), parent, std::to_wstring(settings_.wsExtensionPort_),
+            L"设置本机扩展协议端口", L"范围 1–65535（默认 28765）；修改后立即重连",
+            L"输入端口号", 16);
+    } else if (field == 2) {
+        created = dialog->create(
+            GetModuleHandleW(nullptr), parent, settings_.wsExtensionHost_,
+            L"设置本机扩展协议地址",
+            L"支持 IP 或主机名（不含协议头与端口）；留空默认使用 127.0.0.1",
+            L"127.0.0.1", 255);
+    } else {
+        created = dialog->create(
+            GetModuleHandleW(nullptr), parent, std::wstring(),
+            L"设置本机扩展协议访问令牌", L"保存在 Windows 凭据管理器；留空可清除并恢复免鉴权连接",
+            L"输入 Token", 512);
+    }
+    if (!created)
+        return;
+    dialog->setApplyCallback([this, field](const std::wstring& text) {
+        const size_t begin = text.find_first_not_of(L" \t\r\n");
+        const std::wstring value =
+            begin == std::wstring::npos
+                ? std::wstring()
+                : text.substr(begin, text.find_last_not_of(L" \t\r\n") - begin + 1);
+        if (field == 0) {
+            int port = 0;
+            if (!value.empty() && value.find_first_not_of(L"0123456789") == std::wstring::npos) {
+                try {
+                    port = std::stoi(value);
+                } catch (...) {
+                    port = 0;
+                }
+            }
+            if (port < 1 || port > 65535) {
+                message_dialog::showModal(GetModuleHandleW(nullptr),
+                                          settingsDialog ? settingsDialog->hwnd() : trayHwnd,
+                                          L"端口无效", L"请输入 1 到 65535 之间的整数端口号。",
+                                          L"确定");
+                return;
+            }
+            settings_.wsExtensionPort_ = port;
+            runtime_log::writef(L"[settings] ws-extension-port=%d", port);
+            saveSettings();
+        } else if (field == 2) {
+            std::wstring normalized;
+            if (!WsExtensionClient::normalizeHost(value, normalized)) {
+                message_dialog::showModal(
+                    GetModuleHandleW(nullptr),
+                    settingsDialog ? settingsDialog->hwnd() : trayHwnd, L"地址无效",
+                    L"请输入有效的主机名或 IP 地址，不要包含协议前缀或端口号。", L"确定");
+                return;
+            }
+            settings_.wsExtensionHost_ = normalized;
+            runtime_log::writef(L"[settings] ws-extension-host=%s",
+                                normalized.empty() ? L"127.0.0.1" : normalized.c_str());
+            saveSettings();
+        } else {
+            if (value.empty()) {
+                credential_store::remove(WsExtensionClient::kCredentialTarget);
+                wsExtensionTokenConfigured_ = false;
+            } else {
+                const std::string blob = text_encoding::toUtf8(value);
+                credential_store::write(WsExtensionClient::kCredentialTarget, blob);
+                wsExtensionTokenConfigured_ = true;
+            }
+            runtime_log::writef(L"[settings] ws-extension-token configured=%d",
+                                wsExtensionTokenConfigured_ ? 1 : 0);
+        }
+        syncWsExtensionActive(monitor.snapshot());
+        refreshSettingsDialog(true);
+    });
+    dialog->show();
+    wsExtensionFieldDialog_ = std::move(dialog);
 }
 } // namespace lyrics_app

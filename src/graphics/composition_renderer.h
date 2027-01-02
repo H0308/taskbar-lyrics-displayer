@@ -88,6 +88,10 @@ public:
 
     // 提交交换链并经 DComposition 上屏；设备丢失返回 false，调用方走 discard。
     bool present();
+    // 拆分版提交：先完成新交换链 Present(0, 0)（新链未挂入 visual_），待窗口位置更新后
+    // 立即调用 commitPresent() 完成 SetContent + Commit 并释放旧交换链。
+    bool preparePresent();
+    void commitPresent();
 
     // 用原生分层窗口的实时表面替换根内容，保留子控件绘制，由根视觉统一转场。
     bool setWindowContent(HWND source);
@@ -262,6 +266,8 @@ private:
     ID2D1DeviceContext* dc_ = nullptr;
     HMONITOR textMonitor_ = nullptr;
     IDXGISwapChain1* swapchain_ = nullptr;
+    IDXGISwapChain1* retiredSwapchain_ = nullptr;
+    bool swapchainBindPending_ = false;
     IDCompositionSurface* surface_ = nullptr;
     IDCompositionDevice* dcomp_ = nullptr;
     IDCompositionTarget* target_ = nullptr;
