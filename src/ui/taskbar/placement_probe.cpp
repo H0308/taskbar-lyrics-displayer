@@ -74,14 +74,32 @@ private:
     ULONG ref_ = 1;
 };
 
-// 应用链发布门控（对齐 taskbar-actions 模组 ValidateAppChain）：应用槽位按主轴排序后
-// 必须等 pitch 且宽度 ∈ {pitch-1, pitch}（像素取整允许 ±1px 宽度差）。应用增删动画
-// 中间帧 pitch 混乱（实测 27~62px）全部拒绝，由门控重试等落位帧，避免把动画中间态
-// 当真实布局发布导致歌词窗口反复跳位。
+// 发布门控（对齐 taskbar-actions 模组 ValidateLeftChain / ValidateAppChain）：
+// 1) 左链完整性：XAML 产出的按钮必须覆盖任务栏主轴起点（开始按钮恒贴起点）；
+//    缺失说明产出残缺（如托盘图标有效但左链按钮瞬态 offscreen），整批拒绝，
+//    避免把左段误判为空白导致歌词覆盖开始/搜索框。
+// 2) 应用链：应用槽按主轴排序后等 pitch 且宽度 ∈ {pitch-1, pitch}（像素取整允许
+//    ±1px 宽度差）；增删动画中间帧 pitch 混乱（实测 27~62px）全部拒绝。
 bool validateAppChainLayout(HWND taskbar, const std::vector<RECT>& buttons,
                             const std::vector<bool>& appSlots) {
     if (appSlots.size() != buttons.size())
         return true; // 经典回退路径无 AutomationId 标记，维持原行为不校验
+    if (!buttons.empty()) {
+        RECT taskbarRect{};
+        if (GetWindowRect(taskbar, &taskbarRect)) {
+            const bool vertical = (taskbarRect.bottom - taskbarRect.top) >
+                                  (taskbarRect.right - taskbarRect.left);
+            int firstMajor = vertical ? buttons[0].top : buttons[0].left;
+            for (const RECT& r : buttons) {
+                const int m = vertical ? r.top : r.left;
+                if (m < firstMajor)
+                    firstMajor = m;
+            }
+            const int taskbarStart = vertical ? taskbarRect.top : taskbarRect.left;
+            if (firstMajor - taskbarStart > 8)
+                return false; // 主轴起点处无按钮：左链残缺，拒绝发布
+        }
+    }
     std::vector<const RECT*> apps;
     for (size_t i = 0; i < buttons.size(); ++i)
         if (appSlots[i])
@@ -123,7 +141,8 @@ bool probeOnce(const std::shared_ptr<PlacementProbe::ProbeState>& state, IUIAuto
     if (HWND tm = findTrafficMonitorWnd(taskbar))
         GetWindowRect(tm, &p->rcTm);
     std::vector<bool> appSlots;
-    queryTaskbarButtonsUia(uia, taskbar, p->buttons, &appSlots);
+    if (!queryTaskbarButtonsUia(uia, taskbar, p->buttons, &appSlots))
+        return false; // XAML 探测瞬态失败：不发布，保留上一份有效结果
     if (!validateAppChainLayout(taskbar, p->buttons, appSlots))
         return false;
     queryKugouTaskbarWindows(taskbar, p->kugouWindows);
@@ -163,14 +182,19 @@ void PlacementProbe::run(const std::shared_ptr<ProbeState>& state) {
                      IID_PPV_ARGS(uia.GetAddressOf()));
     // 事件订阅：绑定到当前任务栏的 TaskbarFrame 子树；任务栏窗口切换时重新订阅。
     Microsoft::WRL::ComPtr<IUIAutomationElement> subscribedFrame;
+    HWND subscribedTaskbar = nullptr;
     Microsoft::WRL::ComPtr<ProbeEventHandler> handler;
     auto syncSubscription = [&](HWND taskbar) {
+        if (subscribedTaskbar == taskbar &&
+            (taskbar == nullptr || subscribedFrame))
+            return; // 已订阅同一任务栏，避免每轮循环重复注销/重订阅
         if (!uia)
             return;
         if (subscribedFrame) {
             uia->RemoveStructureChangedEventHandler(subscribedFrame.Get(), handler.Get());
             uia->RemovePropertyChangedEventHandler(subscribedFrame.Get(), handler.Get());
             subscribedFrame.Reset();
+            subscribedTaskbar = nullptr;
             if (handler)
                 handler.Reset(); // 释放探测线程侧引用，UIA 侧引用由 Remove 释放
         }
@@ -191,6 +215,9 @@ void PlacementProbe::run(const std::shared_ptr<ProbeState>& state) {
         if (!handler) {
             handler.Attach(new ProbeEventHandler(state)); // 引用计数初值 1，由 ComPtr 接管
         }
+        // 属性事件只订阅 TaskbarFrame 的直接子级（应用按钮均为其直接子级）：
+        // 独立进程跨进程订阅 Subtree 会让整个 XAML 树的任何属性变化都回调，
+        // 事件风暴饱和 UIA 通道导致探测查询超时失败；Children 事件量可控。
         PROPERTYID watched[] = {UIA_NamePropertyId, UIA_IsOffscreenPropertyId};
         SAFEARRAY* watchedArr =
             SafeArrayCreateVector(VT_I4, 0, static_cast<ULONG>(std::size(watched)));
@@ -201,12 +228,21 @@ void PlacementProbe::run(const std::shared_ptr<ProbeState>& state) {
         const HRESULT hrStruct = uia->AddStructureChangedEventHandler(
             frame.Get(), TreeScope_Subtree, nullptr, handler.Get());
         const HRESULT hrProp = uia->AddPropertyChangedEventHandler(
-            frame.Get(), TreeScope_Subtree, nullptr, handler.Get(), watchedArr);
+            frame.Get(), TreeScope_Children, nullptr, handler.Get(), watchedArr);
         SafeArrayDestroy(watchedArr);
         if (SUCCEEDED(hrStruct) && SUCCEEDED(hrProp)) {
             subscribedFrame = frame; // 持引用保活订阅
+            subscribedTaskbar = taskbar;
         }
     };
+
+    // 启动立即首探：保持原轮询版「启动即产出结果」的就绪时序，
+    // 否则显示抑制要多等一个兜底周期（3s）才解除
+    {
+        const HWND initialTaskbar = state->taskbar.load();
+        if (initialTaskbar)
+            probeOnce(state, uia.Get(), initialTaskbar);
+    }
 
     while (!state->stop.load()) {
         const HWND taskbar = state->taskbar.load();

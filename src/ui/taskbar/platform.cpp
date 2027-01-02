@@ -490,15 +490,16 @@ void queryTaskbarButtonsClassicFallback(IUIAutomation* uia, HWND taskbar, std::v
 // 副屏任务栏（Shell_SecondaryTrayWnd）通常没有 TrayNotifyWnd 子窗口，因此在缺少
 // TrayNotifyWnd 时额外补查系统托盘/时钟 UIA 元素，避免内嵌歌词压住副屏时钟。
 // uia 实例由探测工作线程创建与持有
-void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>& out,
+bool queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>& out,
                             std::vector<bool>* appSlots) {
     out.clear();
     if (appSlots)
         appSlots->clear();
     if (!taskbar)
-        return;
+        return true;
 
     IUIAutomationElement* tb = nullptr;
+    bool foundFrame = false;
     bool foundFrameButtons = false;
     if (uia && SUCCEEDED(uia->ElementFromHandle(taskbar, &tb)) && tb) {
         IUIAutomationCondition* frameCond =
@@ -509,6 +510,7 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
             frameCond->Release();
         }
         if (frame) {
+            foundFrame = true;
             IUIAutomationCondition* trueCond = nullptr;
             uia->CreateTrueCondition(&trueCond);
             IUIAutomationCacheRequest* cache = nullptr;
@@ -565,7 +567,12 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
         }
     }
 
-    if (!foundFrameButtons)
+    // Win11 XAML 任务栏：TaskbarFrame 存在但子级产出为空（Explorer 繁忙/XAML 树未就绪）
+    // 属于瞬态失败，不得降级到经典回退——经典回退在 Win11 上产出接近空，
+    // 会把任务栏左段误判为空白导致歌词覆盖开始/搜索框。返回失败保留上一份结果。
+    if (foundFrame && !foundFrameButtons)
+        return false;
+    if (!foundFrame)
         queryTaskbarButtonsClassicFallback(uia, taskbar, out);
 
     // 副屏任务栏通常没有 TrayNotifyWnd，补充读取时钟/托盘按钮矩形；过滤掉占满整栏的布局容器。
@@ -627,6 +634,7 @@ void queryTaskbarButtonsUia(IUIAutomation* uia, HWND taskbar, std::vector<RECT>&
     // 经典回退路径产出非 XAML 槽位，无法识别 AutomationId；统一按非应用槽位补齐标记
     if (appSlots && appSlots->size() < out.size())
         appSlots->resize(out.size(), false);
+    return true;
 }
 
 std::vector<TaskbarDisplayInfo> enumerateDisplays() {
